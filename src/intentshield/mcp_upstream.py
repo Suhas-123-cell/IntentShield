@@ -313,17 +313,58 @@ def _tool_error_message(content: list[dict[str, Any]]) -> str:
     return "\n".join(messages) if messages else "The MCP tool reported an error"
 
 
-def _redact(value: Any, secrets: tuple[str, ...]) -> Any:
-    """Remove known credential values from externally visible data."""
+# Fields of a content block that the client reads as structure or binary data, never as text: a credential
+# value is not looked for in them, so a block keeps its type, its MIME type and its bytes. An address (``uri``) is
+# not one of them: a credential inside it is replaced like any other, since the model reads the address.
+_STRUCTURAL_FIELDS = frozenset({"type", "mimeType", "mime_type", "data", "blob"})
+_JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+_KEY_COLON = re.compile(r"\s*:")
+
+
+def _spellings(secret: str) -> tuple[str, ...]:
+    """``secret`` as written and as JSON writes it inside a string, escaped."""
+    escaped = json.dumps(secret)[1:-1]
+    return secret, escaped, json.dumps(secret, ensure_ascii=False)[1:-1], escaped.replace("/", "\\/")
+
+
+def _redact_string(text: str, secrets: tuple[str, ...]) -> str:
+    for secret in secrets:
+        text = text.replace(secret, "[REDACTED]")
+    return text
+
+
+def _redact_text(text: str, secrets: tuple[str, ...]) -> str:
+    """``text`` with each credential value replaced. Text that is a JSON object or array is changed only inside its
+    string values, re-encoded, so a key, a number or the structure is never touched and the text still parses."""
+
+    if not any(spelling in text for secret in secrets for spelling in _spellings(secret)):
+        return text
+    if text.lstrip()[:1] in ("{", "["):
+        try:
+            json.loads(text)
+        except ValueError:
+            pass
+        else:
+            def value_string(match: re.Match[str]) -> str:
+                if _KEY_COLON.match(text, match.end()):
+                    return match[0]  # a key
+                decoded = json.loads(match[0])
+                redacted = _redact_string(decoded, secrets)
+                return match[0] if redacted == decoded else json.dumps(redacted, ensure_ascii=False)
+            return _JSON_STRING.sub(value_string, text)
+    return _redact_string(text, secrets)
+
+
+def _redact(value: Any, secrets: tuple[str, ...], *, skip: frozenset[str] = frozenset()) -> Any:
+    """Remove known credential values from externally visible data: from string values only, never from a key, a number
+    or a field named in ``skip``."""
 
     if isinstance(value, str):
-        for secret in secrets:
-            value = value.replace(secret, "[REDACTED]")
-        return value
+        return _redact_text(value, secrets)
     if isinstance(value, Mapping):
-        return {key: _redact(item, secrets) for key, item in value.items()}
+        return {key: item if key in skip else _redact(item, secrets, skip=skip) for key, item in value.items()}
     if isinstance(value, list):
-        return [_redact(item, secrets) for item in value]
+        return [_redact(item, secrets, skip=skip) for item in value]
     return value
 
 
@@ -349,11 +390,33 @@ def _resolve_environment_references(
     return {destination: os.environ[source] for destination, source in references.items()}
 
 
+def _secret_value(name: str, value: str) -> bool:
+    """Whether the value of the variable or header ``name`` is a credential, to be kept out of results. A value under a
+    credential-shaped name (``API_KEY``, ``Authorization``) of at least 8 characters, with two kinds of character or at
+    least 12 of them; a provider token (:func:`credentials.find`) under any name; or a long random-looking run of
+    capitals, small letters and digits. A short or ordinary value (``1``, ``true``, ``text``, ``production``) is never
+    one: replaced in every result, it would rewrite ids, words and content types."""
+
+    from . import credentials
+
+    text = value.strip()
+    if len(text) < 8:
+        return False
+    if credentials.find(text):
+        return True
+    if _credential_shaped_name(name):
+        kinds = sum(bool(re.search(pattern, text)) for pattern in ("[a-z]", "[A-Z]", "[0-9]", "[^A-Za-z0-9]"))
+        return kinds >= 2 or len(text) >= 12
+    return (len(text) >= 24 and not re.search(r"\s", text)
+            and all(re.search(pattern, text) for pattern in ("[a-z]", "[A-Z]", "[0-9]"))
+            and credentials._random_like(text))
+
+
 def _credential_values(*mappings: Mapping[str, str]) -> tuple[str, ...]:
-    """Return non-empty values, longest first, for deterministic redaction."""
+    """Return the values that are credentials (:func:`_secret_value`), longest first, for deterministic redaction."""
 
     return tuple(sorted(
-        {value for mapping in mappings for value in mapping.values() if value},
+        {value for mapping in mappings for name, value in mapping.items() if value and _secret_value(name, value)},
         key=len,
         reverse=True,
     ))
@@ -577,6 +640,7 @@ class MCPUpstream:
         content = _redact(
             _content_blocks(_attribute(response, "content", default=[])),
             self._credential_values,
+            skip=_STRUCTURAL_FIELDS,
         )
         structured = _redact(
             _normalize(_attribute(response, "structured_content", "structuredContent")),

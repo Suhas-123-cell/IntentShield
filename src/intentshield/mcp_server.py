@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import hmac
 import json
+import logging
 import os
 import posixpath
 import re
@@ -550,6 +551,17 @@ def _approve(payload: dict[str, Any]) -> bool:
     return decision == "approve"
 
 
+def _loopback_host(header: str) -> bool:
+    """The Host header names this machine (``127.0.0.1``, ``localhost``, ``[::1]``, with or without a port), or is the name a
+    test client sends."""
+    name = header.strip().lower()
+    if name.startswith("[") and "]" in name:   # [::1]:8001
+        name = name.partition("]")[0] + "]"
+    elif name.count(":") == 1:                 # 127.0.0.1:8001
+        name = name.partition(":")[0]
+    return name in ("127.0.0.1", "localhost", "[::1]", "testserver")
+
+
 def _add_control_routes(app: Any, runtime: MCPProxyRuntime, control_token: str) -> list[str]:
     """Operator routes under /control/, every one behind the one bearer check. A request to fix is
     a 422, an unknown id a 404 and a refused state change (a POST's ValueError) a 409; any other
@@ -564,6 +576,8 @@ def _add_control_routes(app: Any, runtime: MCPProxyRuntime, control_token: str) 
     def route(path: str, method: str, not_found: str | None = None) -> Callable[[Handler], Handler]:
         def register(handler: Handler) -> Handler:
             async def endpoint(request: Request) -> JSONResponse:
+                if not _loopback_host(request.headers.get("host", "")):  # the check /mcp has: a rebound name is refused
+                    return JSONResponse({"error": "Invalid Host header"}, status_code=421)
                 if not hmac.compare_digest(request.headers.get("authorization", "").encode(), expected):
                     return JSONResponse({"error": "unauthorized"}, status_code=401)
                 try:
@@ -761,6 +775,12 @@ def run_mcp_server(
     if transport == "streamable-http" and proxy_config is not None:
         import uvicorn
 
+        if not (agent_token or "").strip():
+            # The endpoint runs the guarded server's tools: without the token any local process can call them.
+            logging.getLogger("intentshield.mcp_server").warning(
+                "INTENTSHIELD_AGENT_TOKEN is not set: %s on %s:%s is open to every local process, which can call the guarded "
+                "tools through it. Set the variable (clients send 'Authorization: Bearer <token>') and start again.",
+                streamable_http_path, host, port)
         app = _proxy_http_app(server, host=host, streamable_http_path=streamable_http_path,
                               control_token=control_token, agent_token=agent_token)
         uvicorn.run(app, host=host, port=port, log_level="info", proxy_headers=False)

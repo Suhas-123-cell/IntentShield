@@ -519,3 +519,77 @@ def test_a_real_child_that_prints_garbage_and_exits_is_a_bounded_error():
         assert info.value.code.startswith("MCP_") and "Traceback" not in info.value.message
 
     asyncio.run(exercise())
+
+
+_TOKEN = "ghp_" + "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5"
+
+
+def _stdio_result(monkeypatch, env: dict[str, str], content: list[dict], structured=None):
+    """Calls one tool of a stdio server whose environment ``intentshield wrap`` moved to env_from_env."""
+    for name, value in env.items():
+        monkeypatch.setenv(f"WRAPPED_{name}", value)
+    config = MCPUpstreamConfig(server_id="local", transport="stdio", command="python3",
+                               env_from_env={name: f"WRAPPED_{name}" for name in env})
+
+    async def exercise():
+        async with MCPUpstream(config, _sdk_loader=fake_bindings) as upstream:
+            async def answer(name, arguments):
+                return SimpleNamespace(content=content, structured_content=structured, is_error=False, meta=None)
+            FakeClient.created[0].call_tool = answer
+            return await upstream.call_tool("read_note", {"id": "17"})
+
+    return asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("env", [
+    {"DEBUG": "1"},
+    {"FORMAT": "text"},
+    {"NODE_ENV": "production"},
+    {"MODE": "image", "DEBUG": "1", "FORMAT": "text", "NODE_ENV": "production"},
+    {"AUTH_ENABLED": "true"},
+])
+def test_ordinary_environment_values_are_not_redacted_from_results(monkeypatch, env):
+    import json
+
+    text = json.dumps({"id": "17", "format": "text", "env": "production", "count": 1, "debug": True})
+    result = _stdio_result(monkeypatch, env, [
+        {"type": "text", "text": text},
+        {"type": "image", "mimeType": "image/png", "data": "aW1hZ2UgMSB0ZXh0"},
+    ], structured={"id": "17", "format": "text"})
+    assert result.content[0] == {"type": "text", "text": text}
+    assert result.content[1] == {"type": "image", "mimeType": "image/png", "data": "aW1hZ2UgMSB0ZXh0"}
+    assert result.structured_content == {"id": "17", "format": "text"}
+    assert "[REDACTED]" not in result.model_dump_json()
+
+
+def test_a_token_in_the_environment_is_still_redacted_from_text(monkeypatch):
+    result = _stdio_result(monkeypatch, {"GITHUB_PERSONAL_ACCESS_TOKEN": _TOKEN, "DEBUG": "1"}, [
+        {"type": "text", "text": f"token is {_TOKEN}, retries 1"},
+        {"type": "resource", "resource": {"uri": "file:///notes/1", "mimeType": "text/plain", "text": f"x {_TOKEN}"}},
+    ], structured={"token": _TOKEN, "retries": 1})
+    assert _TOKEN not in result.model_dump_json()
+    assert result.content[0]["text"] == "token is [REDACTED], retries 1"
+    assert result.content[1]["resource"] == {"uri": "file:///notes/1", "mimeType": "text/plain", "text": "x [REDACTED]"}
+    assert result.structured_content == {"token": "[REDACTED]", "retries": 1}
+
+
+def test_a_token_inside_a_resource_address_is_redacted(monkeypatch):
+    result = _stdio_result(monkeypatch, {"GITHUB_PERSONAL_ACCESS_TOKEN": _TOKEN, "FORMAT": "text"}, [
+        {"type": "resource", "resource": {"uri": f"https://files.example/notes?token={_TOKEN}", "mimeType": "text/plain",
+                                          "text": "notes"}},
+    ])
+    assert _TOKEN not in result.model_dump_json()
+    assert result.content[0]["resource"] == {"uri": "https://files.example/notes?token=[REDACTED]", "mimeType": "text/plain",
+                                             "text": "notes"}
+
+
+def test_a_token_is_redacted_without_breaking_json_text_or_a_non_text_item(monkeypatch):
+    import json
+
+    unnamed = "Zk3Lq9Rt2Vx8Mn4Pw7Yh1Bc6"  # long and random-looking: a credential under any name
+    text = json.dumps({"id": 17, "key": f"{_TOKEN}", "note": f"see {unnamed}", "list": [1, 2.5, None]}, indent=2)
+    image = {"type": "image", "mimeType": "image/png", "data": "QUJD", "annotations": {"audience": ["user"]}}
+    result = _stdio_result(monkeypatch, {"GH_TOKEN": _TOKEN, "SERVICE_ID": unnamed}, [{"type": "text", "text": text}, image])
+    parsed = json.loads(result.content[0]["text"])
+    assert parsed == {"id": 17, "key": "[REDACTED]", "note": "see [REDACTED]", "list": [1, 2.5, None]}
+    assert result.content[1] == image

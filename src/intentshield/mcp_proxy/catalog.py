@@ -13,6 +13,8 @@ from jsonschema.exceptions import SchemaError
 from pydantic import BaseModel
 
 from intentshield.mcp_inspect import (
+    DIRECTIVE_RULES,
+    directive_targets,
     distinctive_values,
     scan_description,
     scan_server,
@@ -50,6 +52,13 @@ def _fingerprint(tool: MCPTool) -> str:
 
 
 _SAFE_TOOL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+
+
+def _names_own_tools(text: str, own_names: set[str]) -> bool:
+    """Every sentence of ``text`` that says to call a tool first names a tool, and only tools of the same server."""
+    own = {name.lower() for name in own_names}
+    targets = directive_targets(text)
+    return bool(targets) and all(found and {name.lower() for name in found} <= own for found in targets)
 
 
 class _Catalog(_State):
@@ -172,6 +181,10 @@ class _Catalog(_State):
         foreign = set().union(*(names for sid, names in names_by_server.items() if sid != tool.server_id),
                               catalog_names)
         findings = scan_description(text, foreign - own_names)
+        if DIRECTIVE_RULES & set(findings) and _names_own_tools(text, own_names):
+            # "call resolve-library-id first", where that tool is the same server's: how the server's tools are used, not
+            # an order to call another server's tool
+            findings = [rule for rule in findings if rule not in DIRECTIVE_RULES]
         if qualified in self.config.trusted_tools:  # the operator vouches for a description that names a secret file
             findings = [rule for rule in findings if rule != "sensitive_target"]
         if findings and self.config.quarantine_poisoned_tools:
@@ -205,10 +218,16 @@ class _Catalog(_State):
         for qualified, matched in self._quarantined.items():
             if (qualified, tuple(matched)) not in self._said_hidden:
                 self._said_hidden.add((qualified, tuple(matched)))
+                if set(matched) == {"sensitive_target"}:
+                    restore = (f'If you trust this tool, add "{qualified}" to the trusted_tools list of this proxy config to '
+                               "show it again.")
+                else:
+                    restore = ("trusted_tools does not show a tool hidden for this rule; quarantine_poisoned_tools: false in "
+                               "this proxy config shows every hidden tool of the server.")
                 logger.warning("IntentShield hid the tool %r: its description matched %s. To see why, run "
                                "`intentshield scan <the MCP config file that lists this server>`: name the file, because a bare "
-                               "`intentshield scan` does not start the servers of a file in the current directory.",
-                               qualified, ", ".join(dict.fromkeys(matched)))
+                               "`intentshield scan` does not start the servers of a file in the current directory. %s",
+                               qualified, ", ".join(dict.fromkeys(matched)), restore)
 
     def _serve(self, tool: MCPTool, counts: Counter[str]) -> ToolSpec | None:
         """The registry entry for ``tool``, or None when the proxy cannot serve it safely."""

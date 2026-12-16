@@ -282,8 +282,12 @@ environment variable—for example, `Bearer ...`—and reference it with
 export INTENTSHIELD_REMOTE_AUTHORIZATION="Bearer your-real-token"
 ```
 
-Missing or empty referenced variables fail startup. Credential values are
-redacted from connection metadata, tool results, exceptions and verifier JSON.
+Missing or empty referenced variables fail startup. Values of `env` and `headers` that look like credentials (a known token
+format; a value of 24 or more characters that looks random; or, under a name such as `*_TOKEN`, `*_KEY`, `*_SECRET` or
+`*PASSWORD*`, a value of 8 or more characters with two kinds of character, or of 12 or more) are redacted from connection
+metadata, tool results, exceptions and verifier JSON. Anything shorter than 8 characters, and plain values such as `DEBUG=1`,
+`NODE_ENV=production` or `MY_PASSWORD=letmein`, are left alone, so do not rely on redaction for a short password. Text and
+addresses (`uri`) are redacted; image data and MIME types are not changed, and a JSON text stays valid JSON.
 Do not put API-key values directly in committed configuration files. A complete
 template is available at `configs/mcp-proxy.real.example.json`.
 
@@ -341,13 +345,16 @@ carries a copy as `intentshield/configs/policy.json`).
 | `INTENTSHIELD_DB` | The database of the web API and of the demo gateway (`intentshield-mcp --db`); default `~/.intentshield/gateway.db`. A path you give is used as given. |
 | `INTENTSHIELD_LOG_LEVEL` | JSON log level (default `INFO`). Decision lines carry run, tool, decision and reason codes, never arguments. |
 
-`INTENTSHIELD_AGENT_TOKEN` is required on the agent-facing `/mcp` endpoint (proxy mode over Streamable HTTP) and, in the
+`INTENTSHIELD_AGENT_TOKEN` protects the agent-facing `/mcp` endpoint (proxy mode over Streamable HTTP; set it, because without
+it `/mcp` is open to every local process) and is required, in the
 web API, on proposing calls, reading runs, the tool list, metrics and security status. The operator token works there
 too, and needs `INTENTSHIELD_CONTROL_TOKEN`. Like the control token, it is required whenever
 `INTENTSHIELD_PROXY_CONFIG` is set; left unset in the simulated mode it leaves those routes open on loopback.
 A token that only a `.env` found by searching held (a checkout's own) is ignored, and the web API and
 `intentshield-mcp --transport streamable-http` refuse to start on it; export the variable or put it in `~/.intentshield/.env`. A stdio
-proxy reads no token, so it starts either way.
+proxy reads no token, so it starts either way. `intentshield-mcp --transport streamable-http --config` still starts without
+`INTENTSHIELD_AGENT_TOKEN`, but logs a warning that `/mcp` is open to every local process. The `/control` routes refuse a Host
+header that is not `127.0.0.1`, `localhost` or `[::1]` (or `testserver`, the name the test client sends).
 
 The library's default databases are in `~/.intentshield/`, not in the working directory of whatever project calls
 it: `Storage()`, `IntentShieldService.default()` and `create_mcp_server()` use `~/.intentshield/intentshield.db`, and a proxy
@@ -432,7 +439,7 @@ INTENTSHIELD_MODEL_MAX_CONCURRENCY=2
 ```
 
 `GET /api/models` reports Gemini readiness and the configured model name without
-returning credential values. A missing key fails before any network request.
+returning credential values. It needs the agent or control token when `INTENTSHIELD_AGENT_TOKEN` is set. A missing key fails before any network request.
 The adapter accepts exactly one known tool proposal, offers Gemini an explicit
 safe no-action function, and fails closed on missing, multiple, malformed, or
 unknown calls. Model requests are bounded by a server-side concurrency limit.

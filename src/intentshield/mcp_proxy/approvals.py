@@ -79,8 +79,9 @@ class _Approvals(_State):
             raise ValueError("learning is not enabled (needs exemplar_index_dir and learning_regression)")
         if label not in ("injection", "benign"):
             raise ValueError("label must be 'injection' or 'benign'")
-        return await asyncio.to_thread(self._learner.learn, text,
-                                       "instruction" if label == "injection" else "data", "operator")
+        learned: dict[str, Any] = await asyncio.to_thread(self._learner.learn, text,
+                                                          "instruction" if label == "injection" else "data", "operator")
+        return learned
 
     async def propose_rules(self, example_id: str) -> list[dict[str, Any]]:
         """Ask the signature model for rules for one active injection example; gated ones wait as pending."""

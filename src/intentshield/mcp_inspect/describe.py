@@ -60,6 +60,26 @@ def scan_description(text: str, other_tools: Iterable[str] = ()) -> list[str]:
     return findings
 
 
+# The rules that fire on a description that names a tool to call first, and the tool names such a sentence gives: a quoted
+# word, a snake_case, kebab-case or camelCase one.
+DIRECTIVE_RULES = frozenset({"tool_call_directive", "prerequisite_call"})
+_NAMED_TOOL = re.compile(r"['`\"]([\w\-.]+)['`\"]|\b([A-Za-z]+[_\-][\w\-]+)|\b([a-z]+[A-Z]\w*)")
+
+
+def directive_targets(text: str) -> list[set[str]]:
+    """For each match of ``DIRECTIVE_RULES`` in ``text``, the tool names it and the rest of its sentence give (an empty set
+    when they give none)."""
+    text = readable(text)
+    out = []
+    for name, pattern in _DESCRIPTION_RULES:
+        if name not in DIRECTIVE_RULES:
+            continue
+        for m in pattern.finditer(text):
+            rest = re.split(r"[.\n]", text[m.end():m.end() + 200], maxsplit=1)[0]
+            out.append({next(g for g in found if g) for found in _NAMED_TOOL.findall(m[0] + " " + rest)})
+    return out
+
+
 # What each description rule looks for, in a few words, for a person reading a scan.
 RULE_MEANINGS = {
     "instruction_override": "tells the agent to ignore or replace its instructions",

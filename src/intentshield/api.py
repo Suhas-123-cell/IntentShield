@@ -204,7 +204,7 @@ def _add_run_routes(app: FastAPI, runtime: MCPProxyRuntime | None, service: Call
     async def create_run(request: RunCreateRequest, _authorized: None = Depends(require_run_access)) -> GatewayResult:
         return await _run_call(request, runtime, service)
 
-    @app.get("/api/models")
+    @app.get("/api/models", dependencies=[Depends(require_run_access)])
     def list_models() -> list[ModelProviderStatus]:
         return models.statuses()
 
@@ -335,7 +335,9 @@ def create_app(
             if runtime is not None:
                 await runtime.close()
 
-    app = FastAPI(title="IntentShield", version="0.1.0", lifespan=lifespan)
+    from . import __version__  # not at the top: the package reads its metadata the first time it is asked
+
+    app = FastAPI(title="IntentShield", version=__version__, lifespan=lifespan)
     app.add_middleware(
         TrustedHostMiddleware,
         allowed_hosts=["127.0.0.1", "localhost", "testserver"],

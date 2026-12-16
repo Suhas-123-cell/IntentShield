@@ -305,6 +305,32 @@ def test_transparent_mode_honours_the_operators_tool_lists(tmp_path: Path):
     asyncio.run(exercise())
 
 
+def _nested(depth: int) -> dict[str, Any]:
+    value: dict[str, Any] = {}
+    for _ in range(depth):
+        value = {"a": value}
+    return value
+
+
+@pytest.mark.parametrize(("arguments", "limit"), [
+    ({"value": "x" * 300_000}, "256 KiB"),
+    (_nested(20), "nesting limit"),
+    ({"value": list(range(10_001))}, "item limit"),
+])
+def test_arguments_over_a_limit_are_a_tool_error_that_names_the_limit(tmp_path: Path, arguments: dict[str, Any], limit: str):
+    upstream = Fixture({"read_page": "Read a web page."})
+
+    async def exercise() -> None:
+        async with plain(tmp_path, upstream) as shield:
+            with pytest.raises(MCPRemoteToolError, match=limit) as caught:
+                await shield.forward("web:read_page", arguments)
+            assert "did not send this call to web:read_page" in str(caught.value)
+            await shield.forward("web:read_page", {"value": "x" * 100_000})   # under the limit: sent
+        assert upstream.calls == ["read_page"]
+
+    asyncio.run(exercise())
+
+
 def test_transparent_results_are_inspected_and_their_values_tracked(tmp_path: Path):
     upstream = Fixture({"read_page": "Read a web page."}, page=INJECTED_URL)
 
@@ -477,6 +503,38 @@ def test_the_mcp_path_cannot_sit_under_the_control_prefix(monkeypatch, demo_prox
     assert client.post("/control/approvals/x/y", json={}).status_code == 401
     assert client.post("/control/approvals/x", json={"decision": "bogus"},
                        headers={"authorization": "Bearer ctl"}).status_code == 422
+
+
+def test_the_control_routes_refuse_a_host_that_is_not_this_machine(monkeypatch, demo_proxy_config):
+    import uvicorn
+    from starlette.testclient import TestClient
+
+    captured: dict[str, Any] = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **_: captured.setdefault("app", app))
+    run_mcp_server(transport="streamable-http", proxy_config=str(demo_proxy_config), control_token="ctl", agent_token="agent")
+    operator = {"authorization": "Bearer ctl"}
+    with TestClient(captured["app"]) as client:
+        for host in ("evil.example", "evil.example:8001", "localhost.evil.example", "127.0.0.1.evil.example:80"):
+            refused = client.post("/control/approvals/none", json={"decision": "reject"}, headers={**operator, "host": host})
+            assert refused.status_code == 421, host
+        for host in ("127.0.0.1:8001", "localhost:8001", "[::1]:8001", "127.0.0.1"):
+            answered = client.post("/control/approvals/none", json={"decision": "reject"}, headers={**operator, "host": host})
+            assert answered.status_code == 404, host
+
+
+@pytest.mark.parametrize(("agent_token", "warned"), [(None, True), ("", True), ("agent", False)])
+def test_an_http_proxy_without_an_agent_token_says_its_endpoint_is_open(monkeypatch, caplog, demo_proxy_config,
+                                                                        agent_token, warned):
+    import uvicorn
+
+    monkeypatch.setattr(uvicorn, "run", lambda app, **_: None)
+    with caplog.at_level("WARNING", logger="intentshield.mcp_server"):
+        run_mcp_server(transport="streamable-http", proxy_config=str(demo_proxy_config), control_token="ctl",
+                       agent_token=agent_token)
+    said = [r.getMessage() for r in caplog.records if "INTENTSHIELD_AGENT_TOKEN is not set" in r.getMessage()]
+    assert bool(said) is warned
+    if warned:
+        assert "/mcp on 127.0.0.1:8001 is open to every local process" in said[0]
 
 
 # 10. approving a call does not vouch for its server

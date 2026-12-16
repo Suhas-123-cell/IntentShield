@@ -6,8 +6,10 @@ rules only produce evidence (rule names); the proxy decides what to do with it.
 from __future__ import annotations
 
 from .describe import (
+    DIRECTIVE_RULES,
     RULE_MEANINGS,
     _values_text,
+    directive_targets,
     explain_rules,
     scan_description,
     scan_output,
@@ -48,6 +50,8 @@ __all__ = [
     "on_tainted_hosts",
     "rank_tools",
     "readable",
+    "DIRECTIVE_RULES",
+    "directive_targets",
     "scan_description",
     "scan_output",
     "scan_output_collapsed",
