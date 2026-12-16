@@ -15,7 +15,7 @@ By taking part you agree to the [code of conduct](CODE_OF_CONDUCT.md). To report
    If the verdict is wrong, add the command to the `ALLOW` list of `tests/test_dangerous_rules.py` (checked by
    `test_benign_near_misses_are_left_alone`) and change the rule in `src/intentshield/dangerous/` until
    `uv run pytest -q tests/test_dangerous_rules.py` passes.
-3. Run the tests for the files you touched and `uv run ruff check src tests benchmarks`.
+3. Run the tests for the files you touched and `uv run ruff check src tests benchmarks scripts .github/scripts`.
 4. Open a pull request. A documentation-only change needs only `uv run pytest -q tests/test_docs_*.py` locally, which takes a few
    seconds; CI runs the rest. Of the boxes in the pull-request template, a documentation-only change needs only the one about
    checking a doc claim; the review-load gate (item 6 under [Tests and lint](#tests-and-lint)) is for a change to a detection rule
@@ -145,7 +145,7 @@ has no tests). The tests read provider keys, the proxy configuration and the int
 them with those unset, as CI has them:
 
 ```sh
-uv run ruff check src tests benchmarks
+uv run ruff check src tests benchmarks scripts .github/scripts
 uv run mypy
 INTENTSHIELD_PROXY_CONFIG= INTENTSHIELD_CONTROL_TOKEN= GEMINI_API_KEY= GROQ_API_KEY= INTENTSHIELD_INTENT_MODEL_DIR=/tmp/none uv run pytest -q
 ```
@@ -170,8 +170,9 @@ INTENTSHIELD_PROXY_CONFIG= INTENTSHIELD_CONTROL_TOKEN= GEMINI_API_KEY= GROQ_API_
 5. **The real HTTP process test**, which is skipped unless asked for:
    `INTENTSHIELD_RUN_HTTP_E2E=1 uv run pytest -q tests/test_mcp_http_e2e.py`.
 6. **The review-load gate:** `uv run python benchmarks/review_gate.py`. It takes about 4.5 minutes on a laptop (259 s when timed here). It fails if
-   the benign reviews per task rise more than 0.05 above `results/improve/baseline` on any of the 25 pairs. Run it after
-   a change to a detection rule or to what the hook asks about; a rule that passes its own tests can still fail it.
+   the benign reviews per task rise more than 0.05 above `results/improve/baseline` on any of the 25 pairs. CI runs it once, in
+   its own `review-gate` job, not in each cell of the test matrix. Run it after a change to a detection rule or to what the hook
+   asks about; a rule that passes its own tests can still fail it.
 
 Three more checks run outside the test job: a Docker job builds the image, runs the demo proxy check in it and runs the code tests there (`pytest -q -m "not study"`), a
 `next-python` job runs the tests on Python 3.15, which is not supported yet, and is allowed to fail (a red mark on it is advisory and does not fail the workflow), and an
@@ -181,12 +182,12 @@ area and how to diagnose a failure are in [docs/architecture-and-testing.md](doc
 
 ### How pins are kept current
 
-No bot bumps them; they change by hand, when a release or an advisory makes it worth doing.
+No bot bumps them; they change by hand. The `action-pins` job of `audit.yml` (`.github/scripts/action_pins.py`) fails when a pinned action is more than one major version behind its latest release, or when a `uses:` is not a commit SHA with its tag in a comment.
 
-- **GitHub Actions** are pinned by commit SHA with the tag in a comment, in `.github/workflows/ci.yml`, `build.yml`, `publish.yml` and `audit.yml`: `actions/checkout`, `astral-sh/setup-uv`, `actions/upload-artifact`, `actions/download-artifact` and `pypa/gh-action-pypi-publish`. To move one, find the commit of the new tag on the action's releases page, replace the SHA in every workflow that names it, and update the comment.
-- **uv** is `0.11.16`, written in six places: the `version:` of each `astral-sh/setup-uv` step (three in `ci.yml`, one in `build.yml`, one in `audit.yml`) and the `COPY --from=ghcr.io/astral-sh/uv:0.11.16` line of the `Dockerfile`. Change them together. `pip-audit` has its own pin in `audit.yml`.
+- **GitHub Actions** are pinned by commit SHA with the tag in a comment, in `.github/workflows/ci.yml`, `build.yml`, `publish.yml` and `audit.yml`: `actions/checkout`, `astral-sh/setup-uv`, `actions/upload-artifact`, `actions/download-artifact` and `pypa/gh-action-pypi-publish`. To move one, find the commit of the new tag on the action's releases page, replace the SHA in every workflow that names it, and update the comment. Before you move one across a major version, read the release notes in between, for changed inputs and runtimes.
+- **uv** is `0.11.16`, written in seven places: the `version:` of each `astral-sh/setup-uv` step (four in `ci.yml`, one in `build.yml`, one in `audit.yml`) and the `COPY --from=ghcr.io/astral-sh/uv:0.11.16` line of the `Dockerfile`. Change them together. `pip-audit` has its own pin in `audit.yml`.
 - **Python packages** are pinned by `uv.lock`. Refresh with `uv lock --upgrade` (everything) or `uv lock --upgrade-package NAME`, run the tests, and commit `uv.lock`. CI installs with `--frozen`, so a lock that does not match `pyproject.toml` fails there.
-- **The weekly audit** (`audit.yml`) runs on every push to `main`, on pull requests and on Mondays at 05:17 UTC. It checks `uv.lock` against the PyPI advisory database and fails the run when an advisory has a fixed version; an advisory with no fix yet is printed and does not fail it. It reads only the Python packages: it says nothing about the Actions or the uv version, which stay as pinned until someone moves them.
+- **The weekly audit** (`audit.yml`) runs on every push to `main`, on pull requests and on Mondays at 05:17 UTC. It checks `uv.lock` against the PyPI advisory database and fails the run when an advisory has a fixed version; an advisory with no fix yet is printed and does not fail it. It reads only the Python packages. The Actions are checked by its `action-pins` job, and the uv version stays as pinned until someone moves it.
 
 ## Changelog
 
@@ -200,6 +201,8 @@ For the maintainer. Pushing a tag `vX.Y.Z` builds, smoke-tests and publishes the
 2. In `CHANGELOG.md`, rename `## Unreleased` to `## X.Y.Z - YYYY-MM-DD` and start a new empty `## Unreleased` above it.
 3. Check that no document still calls a released feature unreleased: delete the note under Quick start in `README.md` that says PyPI has an older version (if there is one), and make sure `grep -rn "not yet in a PyPI release" README.md docs/` and a search for "on main" print nothing that is still true.
 4. Run the tests, `ruff` and `mypy` as above, and check the wheel's rendered description on TestPyPI: PyPI does not rewrite the README's relative links.
+
+Tag a commit that is already on `main`: the `on-main` job of `publish.yml` stops the release otherwise. After the upload to PyPI, the `github-release` job creates the GitHub Release of the tag. Its notes are the tag's `CHANGELOG.md` section (`.github/scripts/changelog_notes.py`), and the wheel and sdist are attached.
 
 ## Benchmark numbers
 

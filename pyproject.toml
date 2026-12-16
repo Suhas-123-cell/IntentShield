@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "intentshield-mcp"
 version = "0.4.6"
-description = "IntentShield for MCP: an offline-first security guardrail against prompt injection in MCP tool calls, with hooks for Claude Code, Codex CLI, Cursor and Gemini CLI and a transparent MCP proxy"
+description = "Local, rule-based checks that allow, hold for confirmation or block each MCP tool call, through hooks for Claude Code, Codex CLI, Cursor and Gemini CLI or an MCP proxy"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
@@ -49,7 +49,7 @@ dependencies = [
 [project.optional-dependencies]
 # Ed25519 signatures on threat packs (rule_packs.py); a signed pack is refused without it.
 signing = [
-  "cryptography>=43",
+  "cryptography>=43,<51",
 ]
 # The exemplar detector and learning from operator labels (exemplars.py, learning.py); its
 # embedder also needs requirements-ml.txt.
@@ -61,7 +61,7 @@ learning = [
 # there is no `intentshield-mcp[dev]` extra. `uv sync` installs this group by default; `pip install --group dev` (pip 25.1) does too.
 [dependency-groups]
 dev = [
-  "cryptography>=43",
+  "cryptography>=43,<51",
   "httpx>=0.28,<1",
   "mypy>=1.13,<3",
   "numpy>=1.26,<3",
@@ -170,8 +170,10 @@ explicit-preview-rules = true
 max-complexity = 25
 
 [tool.ruff.lint.per-file-ignores]
-# S310 (a URL opened with any scheme) is kept for the package: the tests and the study scripts open addresses of their own.
+# S310 (a URL opened with any scheme) is kept for the package: the tests, the study scripts and the gateway walkthrough open
+# addresses of their own.
 "tests/*.py" = ["S310"]
+"scripts/*.py" = ["S310"]
 "benchmarks/**/*.py" = ["S310"]
 # The corpus readings are prose data (long quoted lines, printf-style row builders): not code style.
 "benchmarks/hook_fidelity/corpus_build/*.py" = ["E501", "UP031", "I001"]

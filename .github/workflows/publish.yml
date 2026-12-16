@@ -1,9 +1,11 @@
 name: publish
 
 # Runs only for a version tag (v0.2.1, ...): the full test workflow (ci.yml) and the package build (build.yml) run for the tagged
-# commit, and the upload to PyPI waits for both. The upload uses PyPI trusted publishing: add this repository, workflow
-# "publish.yml" and environment "pypi" as a trusted publisher of the project intentshield-mcp on pypi.org; no token is stored
-# anywhere. Pushes to main and pull requests run ci.yml and build.yml on their own, so no job of this workflow is skipped there.
+# commit, and the upload to PyPI waits for both and for a check that the tagged commit is on main. The upload uses PyPI trusted
+# publishing: add this repository, workflow "publish.yml" and environment "pypi" as a trusted publisher of the project
+# intentshield-mcp on pypi.org; no token is stored anywhere. After the upload, a GitHub Release for the tag carries the tag's
+# CHANGELOG.md section and the wheel and sdist that were uploaded. Pushes to main and pull requests run ci.yml and build.yml on
+# their own, so no job of this workflow is skipped there.
 
 on:
   push:
@@ -13,6 +15,25 @@ permissions:
   contents: read
 
 jobs:
+  on-main:
+    # A tag on a commit that main does not contain (a side branch, a local commit) is not released.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tagged commit is on main
+        run: |
+          commit=$(git rev-parse "${GITHUB_REF}^{commit}")
+          if git merge-base --is-ancestor "$commit" origin/main; then
+            echo "$GITHUB_REF_NAME ($commit) is on main"
+          else
+            echo "::error::$GITHUB_REF_NAME ($commit) is not on origin/main; tag a commit of main"
+            exit 1
+          fi
+
   test:
     uses: ./.github/workflows/ci.yml
 
@@ -20,15 +41,38 @@ jobs:
     uses: ./.github/workflows/build.yml
 
   pypi:
-    needs: [build, test]
+    needs: [on-main, build, test]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: pypi
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  github-release:
+    # The release page of the tag: its CHANGELOG.md section as the notes, and the files uploaded to PyPI.
+    needs: pypi
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 .github/scripts/changelog_notes.py "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md

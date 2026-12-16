@@ -29,15 +29,15 @@ jobs:
           - os: macos-latest
             python: "3.12"
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.16"
       - run: uv sync --group dev --frozen --python ${{ matrix.python }}
       - name: Lint and types, once (the result does not depend on the Python or the system)
         if: ${{ matrix.os == 'ubuntu-latest' && matrix.python == '3.12' }}
         run: |
-          uv run ruff check src tests benchmarks
+          uv run ruff check src tests benchmarks scripts .github/scripts
           uv run mypy  # config in pyproject.toml
       - name: No bare wall-clock bounds in tests (use limit() from tests/timelimits.py)
         run: "! grep -rnE '(perf_counter|monotonic|time\\.time)\\(\\) *- *[A-Za-z_0-9]+ *< *[0-9]|(took|elapsed) *< *[0-9]|< *[0-9.]+ *\\* *[A-Za-z_]+\\(' tests"
@@ -48,7 +48,19 @@ jobs:
         if: ${{ matrix.os == 'ubuntu-latest' && matrix.python == '3.12' }}
         run: uv run pytest -q --cov
       - run: INTENTSHIELD_RUN_HTTP_E2E=1 uv run pytest -q tests/test_mcp_http_e2e.py
-      - run: uv run python benchmarks/review_gate.py  # benign reviews per task vs results/improve/baseline
+
+  review-gate:
+    # Benign reviews per task against results/improve/baseline. The replays give the same result on every system and Python, so
+    # they run once, beside the test matrix. publish.yml calls this workflow, so a release still waits for this job.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.16"
+      - run: uv sync --group dev --frozen --python 3.12
+      - run: uv run python benchmarks/review_gate.py
 
   lowest:
     # The oldest version of every direct dependency that pyproject.toml allows, resolved afresh (not from uv.lock), so that a
@@ -56,8 +68,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.16"
       - run: uv sync --resolution lowest-direct --group dev --python 3.11
@@ -70,8 +82,8 @@ jobs:
     continue-on-error: true
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.16"
       - run: uv sync --group dev --frozen --python 3.15 --python-preference only-managed
@@ -81,7 +93,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker build -t intentshield .
       - run: docker run --rm intentshield
       # The image keeps tests/ and leaves out docs/ and results/ (see .dockerignore): the study's tests skip there.

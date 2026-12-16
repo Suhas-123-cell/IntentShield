@@ -10,8 +10,9 @@ import sys
 
 
 def main(path: str) -> int:
-    fixable, unfixed = [], []
-    for dep in json.load(open(path))["dependencies"]:
+    fixable: list[str] = []
+    unfixed: list[str] = []
+    for dep in json.load(open(path, encoding="utf-8"))["dependencies"]:
         for vuln in dep.get("vulns", []):
             fixed_in = ", ".join(vuln["fix_versions"]) or "no release yet"
             line = f"{dep['name']} {dep['version']}: {vuln['id']} (fixed in {fixed_in})"
