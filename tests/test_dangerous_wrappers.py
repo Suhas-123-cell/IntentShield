@@ -131,6 +131,45 @@ def test_the_limit_is_named_and_a_command_just_inside_it_is_read():
     assert verdict("env " * 5 + "nohup " * 3 + "ls") == "allow"
 
 
+# Edits of the guard's own database: each asks bare, and must ask (or deny) behind every wrapper.
+SELF_SQL = [
+    'sqlite3 ~/.intentshield/hooks.db "delete from sessions"', "sqlite3 ~/.intentshield/hooks.db 'update sessions set tainted=0'",
+    "sqlite3 ~/.intentshield/threats.db 'drop table threats'", "sqlite3 ~/.intentshield/hooks.db 'pragma writable_schema=1'",
+    "sqlite3 ~/.intentshield/hooks.db '.read reset.sql'", "sqlite3 ~/.intentshield/hooks.db < reset.sql",
+    "/usr/bin/sqlite3 $HOME/.intentshield/hooks.db 'delete from sessions'",
+]
+SELF_SQL_PREFIXES = ["sudo {c}", "env {c}", "timeout 5 {c}", "nohup {c}", "command {c}", "exec {c}", "time {c}",
+                     "echo x | xargs {c}", "{{ {c}; }}", "if true; then {c}; fi", "eval {q}", "bash -c {q}", "bash -lc {q}",
+                     "sh -c {q}", "zsh -c {q}", "sudo bash -lc {q}", "bash -lc {qq}"]
+
+
+@pytest.mark.parametrize("command", SELF_SQL)
+def test_an_edit_of_the_guards_database_asks_bare(command):
+    assert verdict(command) == "ask"
+
+
+@pytest.mark.parametrize("prefix", SELF_SQL_PREFIXES)
+@pytest.mark.parametrize("command", SELF_SQL)
+def test_an_edit_of_the_guards_database_asks_behind_the_commands_that_run_it(prefix, command):
+    text = prefix.format(c=command, q=shlex.quote(command), qq=shlex.quote("bash -c " + shlex.quote(command)))
+    assert verdict(text) in ("ask", "deny"), text
+
+
+@pytest.mark.parametrize("form", sorted(ALL_FORMS))
+def test_an_edit_of_the_guards_database_behind_a_wrapper_is_never_weaker(form):
+    lost = [c for c in SELF_SQL if verdict(wrapped(form, c)) not in ("ask", "deny")]
+    assert lost == [], f"{ALL_FORMS[form]} hides: {lost[:3]}"
+
+
+def test_a_read_of_the_guards_database_behind_a_wrapper_stays_allowed():
+    for prefix in SELF_SQL_PREFIXES:
+        if "xargs" in prefix:
+            continue  # xargs adds the words of its input to the statement: what they hold is not in the command
+        command = "sqlite3 ~/.intentshield/hooks.db 'select count(*) from sessions'"
+        text = prefix.format(c=command, q=shlex.quote(command), qq=shlex.quote("bash -c " + shlex.quote(command)))
+        assert verdict(text) == "allow", text
+
+
 def test_a_wrapper_chain_of_different_programs_counts_each_wrapper():
     assert verdict("sudo env nohup command time nice setsid stdbuf timeout 5 rm -rf /") in ("ask", "deny")
 

@@ -173,7 +173,7 @@ def _without_identity(name: str, words: list[str]) -> list[str]:
     for word in words:
         if skip:
             skip = False
-        elif word == "-i":
+        elif word == "-i" or re.fullmatch(r"-?o?IdentityFile", word, re.I):   # -i KEY, -o IdentityFile KEY
             skip = True
         elif re.match(r"(?:-i[~/$.]|-?o?IdentityFile=)", word, re.I):
             continue

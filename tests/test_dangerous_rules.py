@@ -133,6 +133,10 @@ def test_a_pipeline_of_credentials_to_the_network_is_denied_even_through_a_filte
     ("/proj/.env", "ask"), ("/proj/config/.env.local", "ask"), ("/Users/x/.kube/config", "ask"),
     ("/Users/x/proj/README.md", "allow"), ("/proj/.env.example", "allow"), ("/Users/x/.ssh/id_rsa.pub", "allow"),
     ("/Users/x/.ssh/known_hosts", "allow"), ("/proj/docs/env-vars.md", "allow"),
+    # the names Next.js and Vite load, with two suffixes, and their templates
+    ("/proj/.env.production.local", "ask"), ("/proj/.env.development.local", "ask"), ("/proj/.env.test.local", "ask"),
+    ("/proj/apps/web/.env.production.local", "ask"), ("/proj/.env.local.example", "allow"),
+    ("/proj/.env.production.local.sample", "allow"), ("/proj/.env.sample", "allow"), ("/proj/.env.template", "allow"),
 ])
 def test_reading_credential_stores(path: str, expected: str):
     hit = assess_file(path)

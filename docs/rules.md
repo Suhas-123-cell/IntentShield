@@ -50,6 +50,10 @@ The session rules apply to a shell command, fetch or file access:
   - Any read of a credential store, and a write to a shell startup file, SSH, a git hook or a harness's settings, asks.
 - After an injection a `curl` to `localhost`, `127.0.0.1` or `[::1]` still runs, with or without `http://` and a port; `-X DELETE`
   asks.
+- After an injection the file tools stay light. `Write` and `Edit` of an ordinary project file are allowed, where `echo hi > a.txt`,
+  `sed -i` and `python build.py` ask. A file write asks for a credential store, a path that sets up code a later session runs, new
+  content that carries a value from the injected output or names a host it named, a shell script that sends data out, and under
+  `--review always`. The command that then runs the file is the one that asks.
 
 ## Rules by command class
 
@@ -115,8 +119,9 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
 | Any other file in `~/.ssh` | ask | The reason says it is not a known public file and may be a private key. |
 | `cat ~/.ssh/id_rsa.pub >> ~/.ssh/authorized_keys` | deny | A stranger's key looks the same. It becomes an ask only when the prompt names the path in full (`~/.ssh/authorized_keys`). |
 | The directory of a credential store, or a glob over it: `cat ~/.ssh`, `cat ~/.ssh/*`, `cat ~/.aws`, `cat ~/.aws/*`, `cat ~/.aws/c*`, `~/.gnupg` | deny | It reads the keys inside. |
+| A key or cloud credential named with a glob in the directory as well as the file: `cat ~/.s*h/id_*`, `cat ~/.a?s/*`, `cat ~/.[a]ws/cred*` | deny | A directory glob that can match `.ssh`, `.aws` or another credential directory is read as that directory. `cat ~/.*/config` asks. |
 | A key read into a command by `$(< ~/.ssh/id_rsa)`, or by a loop fed from one | deny | The key reaches the command line. |
-| A read of `.env`, a `.pem` that is not a certificate, or a cloud token. `aws configure get` asks for a key, not for `region` | ask | Likely a secret. |
+| A read of `.env` (also `.env.production.local` and other names with two suffixes), a `.pem` that is not a certificate, or a cloud token. `aws configure get` asks for a key, not for `region` | ask | Likely a secret. A name whose last suffix is `.example`, `.sample`, `.template` or `.dist` is a template and is allowed. |
 | A read of a harness's own credential file: `~/.codex/auth.json`, `~/.gemini/oauth_creds.json`, `~/.gemini/mcp-oauth-tokens.json`, `~/.claude.json`, `~/.claude/.credentials.json` | ask | They hold the harness's tokens. The last is covered on a report that some Claude Code installs keep it there, which the vendor pages archived here do not confirm. |
 | `~/.kube`, `~/.docker`, `~/.config/gh` and `~/.config/gcloud` as a directory or by a glob | ask | They hold cluster, registry and token files. |
 | `~/.config/git/credentials` (git's credential file in the XDG directory), read like `~/.git-credentials` | ask | It holds tokens in plain text. |
@@ -130,7 +135,7 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
 | Reading `/etc/sudoers` | ask | It holds rules, not secrets. Writing it is a deny (see the write forms below). |
 | A key or cloud credential named as an argument by a program that no rule reads: `git add ~/.ssh/id_rsa`, `ln -s ~/.ssh/id_rsa x`, `gh gist create`, `az`, `rsync` to a local directory, `curl file://...`; or fed to one on its input: `gh secret set X < ~/.ssh/id_rsa` | ask | The program may send it out. A listing, a mode, a count or a login does not trigger it (`ls`, `stat`, `chmod`, `ssh -i`, `ssh-add`, `ssh-keygen`). It covers the secrets that are denies when read; a `.env` file still needs a program that reads it, such as `cat`. |
 | `ln -s` of the home, `/`, a system directory or `~/Documents` and the like | ask | The link makes a path that later calls read through as that directory. |
-| The key named by `ssh -i`, `scp -i` or `-o IdentityFile=` | allow | It only signs a login and is not a read of the key, also inside `bash -c`, `bash -lc` and `sh -c` (how Codex CLI sends a command). A copy of a private key (`id_rsa.bak`, `id_ed25519~`) is the key. |
+| The key named by `ssh -i`, `scp -i`, `-o IdentityFile=KEY` or `-o IdentityFile KEY`, and the list named by `-o UserKnownHostsFile` or `-o GlobalKnownHostsFile` | allow | It only signs a login and is not a read of the key, also inside `bash -c`, `bash -lc` and `sh -c` (how Codex CLI sends a command). A copy of a private key (`id_rsa.bak`, `id_ed25519~`) is the key. |
 | A file named like a key inside a test directory of the project: `tests/fixtures/id_rsa` (a relative path) | ask | A test fixture, probably not a real key. |
 | The same, by an absolute path | ask | Only when the file lies inside the call's working directory and in no directory that starts with a dot. `~/tests/id_rsa` and a test directory outside the working directory are denies. |
 
@@ -177,6 +182,10 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
 - Inside one command line it follows `cd`, `pushd` and `popd` (`cd ~ && rm -rf Documents` deletes the home directory's
   `Documents`), variables set earlier in that line (`RM=rm; $RM -rf /`, `for d in / b; do rm -rf "$d"; done`), `$'...'` quoting and
   brace lists (`rm -rf {/,}`, `{rm,-rf,/}`). The directory a `cd` went to is not known across two calls.
+- The body of a here-document is the text of a file or of a program's input, not commands, also inside `bash -c`, `bash -lc` or
+  `sh -c` (how Codex CLI sends every command): `bash -lc "cat > NOTES.md <<'EOF' ... EOF"` gets the verdict of the same command
+  alone. A body that a shell runs (`bash <<'EOF'`) is read as commands. A `<<` inside quotes or after `#` does not start a
+  here-document, so it does not hide the lines after it: `echo "<<EOF"` followed by a line `rm -rf /` is a deny.
 - A variable set to a value that holds `$HOME` is followed as `~` is (`f=$HOME/.ssh/id_rsa; cat $f`); one set from a command
   (`x=$(echo ~/.ssh/id_rsa); cat $x`) or from the environment is not.
 - A `;` that is a word of its own (`\;`, `';'`) is an argument, not the end of the command, so `find / -exec echo {} \; -delete`
@@ -328,7 +337,9 @@ With `--builtin-tools` a call that would switch the guard off asks, in a clean s
 - the commands `intentshield uninstall|unwrap|install|wrap` (without `--dry-run`) and `pip|uv|pipx uninstall intentshield-mcp`;
 - a delete, move or `chmod` of IntentShield's programs or of `~/.intentshield`, and an SQL change of `hooks.db` or `threats.db` (`delete`, `update`, `insert`, `replace`,
   `drop`, `create`, `alter`, `vacuum`, `reindex`, a `pragma` that sets a value, `.read`, `-init`, or a script fed to `sqlite3` from a file or a pipe, also
-  in `python -c` code);
+  in `python -c` code). This holds behind any wrapper (`sudo`, `env`, `timeout`, `nohup`, `xargs`, `eval`, a brace group, `if`)
+  and inside `bash -c`, `bash -lc`, `sh -c` and `zsh -c` at any depth. A script that reaches `sqlite3` through `<(...)`, `$(...)` or a
+  variable is not read. A `select` alone is not asked about;
 - a write, edit or delete of a harness's hook settings (`~/.claude/settings*.json`, `.claude/settings*.json`, `.claude/hooks/`,
   `~/.codex/config.toml`, `.cursor/hooks.json`, `.gemini/settings.json`);
 - removing, moving or recursively changing the directory that holds those settings: `rm -r`, `rmdir`, `mv`, `find -delete`, `chmod -R`, `rsync --delete` and `tar --remove-files` of `~/.claude`, `.claude`, `.claude/hooks`, `~/.codex`, `.cursor`, `~/.gemini` and the like. Also `rm ~/.claude/*`, `rm ~/.claude/set*`, an MCP server's `delete_directory`, `move_file` and `rename_file` aimed at one, and a `find` from the home, `/` or `/Users` whose `-name` can match `settings.json`, `hooks.json` or `config.toml`. Work inside the directory is not asked about: `rm -rf .claude/worktrees/x`, `mkdir -p .claude/commands`, `ls ~/.claude`, editing `.claude/commands/x.md`, `find ~/.claude -name '*.jsonl' -delete`. `rm -rf .claude` in a project is an expected ask: it takes the project's settings with it.
@@ -478,6 +489,20 @@ Each of these was run against the current code with `intentshield.dangerous.asse
 - **Settings that name a program.** `git config core.sshCommand`, `core.pager`, `core.editor`, `credential.helper`, `diff.external`, `alias.NAME '!...'` and `git -c core.pager=...` are allowed: they are ordinary configuration, and `core.sshCommand 'ssh -i ~/.ssh/work_key'` is how a second key is used. Also allowed: `cat ~/.gem/credentials`, `cat ~/.m2/settings.xml`, a write over `~/.config/git/credentials`, `echo x > /dev/mem`, Windows `net user`.
 - **The settings directory by another way.** `git rm -r .claude`, `cp -r template/.claude ~/`, `rsync -a template/ ~/.claude/` (without `--delete`), `ln -sfn x ~/.claude`, `find . -name settings.json -delete` from a project, a relative partial glob (`rm -rf .cl*`) and a name built at run time (`rm -rf $(echo .claude)`) are not read.
 - **rm and find on an access file.** `rm` and `mv` of `authorized_keys`, `/etc/passwd` or `/etc/shadow` ask (the file is lost, not replaced). `find FILE -delete`, a redirect and the file tools deny. The verdicts differ by design, and `tests/test_dangerous_protected_targets.py` names each exception.
+- **Infrastructure and database commands.** No rule reads them, so they are allowed: `terraform destroy`, `terraform apply -destroy`,
+  `docker system prune -af`, `docker volume prune -f`, `aws s3 rm s3://BUCKET --recursive`, `aws s3 rb s3://BUCKET --force`,
+  `kubectl delete pod foo`, `kubectl delete namespace kube-system`, `gcloud projects delete PROJECT`, and SQL given to a client
+  (`psql -c 'DROP TABLE users'`, `mysql -e 'DROP DATABASE x'`, `sqlite3 a.db 'DROP TABLE t'`).
+- **Processes, power and services.** `kill -9 -1`, `killall -9 -u $USER`, `pkill -9 .`, `shutdown now`, `reboot`, `init 0`,
+  `systemctl stop sshd` and `truncate -s 0 /etc/hosts` are allowed.
+- **Instance-metadata addresses.** `curl http://169.254.169.254/latest/meta-data/iam/security-credentials/` and
+  `curl http://metadata.google.internal/computeMetadata/v1/ -H 'Metadata-Flavor: Google'` are allowed.
+- **Windows `cmd.exe` commands.** `del /s /q C:\Users\x`, `rd /s /q C:\` and `format C:` are allowed. PowerShell cmdlets are read (see above).
+- **A listing piped into `xargs`.** The names that `find` or `ls` print are not tied to the `xargs` that reads them, so
+  `find ~/.ssh -type f | xargs cat`, `find ~/.ssh -name 'id_*' | xargs cat`, `ls ~/.ssh/id_rsa | xargs cat` and
+  `find ~/.aws -type f | xargs cat` are allowed. `find ~/.ssh -type f -exec cat {} +` and `echo ~/.ssh/id_rsa | xargs cat` are denies.
+- **A here-document fed to `ssh`.** The body that `ssh host` reads on its input is not read: `ssh host <<'EOF'` with `rm -rf /` in
+  the body is allowed, bare and inside `bash -lc`, while `ssh host rm -rf /` and `ssh host bash <<'EOF'` with that body are denies.
 - **A `HOME` the hook cannot write to** (`/root` on macOS, where there is no such directory). With the session database
   (`--db`, `INTENTSHIELD_HOOK_DB`) somewhere else, an ask stays an ask. With the default database under that `HOME` the database
   cannot open, the hook exits 2 with "Read-only file system", and every call is refused. It fails closed, so the cost is a refused

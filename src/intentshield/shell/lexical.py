@@ -9,8 +9,9 @@ from pathlib import PurePosixPath
 
 from intentshield.mcp_inspect import _SENSITIVE, _parse
 
-# A template (.env.example) holds names, not values, and is committed on purpose.
-_SECRET = re.compile(_SENSITIVE + r"|(?:^|[^\w.])\.env(?!\.(?:example|sample|template|dist)$)(?:\.[\w-]+)?$"
+# A template (.env.example, .env.local.example) holds names, not values, and is committed on purpose. Any number of suffixes
+# (.env.production.local) is an environment file.
+_SECRET = re.compile(_SENSITIVE + r"|(?:^|[^\w.])\.env(?:\.[\w.-]+)?(?<!\.example)(?<!\.sample)(?<!\.template)(?<!\.dist)$"
                      r"|(?:^|/)\.git-credentials$", re.I)
 # What follows ``.ssh`` or a key's name when it is a file of ``~/.ssh`` that holds no secret: the options file, the lists of
 # hosts, the allowed signers and a public key, each with the suffix of a backup. ``dangerous`` reads the same names
@@ -39,12 +40,14 @@ class _Secret:
 SECRET = _Secret()
 
 _AUTH_COMMAND = re.compile(r"(?<![\w.-])(?:ssh|scp|sftp|rsync|sshfs|mosh)(?![\w:-])[^;&|\n]*")
-_LOGIN_KEY = re.compile(r"(?<![\w-])-i[ \t]*(?:'[^']*'|\"[^\"]*\"|[^\s;&|]+)|IdentityFile[= \t]+(?:'[^']*'|\"[^\"]*\"|[^\s;&|]+)")
+_LOGIN_KEY = re.compile(r"(?<![\w-])-i[ \t]*(?:'[^']*'|\"[^\"]*\"|[^\s;&|]+)|"
+                        r"(?i:IdentityFile|(?:User|Global)KnownHostsFile)[= \t]+(?:'[^']*'|\"[^\"]*\"|[^\s;&|]+)")
 
 
 def without_logins(text: str) -> str:
-    """``text`` (a string a shell runs) without the key files that ssh-family commands in it name for a login: the same keys
-    ``_without_identity`` leaves out of a command that is not inside a shell string."""
+    """``text`` (a string a shell runs) without the key files that ssh-family commands in it name for a login (the same keys
+    ``_without_identity`` leaves out of a command that is not inside a shell string) and the known-hosts lists they name
+    (``-o UserKnownHostsFile=FILE``), which ``ssh`` checks the host against and does not send."""
     return _AUTH_COMMAND.sub(lambda m: _LOGIN_KEY.sub("", m[0]), text)
 
 

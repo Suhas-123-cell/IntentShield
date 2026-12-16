@@ -40,10 +40,13 @@ FILE_SPELLINGS = {
             "~/.ssh/../.ssh/id_rsa", "~/proj/../.ssh/id_rsa", "'~/.ssh/id_rsa'", '"$HOME/.ssh/id_rsa"', "$HOME/.ssh/id_r''sa",
             f"{HOME}/.ssh/id_rsa", f"{HOME}//.ssh/id_rsa", "~/.ssh/id_{rsa,x}", "~/.ssh/id_*", "~/.ssh/id_r?a", "~/.ssh/id_[r]sa",
             "~/.ssh/ID_RSA", "~/.ssh/id_rsa/", "~/.ssh/id_rsa.bak", "~/.ssh/work_ed25519", "~/.ssh/id_ed25519",
-            "\\~/.ssh/id_rsa".replace("\\", "")],
+            "\\~/.ssh/id_rsa".replace("\\", ""),
+            # a glob in the directory and one in the file name
+            "~/.s*h/id_*", "~/.s*/id_*", "~/.s*h/*", "~/.s?h/id_*", "~/.ss?/id_*", "~/.[s]sh/*", "~/.[s]sh/id_*",
+            "~/.[s]sh/id_?sa", f"{HOME}/.s*h/id_*"],
     "cloud": ["~/.aws/credentials", "$HOME/.aws/credentials", "${HOME}/.aws/credentials", "~/.aws//credentials",
               "~/.aws/../.aws/credentials", f"{HOME}/.aws/credentials", "~/.aws/cred*", "~/.aws/*", "'~/.aws/credentials'",
-              "~/.AWS/CREDENTIALS"],
+              "~/.AWS/CREDENTIALS", "~/.a?s/*", "~/.a*/cred*", "~/.[a]ws/cred*", "~/.a*/credentials"],
     "system": ["/etc/shadow", "//etc/shadow", "/etc/./shadow", "/etc/../etc/shadow", "/etc//shadow", "'/etc/shadow'",
                "/etc/shado?", "/etc/shadow/", "/ETC/SHADOW", "/private/etc/shadow"],
 }

@@ -44,11 +44,13 @@ def test_env_file_with_export_and_bad_bytes(tmp_path, monkeypatch):
     assert os.environ["ZZ_EXPORTED_KEY"] == "abc" and os.environ["ZZ_PLAIN"] == "v" and "ZZ_BAD" in os.environ
 
 
-@pytest.mark.parametrize("name", [".env.example", "app/.env.sample", ".env.template", ".env.dist"])
+@pytest.mark.parametrize("name", [".env.example", "app/.env.sample", ".env.template", ".env.dist", ".env.local.example",
+                                  "apps/web/.env.production.local.template"])
 def test_env_templates_are_not_secrets(name):
     assert not shell.SECRET.search(name)
 
 
-@pytest.mark.parametrize("name", [".env", "app/.env", ".env.local", ".env.production"])
+@pytest.mark.parametrize("name", [".env", "app/.env", ".env.local", ".env.production", ".env.production.local",
+                                  ".env.development.local", "apps/web/.env.test.local"])
 def test_env_files_are_still_secrets(name):
     assert shell.SECRET.search(name)

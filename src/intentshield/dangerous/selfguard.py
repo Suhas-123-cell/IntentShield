@@ -260,6 +260,15 @@ def _guard_hit(name: str, argv: list[str], stage: _Stage) -> Hit | None:
                 posixpath.basename(a.rstrip("/")).lower().startswith("intentshield") for a in args[:-1]):
             return Hit(ASK, f"{name} puts a program named like IntentShield's into {args[-1]}, which can replace the guard.",
                        args[-1])
+    if name in ("sqlite3", "sqlite") and any(re.search(_DB, a, re.I) for a in argv[1:]):
+        # sqlite3 on the guard's database, behind whatever runs it (sudo, env, timeout, a full path, bash -c): a statement
+        # that changes it, a script it runs, or a script fed on its input (a pipe, a redirect, a here-document)
+        script = " ".join([*argv[1:], *(target for op, target in stage.redirects if op == "<<<")])
+        last_db = max(k for k, a in enumerate(argv) if re.search(_DB, a, re.I))
+        piped = stage.piped and last_db == len(argv) - 1   # with a statement after the database, sqlite3 does not read its input
+        fed = piped or "<<" in argv or any(op in ("<", "<&", "<>") for op, _ in stage.redirects)
+        if fed or _SQL_WRITE.search(script) or _SQL_DOT.search(script):
+            return Hit(ASK, "this edits IntentShield's own database (sessions, taint, threat memory).")
     if name in _INTERPRETERS:
         joined = " ".join(argv[1:])
         if _GUARD_SURFACE.search(joined.replace("\\", "/")) and _SELF_WRITE_CODE.search(joined):

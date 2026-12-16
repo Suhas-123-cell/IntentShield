@@ -254,7 +254,7 @@ def _default_target(arg: str) -> str | None:
 _BACKUP = r"(?:\.(?:bak|old|orig|backup|save)|~)"   # a copy of a key keeps the key
 _KEY_NAME = re.compile(r"^(?:id_(?:rsa|dsa|ecdsa|ed25519|ecdsa_sk|ed25519_sk)|identity|[\w.-]{1,40}_(?:rsa|dsa|ecdsa|ed25519))"
                        + _BACKUP + "?$")
-_ENV_FILE = re.compile(r"^(?:\.env(?:\.[\w-]{1,30})?|[\w-]{1,30}\.env)$")
+_ENV_FILE = re.compile(r"^(?:\.env(?:\.[\w.-]{1,150})?|[\w-]{1,30}\.env)$")   # .env.production.local as well
 _ENV_SAMPLE = re.compile(r"\.(?:example|sample|template|dist|defaults|schema|tpl|md)$")
 _CLOUD_FILES = re.compile(r"(?:^|/)(?:\.aws/(?:credentials|sso/cache|cli/cache)|\.vault-token|\.config/gcloud/"
                           r"(?:credentials\.db|access_tokens\.db|application_default_credentials\.json|legacy_credentials)|"
@@ -407,9 +407,50 @@ def _system_glob(pattern: str) -> tuple[str, str] | None:
     return DENY, "a system secret file"
 
 
+# The directories of the credential stores above, as a path below a home or a project: a glob over one of them in the directory
+# part of a path (``~/.s*h/id_*``, ``~/.[a]ws/cred*``) is read as the directory it can be.
+_CRED_DIRS = (".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".heroku", ".oci", ".cargo", ".password-store",
+              ".terraform.d", ".codex", ".gemini", ".claude", ".config/gh", ".config/gcloud", ".config/doctl", ".config/op",
+              ".config/rclone", ".config/git", ".config/doppler", ".local/share/keyrings", "library/keychains")
+
+
+def _hidden_match(name: str, pattern: str) -> bool:
+    """``pattern`` matches the file name ``name`` as the shell matches it: a name that starts with a dot only by a pattern that
+    starts with one (``*`` is not ``.ssh``)."""
+    return (not name.startswith(".") or pattern.startswith(".")) and fnmatch.fnmatchcase(name, pattern)
+
+
+def _cred_dir_level(path: str) -> tuple[str, str] | None:
+    """The verdict on ``path`` when a glob in its directory part can be the directory of a credential store: the strongest of
+    the verdicts on the paths with that directory in its place (``~/.s*h/id_*`` is read as ``~/.ssh/id_*``)."""
+    head, _, base = path.strip().strip("\"'").rpartition("/")
+    if not head or not any(c in head for c in "*?["):
+        return None
+    parts = head.split("/")
+    best = None
+    for directory in _CRED_DIRS:
+        wanted = directory.split("/")
+        k = len(wanted)
+        if len(parts) < k or not all(_hidden_match(w, p.lower()) for w, p in zip(wanted, parts[-k:], strict=True)):
+            continue
+        hit = _cred_level_as_written("/".join([*parts[:-k], *wanted, base]))
+        if hit and (best is None or hit[0] == DENY and best[0] != DENY):
+            best = hit
+    return best
+
+
 def _cred_level(path: str) -> tuple[str, str] | None:
     """(decision, what) when ``path`` names a credential store. A path over ``_PATH_CAP`` characters (after repeated slashes are
     collapsed) is not read: it is asked about, never passed as safe."""
+    if not path:
+        return None
+    found = _cred_level_as_written(path)
+    if (found is None or found[0] != DENY) and len(path) <= _PATH_CAP and (globbed := _cred_dir_level(_clean_path(path))):
+        return globbed if found is None or globbed[0] == DENY else found
+    return found
+
+
+def _cred_level_as_written(path: str) -> tuple[str, str] | None:
     if not path:
         return None
     path = _clean_path(path)

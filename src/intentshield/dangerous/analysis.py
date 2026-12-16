@@ -30,7 +30,19 @@ from .core import (
     _note_cap,
     _Stage,
 )
-from .parsing import _FETCHERS, _INTERPRETERS, _SHELLS, _mask_data, _normalise, _stages, _substitutions
+from .parsing import (
+    _FETCHERS,
+    _INTERPRETERS,
+    _SHELLS,
+    PAYLOADS,
+    PAYLOADS_READ,
+    _mask_data,
+    _normalise,
+    _stages,
+    _substitutions,
+    blank_read_payloads,
+    payload,
+)
 from .paths import (
     _CLI_SECRETS,
     _CRED_TEXT,
@@ -172,7 +184,7 @@ def _shell_text_hits(name: str, argv: list[str], intent: str, depth: int, state:
     else:
         for k, a in enumerate(argv[1:], 1):
             if a.startswith("-") and not a.startswith("--") and "c" in a[1:] and k + 1 < len(argv):
-                code = argv[k + 1]
+                code = payload(argv[k + 1])  # with its newlines: a here-document's body in it is data, as it is bare
                 break
     if code and depth < _MAX_DEPTH:
         return _analyse(code, intent, depth + 1, state, sudo)
@@ -615,14 +627,19 @@ def _analyse(command: str, intent: str, depth: int, state: dict[str, Any], sudo:
         hits.append(_limit_hit(f"the command has {note}, too long to read in full; check the part after that."))
     if stages is None:
         return hits
-    hits.extend(_walk_stages(stages, intent, depth, state, sudo))
+    read: list[tuple[int, str, str]] = []
+    read_token = PAYLOADS_READ.set(read)  # the words of this text whose text a shell was given (see parsing.payload)
+    try:
+        hits.extend(_walk_stages(stages, intent, depth, state, sudo))
+    finally:
+        PAYLOADS_READ.reset(read_token)
     for pipe in _pipe_hits(stages, intent):
         if not any(h.reason == pipe.reason for h in hits):
             hits.append(pipe)
     run = _download_run(stages)
     if run:
         hits.append(run)
-    spans = _substitutions(data)
+    spans = _substitutions(blank_read_payloads(text, data, read))
     for a, b in spans[:_MAX_SUBSTITUTIONS]:
         body = text[a:b]  # from the unmasked text: the code inside may quote
         if body.strip() and depth < _MAX_DEPTH:
@@ -695,7 +712,7 @@ def assess_shell(command: str, intent: str = "", powershell: bool = False, cwd: 
         return None
     token, home_token, seen = _WORKDIR.set(cwd), _EVENT_HOMES.set(tuple(homes)), links.start()
     caps: list[str] = []
-    caps_token = _CAPS.set(caps)
+    caps_token, payloads_token = _CAPS.set(caps), PAYLOADS.set({})
     try:
         hits = _analyse(command, intent, 0, {})
         if powershell:
@@ -703,6 +720,7 @@ def assess_shell(command: str, intent: str = "", powershell: bool = False, cwd: 
         if links.over_budget():
             hits.append(_limit_hit(links.TOO_MANY_LINKS))
     finally:
+        PAYLOADS.reset(payloads_token)
         _CAPS.reset(caps_token)
         links.finish(seen)
         _EVENT_HOMES.reset(home_token)
