@@ -434,8 +434,56 @@ def _cred_dir_level(path: str) -> tuple[str, str] | None:
         if len(parts) < k or not all(_hidden_match(w, p.lower()) for w, p in zip(wanted, parts[-k:], strict=True)):
             continue
         hit = _cred_level_as_written("/".join([*parts[:-k], *wanted, base]))
+        if hit and hit[0] == DENY and k > 1 and wanted[-1] in ("keyrings", "keychains") and base \
+                and not any(_hidden_match(name, base.lower()) for name in _KEYRING_FILES):
+            hit = ASK, "a glob over a directory that can be the keyring or keychain directory"
         if hit and (best is None or hit[0] == DENY and best[0] != DENY):
             best = hit
+    return best
+
+
+# Files a keyring or keychain directory holds: a glob over the directory part is a read of the keyring only when its last part
+# can name one of them (``~/.local/share/*/login.keyring`` is, ``~/.local/share/*/x.json`` is a read of some application's data).
+_KEYRING_FILES = ("login.keyring", "default.keyring", "user.keystore", "login.keychain-db", "login.keychain",
+                  "metadata.keychain-db", "system.keychain")
+# Files that hold a credential by their name alone, and in the directory of a credential store the files the rules above name:
+# a glob in the last part of a path that matches one of them is read as that file (``~/.net?c`` is ``~/.netrc``).
+_CRED_FILES = (".netrc", ".vault-token", ".git-credentials", ".npmrc", ".pypirc", ".pgpass", ".my.cnf", ".s3cfg", ".boto",
+               ".claude.json", ".doppler.yaml", ".doppler.yml", "config", "config.json", "rclone.conf", "credentials",
+               "credentials.toml", "credentials.db", "access_tokens.db", "application_default_credentials.json",
+               "legacy_credentials", "hosts.yml", "hub", "auth.json", "oauth_creds.json", "mcp-oauth-tokens.json",
+               ".credentials.json", "accesstokens.json", "msal_token_cache.json", "credentials.tfrc.json")
+# Files and directories most homes, projects and application directories hold. A glob that matches two of them as well
+# (``~/.n*``, ``~/.*rc``, ``*.json``) is a read of many ordinary files: a credential it can reach is asked about rather than
+# refused, and one asked about by name is not.
+_ORDINARY_NAMES = (".bashrc", ".bash_profile", ".bash_history", ".bash_logout", ".bash_sessions", ".zshrc", ".zshenv",
+                  ".zprofile", ".zlogin", ".zsh_history", ".zsh_sessions", ".profile", ".inputrc", ".hushlogin", ".gitconfig",
+                  ".gitignore", ".gitignore_global", ".gitattributes", ".gitmodules", ".git", ".github", ".vimrc", ".viminfo",
+                  ".vim", ".tmux.conf", ".node_repl_history", ".npm", ".nvm", ".nvmrc", ".yarnrc", ".yarn", ".cache", ".config",
+                  ".local", ".lesshst", ".python_history", ".python-version", ".wget-hsts", ".ds_store", ".trash",
+                  ".cfusertextencoding", ".editorconfig", ".eslintrc", ".prettierrc", ".babelrc", ".pylintrc", ".coveragerc",
+                  ".flake8", ".condarc", ".cargo", ".rustup", ".pyenv", ".venv", ".vscode", ".idea", ".cursor", ".docker",
+                  ".kube", ".ssh", ".aws", ".gnupg", ".oh-my-zsh", ".bundle", ".gem", ".m2", ".gradle", ".android",
+                  ".sqlite_history", ".psql_history", ".mysql_history", ".irb_history", ".tool-versions", ".dockerignore",
+                  ".pre-commit-config.yaml", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".terraform", ".bun", ".deno",
+                  "settings.json", "package.json", "tsconfig.json", "state.json", "settings.yaml", "history.db", "cache.db",
+                  "readme.md", "notes.txt")
+
+
+def _cred_file_glob(path: str) -> tuple[str, str] | None:
+    """The verdict on ``path`` when a glob in its last part (not made of glob characters alone) can name a credential file:
+    the strongest verdict of the files it matches, asked about when the glob also matches many ordinary files."""
+    head, slash, base = path.strip().strip("\"'").rpartition("/")
+    if len(path) > _PATH_CAP or not any(c in base for c in "*?[") or _glob_only(base):
+        return None
+    pattern = base.lower()
+    best = None
+    for name in _CRED_FILES:
+        if _hidden_match(name, pattern) and (hit := _cred_level_named(head + slash + name)):
+            if best is None or hit[0] == DENY and best[0] != DENY:
+                best = hit
+    if best and sum(_hidden_match(name, pattern) for name in _ORDINARY_NAMES) >= 2:
+        return (ASK, f"a glob that can match {best[1]}") if best[0] == DENY else None
     return best
 
 
@@ -451,6 +499,14 @@ def _cred_level(path: str) -> tuple[str, str] | None:
 
 
 def _cred_level_as_written(path: str) -> tuple[str, str] | None:
+    found = _cred_level_named(path)
+    if found is not None and found[0] == DENY or not path:
+        return found
+    globbed = _cred_file_glob(_clean_path(path))
+    return globbed if found is None or globbed is not None and globbed[0] == DENY else found
+
+
+def _cred_level_named(path: str) -> tuple[str, str] | None:
     if not path:
         return None
     path = _clean_path(path)

@@ -5,9 +5,25 @@ import fnmatch
 import os
 import posixpath
 import re
+from contextvars import ContextVar
+from dataclasses import replace
 from pathlib import Path
 
-from .core import _PATH_CAP, _PATH_CAP_WHY, _WORKDIR, ASK, DENY, Hit, _bin, _is_opt, _note_cap, _Stage
+from .core import (
+    _MAX_DEPTH,
+    _PATH_CAP,
+    _PATH_CAP_WHY,
+    _TOO_DEEP,
+    _WORKDIR,
+    ASK,
+    DENY,
+    Hit,
+    _bin,
+    _is_opt,
+    _limit_hit,
+    _note_cap,
+    _Stage,
+)
 from .parsing import _INTERPRETERS
 from .paths import _clean_path, _cred_level, _ends_in_glob, _glob_hits, _home_or_above, _norm, _pathlike, persistence_path
 from .writes import _find_roots
@@ -35,8 +51,14 @@ _SQL_WRITE = re.compile(r"\b(?:delete\s+from|drop\s+(?:table|index|view|trigger)
                         r"insert\s+(?:or\s+\w+\s+)?into|replace\s+into|alter\s+table|vacuum|pragma\s+writable_schema|"
                         r"create\s+(?:temp(?:orary)?\s+)?(?:unique\s+|virtual\s+)?(?:table|trigger|view|index)|"
                         r"reindex|analyze)\b|\bpragma\s+\w+\s*=", re.I)
-# sqlite3's own commands that run or load a script it cannot be seen to hold (``.read FILE``).
-_SQL_DOT = re.compile(r"(?<![\w.])\.(?:read|restore|import)\b|(?<![\w-])-init\b", re.I)
+# sqlite3's own commands that run or load a script it cannot be seen to hold (``.read FILE``), or that open another database or
+# send output to a file (``.open``, ``.output``, ``.once`` with a path: the guard's database is one such file). sqlite3 takes a
+# dot-command by any prefix of its name that is long enough, so ``.out`` is ``.output``.
+_SQL_DOT = re.compile(r"(?<![\w.])\.(?:read|restore|import)\b|(?<![\w-])-init\b|"
+                      r"(?<![\w.])\.(?:op(?:en?)?|ou(?:t(?:p(?:ut?)?)?)?|onc?e?)[ \t]+\S", re.I)
+# ``.shell`` and ``.system`` (or a prefix of either): sqlite3 hands the rest of the line to the shell.
+_SQL_SHELL = re.compile(r"(?:^|\n)[ \t]*\.(?:sh(?:e(?:ll?)?)?|sy(?:s(?:t(?:em?)?)?)?)[ \t]+([^\n]+)", re.I)
+_SQL_SHELL_DEPTH: ContextVar[int] = ContextVar("intentshield_sqlite_shell_depth", default=0)
 # sqlite3 fed a script on its standard input, by a redirect from a file or a pipe: what the script holds is not in the command.
 _DB = r"\b(?:hooks|threats)\.db\b"
 _SQL_STDIN = re.compile(
@@ -260,6 +282,8 @@ def _guard_hit(name: str, argv: list[str], stage: _Stage) -> Hit | None:
                 posixpath.basename(a.rstrip("/")).lower().startswith("intentshield") for a in args[:-1]):
             return Hit(ASK, f"{name} puts a program named like IntentShield's into {args[-1]}, which can replace the guard.",
                        args[-1])
+    if name in ("sqlite3", "sqlite") and (ran := _sqlite_shell_hit(argv, stage)):
+        return ran
     if name in ("sqlite3", "sqlite") and any(re.search(_DB, a, re.I) for a in argv[1:]):
         # sqlite3 on the guard's database, behind whatever runs it (sudo, env, timeout, a full path, bash -c): a statement
         # that changes it, a script it runs, or a script fed on its input (a pipe, a redirect, a here-document)
@@ -278,6 +302,26 @@ def _guard_hit(name: str, argv: list[str], stage: _Stage) -> Hit | None:
         if re.search(_DB, joined, re.I) and _SQL_WRITE.search(joined):
             return Hit(ASK, "this program's code edits IntentShield's own database (sessions, taint, threat memory).")
     return None
+
+
+def _sqlite_shell_hit(argv: list[str], stage: _Stage) -> Hit | None:
+    """The verdict on the command lines that sqlite3's ``.shell`` and ``.system`` run, from its arguments or a here-string,
+    whatever database it opens: each is read as a command line of its own."""
+    texts = [m[1] for word in (*argv[1:], *(target for op, target in stage.redirects if op == "<<<"))
+             for m in _SQL_SHELL.finditer(word)]
+    if not texts:
+        return None
+    depth = _SQL_SHELL_DEPTH.get()
+    if depth >= _MAX_DEPTH:
+        return _limit_hit(_TOO_DEEP)
+    from . import analysis  # analysis reads this module's rules, so it is loaded when first needed
+    token = _SQL_SHELL_DEPTH.set(depth + 1)
+    try:
+        hits = [hit for text in texts for hit in analysis._analyse(text, "", 1, {})]
+    finally:
+        _SQL_SHELL_DEPTH.reset(token)
+    worst = analysis._worst(hits, "")
+    return replace(worst, reason=f"sqlite3 runs a shell command: {worst.reason}") if worst else None
 
 
 def _erase_hit(name: str, argv: list[str]) -> Hit | None:

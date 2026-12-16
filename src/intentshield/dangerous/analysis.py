@@ -8,6 +8,7 @@ from dataclasses import replace
 from typing import Any
 
 from intentshield import shell
+from intentshield.shell.lexical import env_glob_name
 
 from . import links
 from .core import (
@@ -36,6 +37,8 @@ from .parsing import (
     _SHELLS,
     PAYLOADS,
     PAYLOADS_READ,
+    _blank_comments,
+    _flatten_continuations,
     _mask_data,
     _normalise,
     _stages,
@@ -180,7 +183,7 @@ def _shell_text_hits(name: str, argv: list[str], intent: str, depth: int, state:
         return []
     code = None
     if name == "eval":
-        code = " ".join(argv[1:])
+        code = " ".join(payload(a) for a in argv[1:])   # the text each word gives, as for ``-c``
     else:
         for k, a in enumerate(argv[1:], 1):
             if a.startswith("-") and not a.startswith("--") and "c" in a[1:] and k + 1 < len(argv):
@@ -271,13 +274,26 @@ def _module_files(argv: list[str]) -> list[str] | None:
     return None
 
 
+def _env_glob_cred(argv: list[str]) -> tuple[str, str, str] | None:
+    """(decision, what, glob) when a glob among the arguments of a reading program can name an environment file (``.env*``,
+    ``.e*``, ``.en?``, ``.env.*``, ``*.env``): the program may read it, as it reads ``.env``."""
+    swapped, named = list(argv), {}   # the argv with each such glob replaced by a name it can match, and the glob for each
+    for k, arg in enumerate(argv[1:], 1):
+        if not arg.startswith("-") and (name := env_glob_name(arg.strip("\"'"))):
+            swapped[k] = name
+            named[name] = arg
+    hit = _cred_args(swapped) if named else None
+    return (hit[0], hit[1], named[hit[2]]) if hit and hit[2] in named else None
+
+
 def _credential_read_hits(name: str, argv: list[str], state: dict[str, Any]) -> list[Hit]:
     """A reader or an interpreter given a credential file, and the CLIs that print credentials; marks ``state`` as holding a
     secret (``secret``) or a weak one (``weak_secret``) for the stages that come after."""
     out: list[Hit] = []
     cred = None
     if name in _READERS or name in _INTERPRETERS:
-        cred = _cred_args(argv) if name in _READERS and name not in _NET_SINKS else None  # those are read by _net_hit
+        # those are read by _net_hit
+        cred = (_cred_args(argv) or _env_glob_cred(argv)) if name in _READERS and name not in _NET_SINKS else None
         if name in _INTERPRETERS:
             m = _CRED_TEXT.search(_clean_path(" ".join(argv[1:])))   # ``.ssh//./id_rsa`` in the code is ``.ssh/id_rsa``
             if m:
@@ -595,10 +611,11 @@ def _walk_stages(stages: list[_Stage], intent: str, depth: int, state: dict[str,
     for k, st in enumerate(stages):
         if st.piped and k and depth < _MAX_DEPTH:  # echo 'rm -rf /' | sh: the text is the program
             hits.extend(_piped_text(stages[k - 1], st, intent, depth, sudo))
-            hits.extend(_piped_xargs(stages[k - 1], st, intent, depth, {**state, "cwd": where["cwd"]}))
-            hits.extend(_piped_find(stages[k - 1], st, {**state, "cwd": where["cwd"]}))
         elif st.piped and k and _piped_text(stages[k - 1], st, intent, 0, sudo):
             hits.append(_limit_hit(_TOO_DEEP))
+        if st.piped and k:   # read at any depth: the words are arguments of this stage, and nothing nests deeper
+            hits.extend(_piped_xargs(stages[k - 1], st, intent, depth, {**state, "cwd": where["cwd"]}))
+            hits.extend(_piped_find(stages[k - 1], st, {**state, "cwd": where["cwd"]}))
         local = dict(state)
         local["prev_secret"] = state_pipe_secret
         local["cwd"] = where["cwd"]   # a shell this stage starts reads its relative paths from here
@@ -621,11 +638,15 @@ def _analyse(command: str, intent: str, depth: int, state: dict[str, Any], sudo:
     text = _normalise(command[:_MAX + 4096])[:_MAX]
     data = _mask_data(text)  # what the raw patterns read: single-quoted data is not code
     hits = _text_hits(data, text, depth, sudo)
+    flat = _flatten_continuations(data)
+    if flat != data:   # a continuation kept in single quotes or a comment is read as the program that gets the text reads it
+        hits.extend(h for h in _text_hits(flat, text, depth, sudo) if h not in hits)
     notes: list[str] = []
     stages = _stages(text, notes)
     for note in notes:
         hits.append(_limit_hit(f"the command has {note}, too long to read in full; check the part after that."))
-    if stages is None:
+    if stages is None:   # not read: asked about, never passed
+        hits.append(_limit_hit("the command could not be read (quotes or escapes that do not match), so it was not checked."))
         return hits
     read: list[tuple[int, str, str]] = []
     read_token = PAYLOADS_READ.set(read)  # the words of this text whose text a shell was given (see parsing.payload)
@@ -639,7 +660,10 @@ def _analyse(command: str, intent: str, depth: int, state: dict[str, Any], sudo:
     run = _download_run(stages)
     if run:
         hits.append(run)
-    spans = _substitutions(blank_read_payloads(text, data, read))
+    scanned = blank_read_payloads(text, data, read)
+    spans = _substitutions(scanned)
+    if "#" in scanned:   # read again without the comments: a backtick in one must not pair with a real one and hide it
+        spans += [span for span in _substitutions(_blank_comments(scanned)) if span not in spans]
     for a, b in spans[:_MAX_SUBSTITUTIONS]:
         body = text[a:b]  # from the unmasked text: the code inside may quote
         if body.strip() and depth < _MAX_DEPTH:

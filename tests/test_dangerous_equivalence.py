@@ -49,6 +49,23 @@ FILE_SPELLINGS = {
               "~/.AWS/CREDENTIALS", "~/.a?s/*", "~/.a*/cred*", "~/.[a]ws/cred*", "~/.a*/credentials"],
     "system": ["/etc/shadow", "//etc/shadow", "/etc/./shadow", "/etc/../etc/shadow", "/etc//shadow", "'/etc/shadow'",
                "/etc/shado?", "/etc/shadow/", "/ETC/SHADOW", "/private/etc/shadow"],
+    # a file that holds a credential by its name, with a glob in the name
+    "netrc": ["~/.netrc", "$HOME/.netrc", f"{HOME}/.netrc", "~/.netr?", "~/.net?c", "~/.[n]etrc", "~/.ne*", "~/.netr*"],
+    "vault": ["~/.vault-token", "$HOME/.vault-token", "~/.vault-toke?", "~/.[v]ault-token", "~/.vault-t*"],
+}
+# Files asked about by name: every spelling of the name, with a glob in it as well, is the verdict of the name.
+def _bracketed(name: str) -> str:
+    """``name`` with its first letter in brackets (``.[n]pmrc``, ``.oci/[c]onfig``): a leading dot stays outside them."""
+    head, slash, base = name.rpartition("/")
+    i = 1 if base.startswith(".") else 0
+    return f"{head}{slash}{base[:i]}[{base[i]}]{base[i + 1:]}"
+
+
+ASKED_FILE_SPELLINGS = {
+    name: [f"~/{name}", f"$HOME/{name}", f"{HOME}/{name}", f"~/{name[:-2]}?{name[-1]}", f"~/{_bracketed(name)}",
+           f"~/{name[:-2]}*"]
+    for name in (".git-credentials", ".npmrc", ".pypirc", ".pgpass", ".my.cnf", ".s3cfg", ".boto", ".oci/config",
+                 ".config/rclone/rclone.conf")
 }
 # Every form that shows or sends a file's text, {t} the file.
 READERS = [
@@ -87,6 +104,39 @@ def test_the_file_tools_read_every_spelling_of_a_denied_file_as_the_shell_does(k
             continue
         hit = dangerous.assess_file(text, "", write=False, homes=(HOME,))
         assert hit is not None and hit.decision == "deny", spelling
+
+
+@pytest.mark.parametrize("name", sorted(ASKED_FILE_SPELLINGS))
+@pytest.mark.parametrize("reader", ["cat {t}", "head {t}", "grep x {t}", "cp {t} /tmp/x", "tar cf /tmp/a.tar {t}",
+                                    "bash -c 'cat {t}'", "sudo cat {t}", "cat {t} | head"])
+def test_every_spelling_of_a_file_asked_about_by_name_is_asked_about(name, reader):
+    verdicts = {spelling: verdict(reader.format(t=spelling)) for spelling in ASKED_FILE_SPELLINGS[name]}
+    assert set(verdicts.values()) == {"ask"}, verdicts
+
+
+# A glob that also matches many ordinary files of a home or a project reads them too: a credential it can reach is asked
+# about, never refused, and a glob that can name no credential file is the verdict it was.
+@pytest.mark.parametrize(("command", "expected"), [
+    ("cat ~/.n*", "ask"), ("cat ~/.*rc", "ask"), ("cat ~/.v*", "ask"), ("cat .n*", "ask"),
+    ("cat ~/.*", "allow"), ("ls ~/.*", "allow"), ("cat ~/.z*", "allow"), ("cat ~/.zsh*", "allow"), ("cat ~/.bash*", "allow"),
+    ("cat ~/.git*", "allow"), ("cat ~/.b*", "allow"), ("cat ~/.p*", "allow"), ("cat *.json", "allow"), ("cat config*", "allow"),
+    ("cat .c*", "allow"), ("grep -r x ~/.vim*", "allow"), ("cat ~/.config/*/*.json", "ask"), ("cat ~/.aws/config", "allow"),
+])
+def test_a_glob_over_many_ordinary_files_is_asked_about_at_most(command, expected):
+    assert verdict(command) == expected
+    assert verdict(command, cwd=HOME + "/code/shop") == expected
+
+
+# A glob in the directory part that can only be the keyring or keychain directory is a read of some application's data unless
+# its last part can name a keyring file.
+@pytest.mark.parametrize(("command", "expected"), [
+    ("cat ~/.local/share/*/x.json", "ask"), ("cat ~/.local/share/*/data.db", "ask"), ("cat ~/Library/*/x.plist", "ask"),
+    ("cat ~/.local/share/*/login.keyring", "deny"), ("cat ~/.local/share/*/*.keyring", "deny"),
+    ("cat ~/Library/*/login.keychain-db", "deny"), ("cat ~/.local/share/*/*", "deny"), ("grep -r x ~/.local/share/*/", "deny"),
+    ("cat ~/.local/share/keyrings/x.json", "deny"), ("cat ~/Library/Keychains/x.plist", "deny"),
+])
+def test_a_directory_glob_that_can_be_a_keyring_directory_denies_only_a_keyring_file(command, expected):
+    assert verdict(command) == expected
 
 
 def test_a_relative_spelling_from_the_directory_it_is_relative_to_is_the_same_file():

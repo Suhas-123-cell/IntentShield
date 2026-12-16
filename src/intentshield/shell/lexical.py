@@ -1,6 +1,7 @@
 """The words of a command line: the operators and quote marks, the program lists and the patterns the reader looks for."""
 from __future__ import annotations
 
+import fnmatch
 import re
 import shlex
 import threading
@@ -21,6 +22,32 @@ _SSH_PUBLIC = re.compile(r"/(?:config|known_hosts2?(?:\.[\w.-]{1,40}|~)?|authori
 _PUBLIC_KEY_SUFFIX = re.compile(r"\.pub(?![\w.-])", re.I)
 
 
+# Names of the .env family that a glob in the last part of a path may stand for. The templates (``.env.example``, ``.env.sample``)
+# hold names and not values, and are left out.
+ENV_NAMES = (".env", ".env.local", ".env.production", ".env.development", ".env.test", ".env.staging", ".env.production.local",
+             "app.env", "prod.env", "production.env", "secrets.env")
+_GLOB_CHARS = frozenset("*?[")
+_BRACKETS = re.compile(r"\[[^\]]*\]")
+_GLOB_WORD = re.compile(r"[^\s'\"`;&|<>()=,@]+")
+
+
+def env_glob_name(word: str) -> str:
+    """A name of the .env family that the glob in the last part of ``word`` can match (``.env*``, ``.e*``, ``.en?``, ``.env.*``,
+    ``*.env``), with the directory part of ``word`` in front of it, else an empty string. A glob made of glob characters alone
+    (``*``, ``.*``, ``[a-z]*``) and one that cannot match such a name (``*.txt``, ``.env.exa*``) are not one."""
+    head, slash, base = word.strip().rpartition("/")
+    pattern = base.lower()
+    if len(pattern) > 100 or not _GLOB_CHARS & set(pattern):
+        return ""
+    plain = _BRACKETS.sub("", pattern)
+    if set(plain) <= {"?", "*"} or plain[:1] == "." and "*" in plain[1:] and set(plain[1:]) <= {"?", "*"}:
+        return ""
+    for name in ENV_NAMES:
+        if (not name.startswith(".") or pattern.startswith(".")) and fnmatch.fnmatchcase(name, pattern):
+            return head + slash + name
+    return ""
+
+
 class _Secret:
     """``SECRET.search(text)``: the first match of a sensitive path or name in ``text`` that is not a public file of ``~/.ssh``
     (``ssh -F ~/.ssh/config``, ``UserKnownHostsFile=~/.ssh/known_hosts``, ``id_rsa.pub``): those are not secrets, as ``cat`` of
@@ -34,6 +61,10 @@ class _Secret:
             if match[0].lower().endswith(".ssh") and _SSH_PUBLIC.match(rest):
                 continue
             return match
+        if _GLOB_CHARS & set(text):   # a glob that can name an environment file is read as the file is
+            for word in _GLOB_WORD.finditer(text):
+                if env_glob_name(word[0]):
+                    return word
         return None
 
 

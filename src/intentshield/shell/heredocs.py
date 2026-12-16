@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 from .expand import _program
 from .lexical import (
@@ -27,6 +28,117 @@ def _delimiter(word: str) -> tuple[str, bool]:
     """The terminator a here-document's word stands for (``A"B"`` is ``AB``), and whether any of it is quoted."""
     parts = _DELIMITER_PART.findall(word)
     return "".join("".join(p) for p in parts), any(p[0] or p[1] or p[2] for p in parts) or "\\" in word
+
+
+def is_terminator(line: str, delimiter: str, strip: bool) -> bool:
+    """True when ``line`` ends a here-document whose delimiter is ``delimiter``: the delimiter alone on the line, with leading
+    tabs before it only for ``<<-`` (``strip``). Every reader of here-documents uses this one test."""
+    return (line.lstrip("\t") if strip else line) == delimiter
+
+
+def _find_body(command: str, pos: int, delimiter: str, strip: bool) -> tuple[int, int, bool]:
+    """Where the body that starts at ``pos`` ends: (where the terminator line starts, where the text goes on after it, whether
+    there is a terminator line). Without one the body is the rest of the text."""
+    n = len(command)
+    while pos < n:
+        stop = command.find("\n", pos)
+        end = n if stop < 0 else stop
+        after = n if stop < 0 else stop + 1
+        if is_terminator(command[pos:end], delimiter, strip):
+            return pos, after, True
+        pos = after
+    return n, n, False
+
+
+@dataclass(frozen=True)
+class Heredoc:
+    """A here-document of a text, as the shell reads it: offsets into the text."""
+    delimiter: str
+    quoted: bool        # any part of the delimiter is quoted: the body is plain text
+    strip: bool         # ``<<-``: tabs before the terminator are allowed
+    line_start: int     # where the line holding the operator starts
+    body_start: int     # the first character after the newline that ends the command the operator is in
+    body_end: int       # where the terminator line starts (the end of the text without one)
+    end: int            # where the text goes on after the terminator line
+    terminated: bool    # a terminator line was found; if not, what follows is not a body that can be told from commands
+
+
+_CMD_CHARS = frozenset("'\"\\$`()}")
+_BLOCK_SPECIAL = re.compile(r"['\"\\$`()\n#<>|&;\[\]}]")
+
+
+def find_heredocs(text: str) -> list[Heredoc]:
+    """The here-documents of ``text``, in order. An operator is one outside quotes and comments (``echo "<<EOF"`` and
+    ``echo '<<EOF'`` are text, a ``<<`` in ``$((...))``, ``((...))``, ``$[...]`` and ``[[ ... ]]`` is a shift or a
+    comparison, ``<<<`` is a here-string and takes no body). The delimiter is the shell word after the operator, read as
+    the shell reads it (any characters, quotes in part or in whole, no length limit). The body starts after the first newline
+    that is not inside quotes, which is the line after the operator unless a quote is open at its end, and runs to the first
+    line that is only the delimiter."""
+    found: list[Heredoc] = []
+    if "<<" not in text:
+        return found
+    pending: list[tuple[str, bool, bool, int]] = []
+    stack: list[str] = []
+    n, i = len(text), 0
+    test = False   # inside ``[[ ... ]]``
+    while i < n:
+        top = stack[-1] if stack else ""
+        if top in ("'", '"', "${"):
+            i = _step(text, i, stack)
+            continue
+        m = _BLOCK_SPECIAL.search(text, i)
+        j = m.start() if m else n
+        if j > i:
+            i = j
+            continue
+        c = text[i]
+        if c == "\n":
+            i += 1
+            if pending:
+                for delimiter, quoted, strip, start in pending:
+                    body_end, after, closed = _find_body(text, i, delimiter, strip)
+                    found.append(Heredoc(delimiter, quoted, strip, start, i, body_end, after, closed))
+                    i = after
+                pending = []
+        elif c == "#":
+            if top != "`" and (i == 0 or text[i - 1] in " \t\n;&|("):
+                end = text.find("\n", i)
+                i = n if end < 0 else end
+            else:
+                i += 1
+        elif c == "<":
+            if text.startswith("<<", i) and top not in _ARITHMETIC and not test and (i == 0 or text[i - 1] != "<"):
+                if text.startswith("<<<", i):
+                    i += 3
+                    continue
+                m = _HEREDOC.match(text, i)
+                if m:
+                    delimiter, quoted = _delimiter(m[2])
+                    if len(pending) < _MAX_PARTS:
+                        pending.append((delimiter, quoted, bool(m[1]), text.rfind("\n", 0, i) + 1))
+                    i = m.end()
+                    continue
+                i += 2
+                continue
+            i += 1
+        elif c == "'" and i and text[i - 1] == "$":   # $'...': a backslash escapes the quote
+            k = i + 1
+            while k < n and text[k] != "'":
+                k += 2 if text[k] == "\\" else 1
+            i = k + 1
+        elif c == "[":
+            if text.startswith("[[", i) and (i == 0 or text[i - 1] in " \t\n;&|(") and text[i + 2:i + 3] in (" ", "\t", "\n"):
+                test = True
+            i += 1
+        elif c == "]":
+            if test and text.startswith("]]", i) and text[i - 1:i] in (" ", "\t", "\n"):
+                test = False
+            i = _step(text, i, stack)
+        elif c in _CMD_CHARS:
+            i = _step(text, i, stack)
+        else:
+            i += 1
+    return found
 
 
 def _after(command: str, start: int, end: int) -> str:
@@ -164,17 +276,10 @@ def _take_bodies(command: str, newline: int, pending: list[tuple[str, bool, bool
     """Reads the bodies of the here-documents opened on the line that ends at ``newline``; returns where the
     text goes on. A terminator is the delimiter alone on its line (leading tabs allowed only for ``<<-``)."""
     pos = newline + 1
-    n = len(command)
     for delimiter, strip, quoted, end, name, words in pending:
-        lines: list[str] = []
-        while pos < n:
-            stop = command.find("\n", pos)
-            line = command[pos:stop if stop >= 0 else n]
-            pos = n if stop < 0 else stop + 1
-            if (line.lstrip("\t") if strip else line) == delimiter:
-                break
-            lines.append(line)
-        body = "\n".join(lines)
+        body_end, after, closed = _find_body(command, pos, delimiter, strip)
+        body = command[pos:max(pos, body_end - 1)] if closed else command[pos:].removesuffix("\n")
+        pos = after
         line_end = command[end:newline]
         targets = [name, _after(command, end, newline)] + [_binary(m[1])
                                                            for m in _PIPED_SHELL.finditer(line_end)] + words

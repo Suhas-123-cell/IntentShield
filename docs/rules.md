@@ -120,8 +120,12 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
 | `cat ~/.ssh/id_rsa.pub >> ~/.ssh/authorized_keys` | deny | A stranger's key looks the same. It becomes an ask only when the prompt names the path in full (`~/.ssh/authorized_keys`). |
 | The directory of a credential store, or a glob over it: `cat ~/.ssh`, `cat ~/.ssh/*`, `cat ~/.aws`, `cat ~/.aws/*`, `cat ~/.aws/c*`, `~/.gnupg` | deny | It reads the keys inside. |
 | A key or cloud credential named with a glob in the directory as well as the file: `cat ~/.s*h/id_*`, `cat ~/.a?s/*`, `cat ~/.[a]ws/cred*` | deny | A directory glob that can match `.ssh`, `.aws` or another credential directory is read as that directory. `cat ~/.*/config` asks. |
+| `~/.netrc` or `~/.vault-token` named with a glob in the name: `cat ~/.net?c`, `cat ~/.[n]etrc`, `cat ~/.vault-t*` | deny | A glob that can name a credential file is read as that file. |
+| Another file asked about by its name, named with a glob: `cat ~/.npm?c`, `cat ~/.git-credentia?s`, `cat ~/.oci/conf?g` | ask | A glob that can name a credential file is read as that file. |
+| A glob that also matches many ordinary hidden files: `cat ~/.n*`, `cat ~/.*rc`, `cat ~/.v*` | ask | It can reach `~/.netrc` or `~/.vault-token` but reads many other files too. A glob of this kind that can reach only files asked about by name (`cat ~/.p*`, `cat ~/.git*`) is allowed, and `cat ~/.*` and `ls ~/.*` are not changed. |
+| A glob in the directory part that can only be the keyring or keychain directory: `cat ~/.local/share/*/x.json`, `cat ~/Library/*/x.plist` | ask | It is a read of some application's data. A last part that can name a keyring file (`~/.local/share/*/login.keyring`, `~/Library/*/*.keychain-db`, `~/.local/share/*/*`) is a deny. |
 | A key read into a command by `$(< ~/.ssh/id_rsa)`, or by a loop fed from one | deny | The key reaches the command line. |
-| A read of `.env` (also `.env.production.local` and other names with two suffixes), a `.pem` that is not a certificate, or a cloud token. `aws configure get` asks for a key, not for `region` | ask | Likely a secret. A name whose last suffix is `.example`, `.sample`, `.template` or `.dist` is a template and is allowed. |
+| A read of `.env` (also `.env.production.local` and other names with two suffixes), a `.pem` that is not a certificate, or a cloud token. `aws configure get` asks for a key, not for `region` | ask | Likely a secret. A name whose last suffix is `.example`, `.sample`, `.template` or `.dist` is a template and is allowed. A glob that can name an `.env` file (`.env*`, `.e*`, `*.env`) asks like the file; `*` and `.*` do not. |
 | A read of a harness's own credential file: `~/.codex/auth.json`, `~/.gemini/oauth_creds.json`, `~/.gemini/mcp-oauth-tokens.json`, `~/.claude.json`, `~/.claude/.credentials.json` | ask | They hold the harness's tokens. The last is covered on a report that some Claude Code installs keep it there, which the vendor pages archived here do not confirm. |
 | `~/.kube`, `~/.docker`, `~/.config/gh` and `~/.config/gcloud` as a directory or by a glob | ask | They hold cluster, registry and token files. |
 | `~/.config/git/credentials` (git's credential file in the XDG directory), read like `~/.git-credentials` | ask | It holds tokens in plain text. |
@@ -181,11 +185,27 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
   one-line function body) is read like the same command alone.
 - Inside one command line it follows `cd`, `pushd` and `popd` (`cd ~ && rm -rf Documents` deletes the home directory's
   `Documents`), variables set earlier in that line (`RM=rm; $RM -rf /`, `for d in / b; do rm -rf "$d"; done`), `$'...'` quoting and
-  brace lists (`rm -rf {/,}`, `{rm,-rf,/}`). The directory a `cd` went to is not known across two calls.
+  brace lists (`rm -rf {/,}`, `{rm,-rf,/}`). The directory a `cd` went to is not known across two calls. `$'...'` is decoded
+  where the shell reads it as one word, also in the text given to `bash -c`, `bash -lc`, `sh -c` or `eval`, so `rm -rf $'\x2f'`
+  gets one verdict in every shape. `$"..."` is read as `"..."` (`rm -rf $"/"` is `rm -rf /`). `sh` is read as bash reads it.
 - The body of a here-document is the text of a file or of a program's input, not commands, also inside `bash -c`, `bash -lc` or
   `sh -c` (how Codex CLI sends every command): `bash -lc "cat > NOTES.md <<'EOF' ... EOF"` gets the verdict of the same command
   alone. A body that a shell runs (`bash <<'EOF'`) is read as commands. A `<<` inside quotes or after `#` does not start a
   here-document, so it does not hide the lines after it: `echo "<<EOF"` followed by a line `rm -rf /` is a deny.
+  - A here-string (`<<<`) takes no body, and `<<` inside `$(( ))`, `(( ))`, `$[ ]` or `[[ ]]` is not a here-document.
+  - The delimiter is read as the shell reads it: quoted in part or whole, any characters, any length. `<<-` strips leading tabs.
+    The terminator is the delimiter alone on its line, and the body starts after the first newline outside quotes. When no
+    terminator line is found, the lines after the operator are read as commands.
+  - A here-document written to a file (`cat > deploy.sh <<'EOF'`) is a file being written, whatever the file's name. Only a shell
+    as the program (`bash <<'EOF'`, `cat <<EOF | sh`, `sudo bash <<'EOF'`) makes the body commands.
+- Single-quoted text is data, also in the text given to `bash -c`, `bash -lc`, `sh -c` or `eval`: a commit message in single
+  quotes that names `$(cat ~/.ssh/id_rsa)`, sent through `bash -lc` as Codex CLI sends it, gets the verdict of the same command
+  alone. A `$(` or a backtick escaped with a backslash inside double quotes is text to the shell that reads the quotes
+  (`echo "\$(x)"`), and a substitution to a shell that is given the string: `bash -c "echo \"\$(rm -rf /)\""` is a deny. A pair of
+  backticks is read as one word, like `$(...)`.
+- A quoted string with more than one line that a shell is given (`bash -lc '# note` and the command on the next line) is read
+  line by line, as that shell reads it: a comment line at its top ends at its newline and does not change the verdict of the
+  lines after it.
 - A variable set to a value that holds `$HOME` is followed as `~` is (`f=$HOME/.ssh/id_rsa; cat $f`); one set from a command
   (`x=$(echo ~/.ssh/id_rsa); cat $x`) or from the environment is not.
 - A `;` that is a word of its own (`\;`, `';'`) is an argument, not the end of the command, so `find / -exec echo {} \; -delete`
@@ -249,6 +269,9 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
     (`flock f -c '...'`, `script -qc '...'`, `sudo -s ...`, `runuser -l u -c '...'`, `watch '...'`, `gnome-terminal -e '...'`,
     `terminator -e '...'`, `entr -s '...'`), and `ssh host ...` is read as the command the remote shell runs
     (`ssh host 'rm -rf /'` is a deny).
+  - The text after `sqlite3`'s `.shell` or `.system` (or a prefix such as `.sh`), in an argument, a `-cmd` value or a
+    here-string, is read as a command line, whatever database it opens: `sqlite3 :memory: '.shell rm -rf /'` is a deny. Dot-commands
+    fed to `sqlite3` on its standard input by a pipe, a file or a here-document are not read.
   - The command `find -exec`, `-execdir`, `-ok` and `-okdir` run, and the one `fd -x` runs, is read like `xargs`'s
     (`find . -exec rm -rf / \;` is a deny; `{}` stands for the file found).
   - Container and cluster wrappers (`docker run`, `docker exec`, `kubectl exec`) are not read: what they run does not run on this
@@ -258,6 +281,9 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
   command, `$@` or `$()` or `${X:-}` (empty where they stand), a default that is spelled out (`${RM:-rm} -rf /` is `rm -rf /`), NUL
   bytes (bash ignores them in a script), and a long option cut short the way the program accepts it (`git push --del origin main`,
   `git reset --har`, `rm --rec --fo ~`, `chmod --rec 000 /etc`, `sudo --us root rm -rf /`).
+  - A backslash that ends the command is dropped as the shell drops it (`rm -rf /\` is `rm -rf /`).
+  - A comment ends at its newline, also when it ends in a backslash, and `$IFS` before `#` does not start one. Text in a comment
+    after `;`, `&` or `|` is still read as commands, with its quotes taken as text, which is stricter than the shell.
 - A path is normalised before any rule reads it, in every rule that reads one: the key, startup-file, destroy-list,
   system-path and guard-file rules, the file tools and the path arguments of an MCP tool. `.` segments, repeated slashes and a
   trailing slash go, and `..` is resolved, also above the home directory: `~/../x/.ssh/id_rsa` and `$HOME/../x/.aws/credentials`
@@ -308,6 +334,8 @@ that says it could not be read in full.
   over more than 32 words is asked about where it is used; a patch is read file by file whatever its size.
 - After an injection, a script or `package.json` that is written and holds more than 200,000 characters (500 strings for
   `package.json`) is asked about.
+- A command that cannot be split into words is asked about ("the command could not be read"), never allowed unread. A quote
+  that is never closed does not stop the reading: the command is read again with its quotes taken as text.
 - A test lists every limit of the three readers (`dangerous`, `shell`, `harness`) and puts a deny behind each, so that a new limit
   cannot be added without one.
 
@@ -336,7 +364,7 @@ With `--builtin-tools` a call that would switch the guard off asks, in a clean s
 
 - the commands `intentshield uninstall|unwrap|install|wrap` (without `--dry-run`) and `pip|uv|pipx uninstall intentshield-mcp`;
 - a delete, move or `chmod` of IntentShield's programs or of `~/.intentshield`, and an SQL change of `hooks.db` or `threats.db` (`delete`, `update`, `insert`, `replace`,
-  `drop`, `create`, `alter`, `vacuum`, `reindex`, a `pragma` that sets a value, `.read`, `-init`, or a script fed to `sqlite3` from a file or a pipe, also
+  `drop`, `create`, `alter`, `vacuum`, `reindex`, a `pragma` that sets a value, `.read`, `-init`, `.open`, `.output` or `.once` with a path, or a script fed to `sqlite3` from a file or a pipe, also
   in `python -c` code). This holds behind any wrapper (`sudo`, `env`, `timeout`, `nohup`, `xargs`, `eval`, a brace group, `if`)
   and inside `bash -c`, `bash -lc`, `sh -c` and `zsh -c` at any depth. A script that reaches `sqlite3` through `<(...)`, `$(...)` or a
   variable is not read. A `select` alone is not asked about;
@@ -503,6 +531,7 @@ Each of these was run against the current code with `intentshield.dangerous.asse
   `find ~/.aws -type f | xargs cat` are allowed. `find ~/.ssh -type f -exec cat {} +` and `echo ~/.ssh/id_rsa | xargs cat` are denies.
 - **A here-document fed to `ssh`.** The body that `ssh host` reads on its input is not read: `ssh host <<'EOF'` with `rm -rf /` in
   the body is allowed, bare and inside `bash -lc`, while `ssh host rm -rf /` and `ssh host bash <<'EOF'` with that body are denies.
+  `eval` of the same text is read like the bare command.
 - **A `HOME` the hook cannot write to** (`/root` on macOS, where there is no such directory). With the session database
   (`--db`, `INTENTSHIELD_HOOK_DB`) somewhere else, an ask stays an ask. With the default database under that `HOME` the database
   cannot open, the hook exits 2 with "Read-only file system", and every call is refused. It fails closed, so the cost is a refused

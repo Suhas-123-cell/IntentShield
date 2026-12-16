@@ -3,8 +3,13 @@ from __future__ import annotations
 
 import re
 import shlex
+from bisect import bisect_right
 from collections import Counter
 from contextvars import ContextVar
+from typing import NamedTuple
+
+from intentshield.shell.heredocs import find_heredocs
+from intentshield.shell.lexical import _step
 
 from .core import _MAX, _MAX_STAGES, _MAX_SUBSTITUTIONS, _MAX_TOKENS, _bin, _Stage
 from .paths import _CRON, _PERSIST
@@ -13,8 +18,6 @@ from .paths import _CRON, _PERSIST
 
 _PUNCT = frozenset("|&;()<>")
 _SPLIT_OPS = re.compile(r"<\(|>\(|&&|\|\||\|&|;;|<<<|<<|>>|>&|&>>|&>|<&|<>|>\||[<>|&;()]")
-_HEREDOC = re.compile(r"<<-?[ \t]*['\"]?([A-Za-z_][\w-]{0,40})['\"]?")
-_SHELL_WORD = re.compile(r"\b(?:ba|z|da|k)?sh\b")
 _ASSIGN = re.compile(r"^[A-Za-z_]\w{0,60}=")
 _FD = re.compile(r"^\d{1,2}$")
 _OPS = frozenset({"|", "&&", "||", ";", "&", "|&", ";;", "(", ")", "<(", ">("})
@@ -36,15 +39,29 @@ _INTERPRETERS = frozenset({"python", "python3", "python2", "perl", "ruby", "node
 _FETCHERS = frozenset({"curl", "wget", "fetch", "aria2c", "lwp-download", "http", "https", "xh"})
 
 
+def _escaped(data: str, at: int) -> bool:
+    """True when the character at ``at`` has an odd number of backslashes before it: the shell reads it as text."""
+    k = at
+    while k and data[k - 1] == "\\":
+        k -= 1
+    return (at - k) % 2 == 1
+
+
 def _substitutions(data: str) -> list[tuple[int, int]]:
     """The spans of the command substitutions ``$(...)`` (with the parentheses inside them matched) and backticks in ``data``.
-    An unclosed one runs to the end of the text."""
+    An unclosed one runs to the end of the text. One whose first character is escaped (``\\$(x)``) is text."""
     spans: list[tuple[int, int]] = []
     n, i = len(data), 0
     while len(spans) <= _MAX_SUBSTITUTIONS and i < n:
         a, b = data.find("$(", i), data.find("`", i)
         if a < 0 and b < 0:
             break
+        if 0 <= a and (b < 0 or a < b) and _escaped(data, a):
+            i = a + 2
+            continue
+        if 0 <= b and (a < 0 or b < a) and _escaped(data, b):
+            i = b + 1
+            continue
         if b < 0 or 0 <= a < b:
             if data.startswith("$((", a):  # arithmetic: what is inside is read when it holds a substitution of its own
                 i = a + 3
@@ -75,80 +92,73 @@ def _strip_keywords(argv: list[str]) -> list[str]:
     return argv[i:]
 
 
-def _unquoted_heredoc(line: str, quote: tuple[str, ...]) -> tuple[re.Match[str] | None, tuple[str, ...]]:
-    """The first here-document operator of ``line`` that stands outside quotes and comments, and the quotes still open at
-    the end of the line, outermost first. ``quote`` is what is open where the line starts (``bash -c 'cat <<EOF`` opens
-    one): an operator inside quotes is text (``echo "<<EOF"``), and the lines after it are commands. A command substitution
-    inside double quotes is read as the shell reads it, as commands again: ``git commit -m "$(cat <<'EOF'`` starts a
-    here-document, whose body is the message."""
-    found = None
-    i, n = 0, len(line)
-    if not quote and "<<" not in line and "'" not in line and '"' not in line:
-        return None, quote
-    open_ = list(quote)
+_REDIRECT_OPERAND = re.compile(r"(?:\d{0,2}|&)(?:>>?|<<?<?-?|>&|<&|<>|>\|)[ \t]*(?:'[^']*'|\"[^\"]*\"|\\.|[^\s;&|()<>'\"\\])+")
+_COMMAND_WORDS = re.compile(r"[\s;&|()<>`$]+")
+
+
+def _without_redirect_operands(head: str) -> str:
+    """``head`` with each redirect and its operand (``> deploy.sh``, ``<<'EOF'``) taken out. Only an operator the shell reads
+    as one counts: a ``<<`` or ``>`` inside quotes is text (``echo 'a<<b'; bash <<'EOF'``), and what follows it on the line is
+    still read."""
+    out: list[str] = []
+    stack: list[str] = []
+    i, n = 0, len(head)
     while i < n:
-        c = line[i]
-        top = open_[-1] if open_ else ""
-        if top == "'":
-            if c == "'":
-                open_.pop()
-        elif top == "$'":
-            if c == "\\":
-                i += 1
-            elif c == "'":
-                open_.pop()
-        elif top == '"':
-            if c == "\\":
-                i += 1
-            elif c == '"':
-                open_.pop()
-            elif c == "$" and line.startswith("$(", i) and not line.startswith("$((", i):
-                open_.append("(")
-                i += 1
-        elif c == "\\":
-            i += 1
-        elif c == "'" or c == '"':
-            open_.append("$'" if c == "'" and i and line[i - 1] == "$" else c)
-        elif c == "(" and top == "(":
-            open_.append("(")
-        elif c == ")" and top == "(":
-            open_.pop()
-        elif c == "#" and (i == 0 or line[i - 1] in " \t;&|("):
-            break
-        elif c == "<" and found is None and line.startswith("<<", i):
-            found = _HEREDOC.match(line, i) or (_HEREDOC.match(line, i + 1) if line.startswith("<<<", i) else None)
-            i += 2
+        top = stack[-1] if stack else ""
+        if top in ("'", '"', "${"):
+            j = _step(head, i, stack)
+        elif head[i] in "<>&0123456789" and (m := _REDIRECT_OPERAND.match(head, i)):
+            out.append(" ")
+            i = m.end()
             continue
-        i += 1
-    return found, tuple(open_)
+        elif head[i] in "'\"\\$`()}]":
+            j = _step(head, i, stack)
+        else:
+            j = i + 1
+        out.append(head[i:j])
+        i = j
+    return "".join(out)
+
+
+def _runs(head: str, names: frozenset[str]) -> bool:
+    """True when a word of ``head`` (the line that holds a here-document operator) names one of the programs ``names``. The
+    words that follow a redirect operator (``> deploy.sh``, ``<<'EOF'``) are file names and delimiters, not programs, and a
+    file name that ends in ``.sh`` is not a shell."""
+    for word in _COMMAND_WORDS.split(_without_redirect_operands(head)):
+        if word and _bin(word.strip("'\"\\")) in names:
+            return True
+    return False
+
+
+def _line_numbers(text: str) -> list[int]:
+    """Where each line of ``text`` starts."""
+    starts, pos = [0], text.find("\n")
+    while pos >= 0:
+        starts.append(pos + 1)
+        pos = text.find("\n", pos + 1)
+    return starts
 
 
 def _strip_heredocs(text: str, kept: list[int] | None = None) -> str:
-    """Drops here-document bodies (text for a file or a program's stdin) unless the line starts a shell. ``kept`` gets the
-    number of each line of ``text`` that stays, in order."""
-    out, lines, i = [], text.split("\n"), 0
+    """Drops here-document bodies (text for a file or a program's stdin) unless the line starts a shell, which reads its body as
+    commands (``bash <<'EOF'``, ``cat <<EOF | sh``). A body with no terminator line stays: the lines are read
+    as commands, as if the here-document were not there. ``kept`` gets the number of each line of ``text`` that stays."""
     kept = [] if kept is None else kept
-    quote: tuple[str, ...] = ()
-    while i < len(lines):
-        line = lines[i]
-        out.append(line)
-        kept.append(i)
-        i += 1
-        m, quote = _unquoted_heredoc(line, quote)
-        if m and "<<<" not in line[m.start():m.start() + 3]:
-            end = i
-            while end < len(lines) and lines[end].strip() != m[1]:
-                end += 1
-            if _SHELL_WORD.search(line):
-                out.extend(lines[i:end])
-                kept.extend(range(i, end))
-            i = end + 1
-    return "\n".join(out)
+    docs = [d for d in find_heredocs(text) if d.terminated]
+    lines = text.split("\n")
+    if not docs:
+        kept.extend(range(len(lines)))
+        return text
+    starts = _line_numbers(text)
+    dropped: set[int] = set()
+    for d in docs:
+        first, last = bisect_right(starts, d.body_start) - 1, bisect_right(starts, d.body_end) - 1
+        dropped.update([last] if _runs(text[d.line_start:d.body_start], _SHELLS) else range(first, last + 1))
+    keep = [k for k in range(len(lines)) if k not in dropped]
+    kept.extend(keep)
+    return "\n".join(lines[k] for k in keep)
 
 
-_CODE_WORD = re.compile(r"\b(?:(?:ba|z|da|k)?sh|python[\d.]*|perl|ruby|node|php|deno|bun|lua|pwsh|eval|source|su|ssh|awk|ga"
-                        r"wk|mawk|"
-                        r"nawk|xargs|watch|parallel|osascript|expect|at|batch)\b")
 _CODE_RUNNERS = _SHELLS | _INTERPRETERS | frozenset({"eval", "su", "ssh", "watch", "xargs", "source", ".", "awk", "gawk", "mawk",
                                                      "nawk",
                                                       "parallel", "osascript", "expect", "at", "batch"})
@@ -157,35 +167,16 @@ _CMD_END = frozenset(";|&()`\n")
 
 def _blank_heredocs(buf: list[str]) -> None:
     """Blanks the body of a quoted here-document (plain text, the shell expands nothing in it) unless its line starts a
-    program. The quotes of an unquoted body are dropped so an apostrophe in it is not read as a quote."""
+    program. The quotes of an unquoted body are dropped so an apostrophe in it is not read as a quote. The same for a body with
+    no terminator line, which runs to the end of the text: its quotes are text to the shell, and what is in it is not data."""
     text = "".join(buf)
-    pos = 0
-    lines = text.split("\n")
-    starts = []
-    for line in lines:
-        starts.append(pos)
-        pos += len(line) + 1
-    i = 0
-    unterminated: set[str] = set()
-    while i < len(lines):
-        line = lines[i]
-        i += 1
-        m = _HEREDOC.search(line)
-        if not m or "<<<" in line[m.start():m.start() + 3]:
+    for d in find_heredocs(text):
+        if _runs(text[d.line_start:d.body_start], _CODE_RUNNERS):
             continue
-        if m[1] in unterminated or _CODE_WORD.search(line):
-            continue
-        end = i
-        while end < len(lines) and lines[end].strip() != m[1]:
-            end += 1
-        if end >= len(lines):
-            unterminated.add(m[1])  # not searched for again: a line of ``<<X`` repeated must not cost a scan each
-            continue
-        quoted = bool(re.match(r"<<-?[ \t]*['\"\\]", line[m.start():]))
-        for k in range(starts[i], starts[end] - 1):
-            if buf[k] != "\n" and (quoted or buf[k] in "'\""):
+        end = max(d.body_start, d.body_end - 1) if d.terminated else len(buf)
+        for k in range(d.body_start, end):
+            if buf[k] != "\n" and (d.quoted and d.terminated or buf[k] in "'\""):
                 buf[k] = " "
-        i = end + 1
 
 
 def _mask_data(text: str) -> str:
@@ -301,20 +292,83 @@ def _decode_ansi_c(match: re.Match[str]) -> str:
     return "'" + "".join(out).replace("'", "'\\''") + "'"
 
 
-_CONTINUATION = re.compile(r"(?<!\\)((?:\\\\)*)\\\r?\n")
+def _decode_ansi_words(text: str) -> str:
+    """``text`` with each ``$'...'`` word that the shell reads as one (outside single and double quotes, in a command
+    substitution too) decoded by :func:`_decode_ansi_c`. A ``$'`` inside quotes is text: it belongs to the shell that is given
+    the quoted text, and is decoded when that text is read in its turn (``bash -c 'rm -rf $'"'"'\\x2f'"'"''``)."""
+    out: list[str] = []
+    stack: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        top = stack[-1] if stack else ""
+        if top not in ("'", '"') and text.startswith("$'", i) and (m := _ANSI_C.match(text, i)):
+            out.append(_decode_ansi_c(m))
+            i = m.end()
+            continue
+        j = _step(text, i, stack)
+        out.append(text[i:j])
+        i = j
+    return "".join(out)
+
+
+def _unescape_in_double_quotes(text: str) -> str:
+    """``text`` with the backslash taken off a ``$`` and a backtick inside double quotes. The shell takes it off there and the
+    tokenizer keeps it, so that the word a shell is given would read ``\\$(rm -rf /)``, which is text, where the shell is given
+    ``$(rm -rf /)``, which it runs (``bash -c "echo \\"\\$(rm -rf /)\\""``)."""
+    if "\\$" not in text and "\\`" not in text or '"' not in text:
+        return text
+    out: list[str] = []
+    stack: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        if stack and stack[-1] == '"' and text[i] == "\\" and text[i + 1:i + 2] in ("$", "`"):
+            out.append(text[i + 1])
+            i += 2
+            continue
+        j = _step(text, i, stack)
+        out.append(text[i:j])
+        i = j
+    return "".join(out)
+
+
+def _plain_locale_quotes(text: str) -> str:
+    """``text`` with the ``$`` taken off each ``$"..."`` outside quotes: the shell reads it as ``"..."`` (a string to
+    translate), so ``rm -rf $"/"`` is ``rm -rf "/"``."""
+    if '$"' not in text:
+        return text
+    out: list[str] = []
+    stack: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        top = stack[-1] if stack else ""
+        if top not in ("'", '"') and text.startswith('$"', i) and text[i - 1:i] != "$" and not _escaped(text, i):
+            i += 1
+            continue
+        j = _step(text, i, stack)
+        out.append(text[i:j])
+        i = j
+    return "".join(out)
+
+
+_CONTINUATION = re.compile(r"\\\r?\n")
+_JOIN_SPECIAL = re.compile(r"['\"\\$`()#}\]]")
 _IFS = re.compile(r"\$\{IFS\}(?:\$\d)?|\$IFS(?![A-Za-z0-9_])(?:\$\d)?")
 _WORD_CHAR = re.compile(r"[\w./~$@%+=:,-]")
 
 
 def _lexical(text: str, comments: bool) -> str:
     """``text`` with the spellings that the shell reads as nothing removed: empty quotes inside a word (``r''m`` is ``rm``), a
-    backslash before a letter (``\\rm``) and, with ``comments``, a comment after a command. Left as it is when a quote is never
-    closed, so the parser sees what it saw."""
+    backslash before a letter (``\\rm``) and, with ``comments``, a comment after a command. From a quote that is never closed
+    on, the text is left as it is, so the parser sees what it saw."""
     out: list[str] = []
     i, n = 0, len(text)
+    tail = 0   # up to here: what follows a ``;``, ``&`` or ``|`` in a comment, read as commands with its quotes taken as text
     while i < n:
         c = text[i]
-        if c == "\\":
+        if i < tail and (c in "'\"`" or c == "$" and text[i + 1:i + 2] == "'"):
+            out.append(" ")
+            i += 1
+        elif c == "\\":
             if text[i + 1:i + 2].isalpha() and text[i + 1:i + 2].isascii():  # \rm is rm, r\m is rm
                 out.append(text[i + 1])
             else:
@@ -326,8 +380,8 @@ def _lexical(text: str, comments: bool) -> str:
             j = start
             while j < n and text[j] != quote:
                 j += 2 if text[j] == "\\" and (quote == '"' or c == "$") else 1
-            if j >= n:
-                return text
+            if j >= n:   # never closed: what is before it was read, and the rest is left as it is
+                return "".join(out) + text[i:]
             empty = j == start and c != "$"
             before = out[-1][-1:] if out else ""
             if empty and (_WORD_CHAR.match(before) or _WORD_CHAR.match(text[j + 1:j + 2])):
@@ -336,8 +390,11 @@ def _lexical(text: str, comments: bool) -> str:
             out.append(text[i:j + 1])
             i = j + 1
         elif comments and c == "#" and (i == 0 or text[i - 1] in " \t\n;&|(<>"):
-            while i < n and text[i] not in "\n;&|":
+            end = text.find("\n", i)
+            end = n if end < 0 else end
+            while i < end and text[i] not in ";&|":
                 i += 1
+            tail = end   # the shell reads all of it to the end of the line as a comment; what follows an operator is read anyway
         else:
             out.append(c)
             i += 1
@@ -351,21 +408,94 @@ _EMPTY_EXPANSION = re.compile(r"\$[@*]|\$\(\s*(?:(?:true|false|:)\s*)?\)|`\s*(?:
 _DEFAULT_EXPANSION = re.compile(r"\$\{" + _SET_VAR + r"[A-Za-z_]\w{0,40}:?[-=]([^}$`'\"\\\s]{1,60})\}")
 
 
+def _join_lines(text: str) -> str:
+    """``text`` with each backslash before a newline taken out with it, so that ``rm \\<newline> -rf /`` is one command, as the
+    shell reads it. Not in single quotes (the shell keeps it there; the shell that is given the text joins it, when that text is
+    read in its turn) and not in a comment: a comment runs to the end of its line whatever it ends in, and the next line is a
+    command (``# note \\<newline>cat ~/.ssh/id_rsa``)."""
+    if "\\" not in text or "\n" not in text:
+        return text
+    out: list[str] = []
+    stack: list[str] = []
+    last = i = 0
+    n = len(text)
+    while i < n:
+        if stack and stack[-1] == "'":
+            end = text.find("'", i)
+            i = n if end < 0 else end + 1
+            stack.pop()
+            continue
+        m = _JOIN_SPECIAL.search(text, i)
+        if not m:
+            break
+        i, c = m.start(), m[0]
+        if c == "\\":
+            if joined := _CONTINUATION.match(text, i):
+                out.append(text[last:i])
+                last = i = joined.end()
+            else:
+                i += 2
+        elif c == "#":
+            if (not stack or stack[-1] not in ('"', "${")) and (i == 0 or text[i - 1] in " \t\n;&|(<>"):
+                end = text.find("\n", i)
+                i = n if end < 0 else end
+            else:
+                i += 1
+        else:
+            i = _step(text, i, stack)
+    out.append(text[last:])
+    return "".join(out)
+
+
+def _blank_comments(text: str) -> str:
+    """``text`` with each comment blanked (same length): from a ``#`` that starts a word, outside quotes, to the end of its
+    line. The shell runs nothing in it, and a backtick in it must not pair with one that stands in a command."""
+    if "#" not in text:
+        return text
+    buf = list(text)
+    stack: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        if stack and stack[-1] == "'":
+            end = text.find("'", i)
+            i = n if end < 0 else end + 1
+            stack.pop()
+            continue
+        m = _JOIN_SPECIAL.search(text, i)
+        if not m:
+            break
+        i, c = m.start(), m[0]
+        if c == "\\":
+            i += 2
+        elif c == "#":
+            if (not stack or stack[-1] not in ('"', "${", "`")) and (i == 0 or text[i - 1] in " \t\n;&|(<>"):
+                end = text.find("\n", i)
+                end = n if end < 0 else end
+                buf[i:end] = " " * (end - i)
+                i = end
+            else:
+                i += 1
+        else:
+            i = _step(text, i, stack)
+    return "".join(buf)
+
+
 def _normalise(text: str) -> str:
     """The text as the shell reads it: NUL bytes dropped (bash ignores them in a script), line continuations joined
-    (``rm \\<newline> -rf /``), form feed and vertical tab read as blanks, ``$IFS`` read as a blank, the expansions that are empty
-    where they stand (``$@``, ``$()``, ``${X:-}``) dropped, a default that is spelled out (``${RM:-rm}``) read as that word, and
-    empty quotes inside words dropped."""
+    (``rm \\<newline> -rf /``, but not in a comment), form feed and vertical tab read as blanks, ``$IFS`` read as a blank, the
+    expansions that are empty where they stand (``$@``, ``$()``, ``${X:-}``) dropped, a default that is spelled out
+    (``${RM:-rm}``) read as that word, and empty quotes inside words dropped."""
     if "\x00" in text:
         text = text.replace("\x00", "")
-    text = _CONTINUATION.sub(r"\1", text)
+    text = _join_lines(text)
     if "$" in text or "`" in text:
         text = _EMPTY_EXPANSION.sub("", text)
         text = _DEFAULT_EXPANSION.sub(r"\1", text)
+    text = _plain_locale_quotes(text)
     if "\x0b" in text or "\x0c" in text:
         text = text.replace("\x0b", " ").replace("\x0c", " ")
     if "IFS" in text:
-        text = _IFS.sub(" ", text)
+        text = _IFS.sub(lambda m: " \\" if text[m.end():m.end() + 1] == "#" else " ", text)   # ``$IFS#x`` is no comment
     if "''" in text or '""' in text or "\\" in text:
         text = _lexical(text, comments=False)
     return text
@@ -375,10 +505,11 @@ _SUBST_SAFE = re.compile(r"[^\w ./~@:=,+-]")
 
 
 def _wrap_substitutions(text: str) -> str:
-    """``text`` with each ``$(...)`` that stands in a word outside quotes put in double quotes, with only plain characters kept
-    inside, so that the parentheses do not end the command: ``rm -rf $(echo x) /`` is ``rm -rf`` of two words, not ``rm -rf $``
-    and a command ``/``. The code inside is read on its own from the unchanged text."""
-    if "$(" not in text:
+    """``text`` with each ``$(...)`` and each backtick pair that stands in a word outside quotes put in double quotes, with only
+    plain characters kept inside, so that the parentheses, and the quotes and newlines of the code inside, do not end the command:
+    ``rm -rf $(echo x) /`` is ``rm -rf`` of two words, not ``rm -rf $`` and a command ``/``. The code inside is read on its own
+    from the unchanged text."""
+    if "$(" not in text and "`" not in text:
         return text
     out: list[str] = []
     quote = ""
@@ -407,6 +538,15 @@ def _wrap_substitutions(text: str) -> str:
                 break
             out.append('"$(' + _SUBST_SAFE.sub("_", text[i + 2:j - 1]) + ')"')
             i = j
+        elif c == "`":
+            j = i + 1
+            while j < n and text[j] != "`":
+                j += 2 if text[j] == "\\" else 1
+            if j >= n:  # never closed: left as it is
+                out.append(text[i:])
+                break
+            out.append('"`' + _SUBST_SAFE.sub("_", text[i + 1:j]) + '`"')
+            i = j + 1
         else:
             out.append(c)
             i += 1
@@ -429,22 +569,35 @@ def _unsemi(token: str) -> str:
     return ";" if token in _SEMI_BACK else _SEMI_MARK.sub(lambda m: _SEMI_BACK[m[0]], token)
 
 
-# The text a quoted word held as written, with its newlines, for each word that holds a here-document operator: the stages
-# read a newline as ``;``, which would turn the body of ``bash -c 'cat <<EOF ...'`` into commands. Each entry is the word as
-# the stages read it -> (the text the shell is given, the word as written, where it starts in the text the stages were given
-# or -1 when reading changed that text, and that text). None marks a word that two different texts, or a text that was not
-# one quoted word, could have given: it is read as the stages have it.
-PAYLOADS: ContextVar[dict[str, tuple[str, str, int, str] | None] | None] = ContextVar("intentshield_payloads", default=None)
-# Each word whose text a shell was given through :func:`payload`: where it starts, the word, and the text it is in.
+class Payload(NamedTuple):
+    """One quoted word of a command line that holds text for a shell: a here-document in it (``bash -c 'cat <<EOF ...'``), or
+    a single-quoted part with a command substitution in it (``bash -c 'git commit -m '"'"'`rm`'"'"''``)."""
+    given: str    # the text the shell is given: the word with its quotes taken off and its newlines kept
+    written: str  # the word as it stands in the command line, quotes and all
+    start: int    # where ``written`` starts in ``source``, or -1 when reading changed the text before the stages saw it
+    source: str   # the text the stages were given
+
+
+# What the stages made of the quoted words of the command line that is being read, kept for the shells that are given them.
+# The stages read a newline as ``;`` and take the quotes off, which turns the body of ``bash -c 'cat <<EOF ...'`` into commands
+# and puts the inside of a single-quoted part where the outer shell would expand it. A word is entered here, under the word the
+# stages read, only when that word can come from one text alone: it was found once, as one quoted word, and no word the stages
+# read the same way came from anywhere else. A key whose value is None was found with two texts, or with another spelling of
+# the same word: it is read as the stages have it. That can only make the verdict stricter, since nothing is skipped or blanked
+# for it. The record is a context variable because the stages are read before the shells they feed, in another function, and
+# one call reads many texts (each ``bash -c`` string in its turn): ``assess_shell`` sets it, and the readers of a text look up
+# only the words that text gave.
+PAYLOADS: ContextVar[dict[str, Payload | None] | None] = ContextVar("intentshield_payloads", default=None)
+# Each word whose text a shell was given through :func:`payload`: (where it starts, the word, the text it is in).
 PAYLOADS_READ: ContextVar[list[tuple[int, str, str]] | None] = ContextVar("intentshield_payloads_read", default=None)
 
 
 def _quoted_words(text: str) -> list[tuple[int, str]]:
-    """The words of ``text`` that hold a quoted newline, as written, with where each starts: runs of quoted strings and other
+    """The words of ``text`` that hold a quoted string, as written, with where each starts: runs of quoted strings and other
     characters up to an unquoted blank or operator character (``'a'"b"c`` is one word)."""
     found: list[tuple[int, str]] = []
     i, n = 0, len(text)
-    start, quoted_newline = 0, False
+    start, quoted = 0, False
     while i <= n:
         c = text[i] if i < n else " "
         if c == "\\":
@@ -456,53 +609,77 @@ def _quoted_words(text: str) -> list[tuple[int, str]]:
                 j += 2 if c == '"' and text[j] == "\\" else 1
             if j >= n:
                 break
-            quoted_newline = quoted_newline or "\n" in text[i:j]
+            quoted = True
             i = j + 1
             continue
         if c.isspace() or c in _PUNCT:
-            if quoted_newline:
+            if quoted:
                 found.append((start, text[start:i]))
-            start, quoted_newline = i + 1, False
+            start, quoted = i + 1, False
         i += 1
     return found
 
 
+def _holds_payload(word: str) -> bool:
+    """A quoted word that a shell may be given with text in it that the stages would misread: one with a newline in it (the
+    stages read it as ``;``, which loses where a comment ends, what a backslash before it means and where a here-document's
+    body is), or a single-quoted part with a command substitution."""
+    return "\n" in word or "'" in word and ("`" in word or "$(" in word)
+
+
+def _unique(texts: set[Payload], key: str, seen: Counter[str], counts: Counter[str], payloads: dict[str, Payload | None]) -> bool:
+    """True when ``key`` has one text: found once as a quoted word, no other word of the line reads the same, and a record
+    made before this text was read (a nested command) names the same word."""
+    if len(texts) != 1 or seen[key] != counts[key]:
+        return False
+    if key not in payloads:
+        return True
+    known = payloads[key]
+    return known is not None and known[:2] in [t[:2] for t in texts]
+
+
 def _note_payloads(text: str, raw: list[str], kept: list[int], given_text: str) -> None:
-    """Records in ``PAYLOADS`` the text of each quoted word of ``text`` (before its newlines became ``;``) that holds a
-    here-document operator, under the word the stages read, when that word comes only from that string and no line of it
-    was dropped as a here-document body (``kept``: the line of the command each line of ``text`` was). ``given_text``: the
-    text the stages were given. A word recorded before that this text spells another way loses its record."""
+    """Records in ``PAYLOADS`` each quoted word of ``text`` (before its newlines became ``;``) that holds text for a shell (see
+    :class:`Payload`), under the word the stages read, when that word comes only from that string and no line of it was dropped
+    as a here-document body (``kept``: the line of the command each line of ``text`` was). ``given_text``: the text the stages
+    were given. A word recorded before that this text spells another way loses its record."""
     payloads = PAYLOADS.get()
-    if payloads is None or not payloads and ("<<" not in text or "\n" not in text):
+    if payloads is None:
         return
-    given: dict[str, set[tuple[str, str, int, str]]] = {}
+    candidates = "\n" in text or "'" in text and ("`" in text or "$(" in text)
+    if not payloads and not candidates:
+        return
+    given: dict[str, set[Payload]] = {}
     counts: Counter[str] = Counter()
-    for at, quoted in _quoted_words(text) if "<<" in text and "\n" in text else ():
-        first = text.count("\n", 0, at)
+    starts = _line_numbers(text) if candidates else []
+    for at, quoted in _quoted_words(text) if candidates else ():
+        first = bisect_right(starts, at) - 1
         lines = kept[first:first + quoted.count("\n") + 1]
-        if "<<" not in quoted or "$'" in quoted or quoted.startswith("#") or not lines \
+        if not _holds_payload(quoted) or quoted.startswith("#") or not lines \
                 or lines != list(range(lines[0], lines[0] + len(lines))):
             continue
-        read = quoted.replace("\r", " ").replace("\n", " ; ")
+        if "$'" in quoted and _decode_ansi_words(quoted) != quoted:   # a $'...' this shell decodes: read as the stages have it
+            continue
+        read = _stage_text(quoted)
         if ";" in read:
             read = _SEMI_WORD.sub(lambda m: _SEMI_FORMS[m[0]], read)
+        # the text the shell is given: a backslash before CR LF joins the lines here as it does for the stages
+        plain = _KEPT_CONTINUATION.sub(lambda m: m[1] + "\\\n", quoted) if "\\\r" in quoted else quoted
+        read, plain = _unescape_in_double_quotes(read), _unescape_in_double_quotes(plain.replace("\r", " "))
         try:
-            as_read, as_written = shlex.split(read), shlex.split(quoted.replace("\r", " "))
+            as_read, as_written = _restore_continuations(shlex.split(read)), shlex.split(plain)
         except ValueError:
             continue
         if len(as_read) == 1 and len(as_written) == 1:
             key = _unsemi(as_read[0])
-            given.setdefault(key, set()).add((as_written[0], quoted, at if text == given_text else -1, given_text))
+            given.setdefault(key, set()).add(Payload(as_written[0], quoted, at if text == given_text else -1, given_text))
             counts[key] += 1
     if not given and not payloads:
         return
     seen = Counter(word for word in (_unsemi(token) for token in raw) if word in given or word in payloads)
     for key in seen:
         texts = given.get(key, set())
-        known = payloads.get(key, ())
-        unique = len(texts) == 1 and seen[key] == counts[key] and (known == () or known is not None and known[:2] in
-                                                                   [t[:2] for t in texts])
-        payloads[key] = next(iter(texts)) if unique else None
+        payloads[key] = next(iter(texts)) if _unique(texts, key, seen, counts, payloads) else None
 
 
 def payload(word: str) -> str:
@@ -512,15 +689,15 @@ def payload(word: str) -> str:
     if found is None:
         return word
     read = PAYLOADS_READ.get()
-    if read is not None and found[2] >= 0:
-        read.append((found[2], found[1], found[3]))
-    return found[0]
+    if read is not None and found.start >= 0:
+        read.append((found.start, found.written, found.source))
+    return found.given
 
 
 def blank_read_payloads(text: str, data: str, read: list[tuple[int, str, str]]) -> str:
     """``data`` (``text`` with data masked, same length) with the single-quoted parts of each word of ``text`` whose text a shell
     was given (``read``, from :func:`payload`) blanked: the shell that runs the word reads what is in it, with its
-    here-documents, and the shell that runs ``text`` expands nothing there."""
+    here-documents and its own quotes, and the shell that runs ``text`` expands nothing there."""
     if not read or len(data) != len(text):
         return data
     buf = list(data)
@@ -549,9 +726,47 @@ def blank_read_payloads(text: str, data: str, read: list[tuple[int, str, str]]) 
     return "".join(buf)
 
 
+# A backslash before a newline that is still in the text (in single quotes: the shell keeps both) is kept as one character in the
+# word the stages read, and put back in its token, so that the shell the word is given to reads the continuation itself.
+_KEPT_CONTINUATION = re.compile(r"(?<!\\)((?:\\\\)*)\\\r?\n")
+_CONTINUATION_MARK = "\ue0ff"
+
+
+def _flatten_continuations(text: str) -> str:
+    """``text`` with every backslash before a newline taken out with it, in single quotes and comments too: the text that the
+    patterns for what a program is given as code read (``perl -e 'fork \\<newline> while 1'``)."""
+    return _KEPT_CONTINUATION.sub(r"\1", text) if "\\" in text else text
+
+
+def _stage_text(text: str) -> str:
+    """``text`` as the stages read it: a carriage return is a blank, a newline between commands is ``;``."""
+    if "\\" in text:
+        text = _KEPT_CONTINUATION.sub(lambda m: m[1] + _CONTINUATION_MARK, text)
+    return text.replace("\r", " ").replace("\n", " ; ")
+
+
+def _restore_continuations(tokens: list[str]) -> list[str]:
+    return [t.replace(_CONTINUATION_MARK, "\\\n") if _CONTINUATION_MARK in t else t for t in tokens]
+
+
+def _drop_final_escape(text: str) -> str:
+    """``text`` without a backslash that ends it: with nothing after it to escape, the shell drops it (``cat f\\`` is ``cat f``),
+    and the tokenizer raises an error instead."""
+    stripped = text.rstrip("\\")
+    return text[:-1] if (len(text) - len(stripped)) % 2 else text
+
+
+def _tokens(text: str) -> list[str]:
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    return list(lexer)
+
+
 def _stages(text: str, notes: list[str] | None = None) -> list[_Stage] | None:
-    """The simple commands of ``text``, or None when it cannot be tokenized (unbalanced quotes). A reason is added to ``notes``
-    when a size limit stopped the reading before the end."""
+    """The simple commands of ``text``, or None when it cannot be tokenized (the caller asks about the command then, and never
+    passes it). Unbalanced quotes are read again without the quotes, and a backslash at the end is dropped, as the shell does.
+    A reason is added to ``notes`` when a size limit stopped the reading before the end."""
     notes = [] if notes is None else notes
     kept: list[int] = []
     given = text = text[:_MAX]
@@ -559,25 +774,21 @@ def _stages(text: str, notes: list[str] | None = None) -> list[_Stage] | None:
     if "#" in text:
         text = _lexical(text, comments=True)
     written = text
-    text = text.replace("\r", " ").replace("\n", " ; ")
+    text = _stage_text(text)
     if ";" in text:
         text = _SEMI_WORD.sub(lambda m: _SEMI_FORMS[m[0]], text)
+    text = _unescape_in_double_quotes(text)
     if "$'" in text:
-        text = _ANSI_C.sub(_decode_ansi_c, text)
+        text = _decode_ansi_words(text)
     text = _wrap_substitutions(text)
-    lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    lexer.commenters = ""
     try:
-        raw = list(lexer)
+        raw = _tokens(_drop_final_escape(text))
     except ValueError:  # unbalanced quotes: read it again without them, so a stray quote does not hide a command
-        lexer = shlex.shlex(text.replace("'", " ").replace('"', " "), posix=True, punctuation_chars=True)
-        lexer.whitespace_split = True
-        lexer.commenters = ""
         try:
-            raw = list(lexer)
+            raw = _tokens(_drop_final_escape(text.replace("'", " ").replace('"', " ")))
         except ValueError:
             return None
+    raw = _restore_continuations(raw)
     _note_payloads(written, raw, kept, given)
     if len(raw) > _MAX_TOKENS:
         notes.append(f"more than {_MAX_TOKENS} words")

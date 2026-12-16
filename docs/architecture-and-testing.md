@@ -159,12 +159,12 @@ Notes on the table above:
 | | `install/judgekey.py` | The judge's API key and endpoint, kept in `~/.intentshield/.env`. |
 | | `install/textedit.py` | JSON with comments and TOML edited as text, so a file keeps its comments, order and spacing. |
 | | `install/records.py` | The atomic write, the copy of a file's original text, the record of installs. |
-| Missing-package message | `_launch.py` | Lets the entry points print one line, not a traceback, when a package the command needs is missing (as on a `pip install --no-deps` install). |
+| Missing-package message | `_launch.py` | Lets the entry points print one line, not a traceback, when a package the command needs is missing (as on a `pip install --no-deps` install), and lets the `intentshield` command finish quietly when the reader of its output has gone (`\| head`). |
 | Doctor | `doctor.py` | `intentshield doctor`: checks that the hooks and proxies are installed and wired (the entry names a program that exists, the hook has run, each wrapped server's config and command exist) without starting anything; `--connect` starts each wrapped server through its proxy and lists its tools. |
 | Scanner | `scan.py` | `intentshield scan`: finds the MCP servers installed in agent harnesses, starts them as the client would and checks their tools offline. |
 | Shell parser | the package `shell/` | What a shell command reaches over the network, carries there, reads and whether it only reads; best effort, linear time. `shell/__init__.py` re-exports the public names. |
 | | `shell/lexical.py` | The words of a command line: operators, quotes, program lists and patterns. |
-| | `shell/heredocs.py` | Here-documents and the lines that carry them. |
+| | `shell/heredocs.py` | Here-documents and the lines that carry them; the one reader of a here-document that `shell/` and `dangerous/` share. |
 | | `shell/expand.py` | The variables a command assigns itself. |
 | | `shell/reading.py` | Reading one command: what each segment of a pipeline does. |
 | | `shell/network.py` | The addresses a command reaches and the data it sends (curl, wget, httpie, git). |
@@ -378,14 +378,14 @@ give; CI uses `uv sync --group dev --frozen` and has none of those variables set
 Expect every test to pass. Measured on 2026-12-17 on the working tree after release 0.4.6, on macOS with Python 3.14.8, in a run
 detached from the terminal.
 
-`pytest --collect-only` lists 19645 test cases in that tree, which on macOS is the 19640 that passed and the 5
-that skipped. The cases come from 2470 test functions: a parametrised function is collected once for each set of arguments, so the
+`pytest --collect-only` lists 20518 test cases in that tree, which on macOS is the 20513 that passed and the 5
+that skipped. The cases come from 2538 test functions: a parametrised function is collected once for each set of arguments, so the
 larger figure counts cases. Count the functions with `pytest --collect-only -q | grep '::' | sed 's/\[.*//' | sort -u | wc -l`.
 
 | platform | result |
 |---|---|
-| macOS, Python 3.14.8 (2026-12-17) | 19640 passed, 5 skipped |
-| Linux container (Debian bookworm), Python 3.14 (2026-12-17) | 19633 passed, 11 skipped |
+| macOS, Python 3.14.8 (2026-12-17) | 20513 passed, 5 skipped |
+| Linux container (Debian bookworm), Python 3.14 (2026-12-17) | 20506 passed, 11 skipped |
 | Linux container, Python 3.11, with `--cov` (93.3% covered; the floor is 85%) (the 0.4.6 tree, 2026-11-19) | 19102 passed, 11 skipped |
 
 The Python 3.11 row is from the run of 2026-11-19 on the tree of release 0.4.6, which had 19113 test cases.
@@ -442,7 +442,7 @@ For focused investigation, use the relevant file rather than repeating everythin
 
 | Files | Covered behavior |
 |---|---|
-| `test_mcp_server.py`, `test_mcp_upstream.py` | the gateway tool surface, upstream configuration, client normalization, policy bridge, transports |
+| `test_mcp_server.py`, `test_mcp_upstream.py` | the gateway tool surface, upstream configuration, client normalization, policy bridge, transports, redaction of a token after its scheme and in a content block's `_meta` and `annotations` |
 | `test_mcp_e2e.py`, `test_mcp_verify.py` | real stdio upstreams and a downstream subprocess, several upstreams, schema drift on the gateway path (the transparent proxy's rug pull is tested in `test_harness.py`), the verifier |
 | `test_proxy_wire_errors.py` | the transparent proxy over real stdio answers a request with non-object `params` with -32602 and a line that is not JSON with -32700, and keeps serving |
 | `test_mcp_upstream_connection_failure.py` | "Could not connect" names the cause: command not found, not executable, ended before answering, no answer in time |
@@ -451,7 +451,7 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_mcp_guardrail.py`, `test_lenient_reads.py` | description and output scanners, quarantine, rug pull, output taint, argument provenance, self-disclosure redaction, lenient reads |
 | `test_mcp_proxy_schema_quarantine.py`, `test_mcp_proxy_regressions.py` | proxy regressions: washed values, unscanned schema text, taint that matched only exact strings, error and transparent-mode results, cache TTL, limits |
 | `test_mcp_proxy_trusted_tools.py` | a tool whose description only names a secret file can be trusted by name and is not taught to the threat memory as an attack |
-| `test_api_models_route.py` | `GET /api/models` needs the agent or control token when an agent token is set and stays open without one; the API reports the package version |
+| `test_api_models_route.py` | `GET /api/models` needs the agent or control token when an agent token is set and stays open without one; the API reports the package version and answers only a Host header that names this machine, with nothing after the name but a numeric port |
 | `test_provenance.py` | a recipient, URL, account or path the user never gave needs review on any side-effecting call, flagged output or not |
 | `test_api_env_file_loading.py`, `test_proxy_runtime_control_plane.py`, `test_proxy_unread_tool_view_and_pins.py` | which `.env` files may configure the app; the runtime and control plane; pins and unread tools |
 | `test_dos_limits.py` | inputs a hostile server or page controls that made a rule or a parser slow, and the caps that bound a session's state |
@@ -498,9 +498,11 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_first_run_output_and_guard_replies.py` (continued) | a wrap-hook guard that repeats a key, the two demo proxy configs |
 | `test_hook_limits_and_input_shapes.py` | a shell tool input that is a list, long MCP arguments, an unusable session database, git hook overrides through the environment, an AWS setting that is not a key, MCP tool names with an empty part |
 | `test_install_doctor_and_verify_notes.py` | the `install` version line, the Codex features warning, the next step `wrap` names, and the verify command's quiet summary |
+| `test_doctor_reads_the_hide_message.py` | `doctor --connect` gets the tool's name back from the line the proxy logs when it hides a tool, as the proxy's log formatter writes it |
 | `test_outbound_posts.py` | the JSON POST helper (`outbound.py`) and its three users: the judge, the model gateway and rule induction |
 | `test_missing_dependency_message.py` | with the proxy's packages unimportable (a `--no-deps` install) the commands that need them print one line and exit 2 |
 | `test_cli_input_edges.py` | config shapes that once broke `wrap`, `unwrap` or `scan` |
+| `test_cli_subcommand_edges.py` | `--version` and a stray argument after a subcommand, port 0, a closed output pipe, one reason for a broken MCP entry in `wrap`, `scan` and `doctor`, the HTTP servers `doctor` cannot check, a warning said once, `wrap-hook --version` |
 | `test_install_cli_polish.py` | `uninstall` names only the same harness's directories and removes a directory `install` made; an inline Codex `hooks` table; `--gemini-ask` without `--builtin-tools`; doctor's lines for servers `wrap` skips and tools the proxy hid |
 | `test_install_cli_polish.py` (continued) | the refusal text of an ask; `serve` on a busy port; `--version` on the console scripts and the hook; the hook typed at a terminal; `wrap`'s note on the environment |
 
@@ -527,7 +529,7 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_dangerous_added_wrappers.py` | `dangerous/`: a program that is read as a wrapper is still given its words as an ordinary program (a key it names asks as before), a `;` word, `osascript` scripts, the options of the programs added as wrappers and a variable set from `$HOME` |
 | `test_dangerous_symlinks.py` | `dangerous/`: a symbolic link is followed for a path that exists (shell rules, file tools, `apply_patch`); the aliases of `/tmp`, `/var` and `/etc`, a home behind a link, loops, dangling links and the budget of paths |
 | `test_dangerous_reach.py` | `dangerous/`: `ln -s` of a protected directory, a search of the home or above it, and a `find` or `xargs` that runs a reader, judged by its name test |
-| `test_dangerous_equivalence.py` | `dangerous/`: every documented deny target in many spellings through many readers, writers and deleters gets one verdict; a seeded random check that a wrapper is never weaker than the command it runs |
+| `test_dangerous_equivalence.py` | `dangerous/`: every documented deny target in many spellings through many readers, writers and deleters gets one verdict; a seeded random check that a wrapper is never weaker than the command it runs; credential files named with a glob |
 | `test_dangerous_powershell.py` | the PowerShell tool is read as the POSIX commands its cmdlets mean (`Remove-Item -Recurse -Force`, `Get-Content` of a credential file, an `Invoke-WebRequest` upload, a download run with `Invoke-Expression`); other cmdlets are not read, and the tests say so |
 | `test_builtin_shell_tools.py` | `PowerShell`, `Monitor` and `apply_patch` run through the shell tool get the same rules as `Bash` with `--builtin-tools` |
 | `test_dangerous_guard_files_and_credential_paths.py` | `dangerous/` beyond a plain read or delete: the guard's own programs, package and wrapped client files, a key named by a program that no rule reads, a key fixture in the project's test directory, and the path and command arguments of an MCP tool (`--builtin-tools` only) |
@@ -542,8 +544,11 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_dangerous_protected_targets.py` | `dangerous/`: seven kinds of protected target (home and system directories, credential directories, keys, access files, hook-settings directories and files, block devices) against `rm`, `mv`, `find`, a redirect, the file tools and an MCP delete and move; each difference is a named exception |
 | `test_dangerous_closed_list_siblings.py` | `dangerous/`: git's XDG credential file, `git config core.fsmonitor`, the account commands and Cursor's file reads, each with the ordinary commands that stay allowed and the siblings left out on purpose |
 | `test_dangerous_selfguard_sql.py` | `dangerous/`: every kind of SQL statement that changes `hooks.db` or `threats.db` asks, through `sqlite3` and `python -c`; reads and other databases are allowed |
+| `test_sqlite_dot_commands.py` | `dangerous/`: the command line after `sqlite3`'s `.shell` and `.system` is read as a command on any database; `.open`, `.output` and `.once` with a path on the guard's database ask; ordinary `sqlite3` work is unchanged |
 | `test_shell_login_keys_and_selectors.py` | `shell/` and the hook: a key named by `ssh -i` inside `bash -c` and the Codex shape is not a secret read; the value of a test selector is not a path; a key that is read or sent still asks or is refused |
 | `test_shell_heredoc_payloads.py` | the body of a here-document inside `bash -c`, `bash -lc`, `sh -c` and the Codex shape gets the verdict it gets bare; a `<<` inside quotes or a comment does not hide the next lines; a body that a shell runs is still read |
+| `test_shell_unread_input.py` | a command the shell runs is never allowed unread: a trailing backslash, here-strings, odd delimiters, an operator inside quotes, `$'...'` and `$"..."`, `\$(` in a string for a second shell, a comment line atop a shell string, `xargs` at any depth, `.env` globs; data and written scripts stay allowed |
+| `test_shell_oracle.py` | a seeded run of real bash on a few hundred generated commands: a canary that ran must have been refused; skipped when bash is missing |
 | `test_dangerous_ordinary_work.py` | `dangerous/` and the hook: about 540 ordinary commands and file calls of a developer's day, on two home layouts, are allowed through the hook with `--builtin-tools`, and the few that ask are each a rule of [rules.md](rules.md) |
 | `test_shell_parser.py`, `test_shell_linear.py`, `test_shell_shifts.py` | `shell/`: newlines, here-documents, variables, wrappers, indirection, send detection, linear cost on long input |
 
@@ -584,7 +589,7 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_text_encoding.py` | every text-mode `open`, `read_text`, `write_text` and `fdopen` in `src/`, `tests/` and `benchmarks/` names its encoding |
 | `test_import_declarations.py` | every third-party package that `src/intentshield` imports is declared in `pyproject.toml` |
 | `test_workflow_files.py` | the workflow files parse (no `: ` in a plain step name), nothing installs the removed `dev` extra, and every supported Python has a classifier and a CI job |
-| `test_audit_gate.py`, `test_action_pins.py`, `test_changelog_notes.py` | the scripts under `.github/scripts`: the audit fails only on an advisory with a fixed version; each `uses:` is a SHA with a version comment, at most one major behind; release notes are the `CHANGELOG.md` section |
+| `test_audit_gate.py`, `test_action_pins.py`, `test_changelog_notes.py` | the scripts under `.github/scripts`: the audit fails only on an advisory with a fixed version; each `uses:` is a SHA with a version comment, at most one major behind; release notes are the `CHANGELOG.md` section; `persist-credentials: false` and one uv version everywhere |
 | `test_coverage_study.py`, `test_security_review_counts.py` | coverage-study instrumentation; `docs/security-review.md` table counts equal its finding rows |
 
 **Hook-fidelity study tooling (offline: no harness or model is launched)**
