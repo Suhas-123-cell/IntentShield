@@ -378,14 +378,14 @@ give; CI uses `uv sync --group dev --frozen` and has none of those variables set
 Expect every test to pass. Measured on 2026-12-17 on the working tree after release 0.4.6, on macOS with Python 3.14.8, in a run
 detached from the terminal.
 
-`pytest --collect-only` lists 19644 test cases in that tree, which on macOS is the 19639 that passed and the 5
-that skipped. The cases come from 2469 test functions: a parametrised function is collected once for each set of arguments, so the
+`pytest --collect-only` lists 19645 test cases in that tree, which on macOS is the 19640 that passed and the 5
+that skipped. The cases come from 2470 test functions: a parametrised function is collected once for each set of arguments, so the
 larger figure counts cases. Count the functions with `pytest --collect-only -q | grep '::' | sed 's/\[.*//' | sort -u | wc -l`.
 
 | platform | result |
 |---|---|
-| macOS, Python 3.14.8 (2026-12-17) | 19639 passed, 5 skipped |
-| Linux container (Debian bookworm), Python 3.14 (2026-12-17) | 19632 passed, 11 skipped |
+| macOS, Python 3.14.8 (2026-12-17) | 19640 passed, 5 skipped |
+| Linux container (Debian bookworm), Python 3.14 (2026-12-17) | 19633 passed, 11 skipped |
 | Linux container, Python 3.11, with `--cov` (93.3% covered; the floor is 85%) (the 0.4.6 tree, 2026-11-19) | 19102 passed, 11 skipped |
 
 The Python 3.11 row is from the run of 2026-11-19 on the tree of release 0.4.6, which had 19113 test cases.

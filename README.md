@@ -28,6 +28,7 @@ intentshield demo                  # sample calls through the real hook: an allo
 intentshield install claude        # the hook; or codex, cursor, gemini. MCP calls only: add --builtin-tools for shell, file and web tools (best effort)
                                    # --scope project: this directory only (not Codex)
 intentshield wrap .mcp.json        # the proxy, on a file that lists your MCP servers (below); it checks tool descriptions, which the hook cannot see
+intentshield-mcp-verify --demo --stdio --summary   # optional: the proxy's own check against a bundled demo server
 ```
 
 > **PyPI has 0.4.6**, which predates some of what this page describes. See
@@ -66,8 +67,8 @@ The [glossary][glossary] has the rest.
 - The package ships no trained model and has no `ml` extra: the optional learned classifiers ([docs/detectors.md][detectors]) are
   trained from a clone. The optional LLM judge (`--judge`, off by default; a hosted one sends prompts, arguments and tool text to its
   provider) is in [docs/layers.md][judge].
-- `intentshield-mcp-verify --demo --stdio --summary` runs the proxy's own check against a bundled demo server and ends with
-  `PASS 13/13 checks`. It does not check the proxy `wrap` installs; `doctor --connect` starts each wrapped server through its proxy.
+- `intentshield-mcp-verify` ends with `PASS 13/13 checks`. It does not check the proxy `wrap` installs; `doctor --connect` starts
+  each wrapped server through its proxy.
 - **Platforms:** tested on macOS and Linux (CI, Python 3.11 to 3.14); Windows is untested.
 
 ## Threat model

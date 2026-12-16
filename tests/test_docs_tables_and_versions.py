@@ -242,3 +242,13 @@ def test_the_page_on_other_tools_names_each_project_by_its_address_and_marks_eac
     table = [line for line in ALTERNATIVES.splitlines() if line.startswith("|")][2:]
     assert len(table) >= 8
     assert {_cells(line)[-1] for line in table} == {"ahead", "level", "behind"}
+
+
+def test_the_readme_has_the_verify_command_the_build_workflow_runs():
+    """build.yml takes the first README line that matches its pattern and runs it from the built wheel: a README edit that
+    moves the command out of the Quick start block would fail the build, so it fails here first."""
+    workflow = (ROOT / ".github" / "workflows" / "build.yml").read_text(encoding="utf-8")
+    pattern = re.search(r"line=\$\(grep -m1 '([^']+)' README\.md\)", workflow)
+    assert pattern, "build.yml no longer reads its command from README.md; update this test"
+    lines = [line for line in (ROOT / "README.md").read_text(encoding="utf-8").splitlines() if re.search(pattern[1], line)]
+    assert lines and lines[0].startswith("intentshield-mcp-verify --demo"), lines[:1]
