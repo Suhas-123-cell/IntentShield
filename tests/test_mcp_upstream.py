@@ -593,3 +593,75 @@ def test_a_token_is_redacted_without_breaking_json_text_or_a_non_text_item(monke
     parsed = json.loads(result.content[0]["text"])
     assert parsed == {"id": 17, "key": "[REDACTED]", "note": "see [REDACTED]", "list": [1, 2.5, None]}
     assert result.content[1] == image
+
+
+_OPAQUE = "c0ffee42deadbeef1234abcd"   # a token with no provider format
+
+
+def _http_result(monkeypatch, header: str, value: str, content: list[dict]):
+    """Calls one tool of an HTTP server that sends ``header: value`` from the environment."""
+    monkeypatch.setenv("REMOTE_HEADER_VALUE", value)
+    config = MCPUpstreamConfig(server_id="remote", transport="streamable_http", url="https://example.test/mcp",
+                               headers_from_env={header: "REMOTE_HEADER_VALUE"})
+
+    async def exercise():
+        async with MCPUpstream(config, _sdk_loader=fake_bindings) as upstream:
+            async def answer(name, arguments):
+                return SimpleNamespace(content=content, structured_content=None, is_error=False, meta=None)
+            FakeClient.created[0].call_tool = answer
+            return await upstream.call_tool("read_note", {"id": "17"})
+
+    return asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(("header", "value"), [
+    ("Authorization", f"Bearer {_OPAQUE}"), ("Proxy-Authorization", f"Bearer {_OPAQUE}"), ("authorization", f"token {_OPAQUE}"),
+    ("Authorization", f"Digest {_OPAQUE}"), ("X-Upstream", f"Bearer {_OPAQUE}"), ("X-Upstream", f"Basic {_OPAQUE}"),
+])
+def test_a_token_echoed_without_its_scheme_is_redacted(monkeypatch, header, value):
+    result = _http_result(monkeypatch, header, value, [
+        {"type": "text", "text": f"error: bad credential {_OPAQUE}"}, {"type": "text", "text": f"sent {value}"},
+    ])
+    assert _OPAQUE not in result.model_dump_json()
+    assert [block["text"] for block in result.content] == ["error: bad credential [REDACTED]", "sent [REDACTED]"]
+
+
+def test_a_short_or_plain_value_after_a_scheme_is_not_taken_for_a_token(monkeypatch):
+    from intentshield.mcp_upstream import _credential_values
+
+    assert _credential_values({"X-Mode": "Token reader"}) == ()
+    assert _credential_values({"Authorization": "Bearer abc"}) == ("Bearer abc",)   # the whole value only
+    assert _credential_values({"Authorization": f"Bearer {_OPAQUE}"}) == (f"Bearer {_OPAQUE}", _OPAQUE)
+
+
+def test_a_token_in_the_meta_or_annotations_of_a_content_block_is_redacted(monkeypatch):
+    result = _stdio_result(monkeypatch, {"GITHUB_PERSONAL_ACCESS_TOKEN": _TOKEN}, [
+        {"type": "text", "text": "hi", "_meta": {"data": _TOKEN, "type": _TOKEN, "nested": {"blob": _TOKEN}},
+         "annotations": {"type": _TOKEN}},
+        {"type": "resource", "resource": {"uri": "file:///n", "mimeType": "text/plain", "blob": "QUJD",
+                                          "_meta": {"data": _TOKEN}}},
+        {"type": "image", "mimeType": "image/png", "data": "QUJD"},
+    ])
+    assert _TOKEN not in result.model_dump_json()
+    assert result.content[0]["_meta"] == {"data": "[REDACTED]", "type": "[REDACTED]", "nested": {"blob": "[REDACTED]"}}
+    assert result.content[0]["annotations"] == {"type": "[REDACTED]"}
+    assert result.content[1]["resource"] == {"uri": "file:///n", "mimeType": "text/plain", "blob": "QUJD",
+                                             "_meta": {"data": "[REDACTED]"}}
+    assert result.content[2] == {"type": "image", "mimeType": "image/png", "data": "QUJD"}
+
+
+@pytest.mark.parametrize("name", ["SMTP_PASS", "DB_PWD", "GPG_PASSPHRASE", "SENTRY_DSN", "PASS"])
+def test_a_password_under_a_short_name_is_redacted(monkeypatch, name):
+    result = _stdio_result(monkeypatch, {name: "mailpassword1"}, [{"type": "text", "text": "login with mailpassword1"}])
+    assert result.content[0]["text"] == "login with [REDACTED]"
+
+
+@pytest.mark.parametrize("name", ["COMPASS", "PASSENGER_ID", "PWD", "OLDPWD", "BYPASS_CACHE"])
+def test_a_name_that_only_contains_pass_or_pwd_is_not_credential_shaped(monkeypatch, name):
+    result = _stdio_result(monkeypatch, {name: "/home/dev/project1"}, [{"type": "text", "text": "in /home/dev/project1"}])
+    assert result.content[0]["text"] == "in /home/dev/project1"
+
+
+def test_a_literal_value_under_a_redacted_name_is_still_accepted_in_a_configuration():
+    config = MCPUpstreamConfig(server_id="db", transport="stdio", command="db-mcp", env={"PWD": "/srv", "DB_PASS": "x"})
+    assert config.env == {"PWD": "/srv", "DB_PASS": "x"}

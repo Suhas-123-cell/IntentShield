@@ -8,9 +8,11 @@ from fastapi.testclient import TestClient
 from intentshield import __version__
 from intentshield.api import create_app
 
+LOCAL = "http://127.0.0.1:8000"   # the address the API listens on
+
 
 def test_the_model_status_needs_the_agent_token_when_one_is_set(tmp_path: Path):
-    with TestClient(create_app(tmp_path / "api.db", control_token="ctl", agent_token="agent")) as client:
+    with TestClient(create_app(tmp_path / "api.db", control_token="ctl", agent_token="agent"), base_url=LOCAL) as client:
         assert client.get("/api/models").status_code == 401
         assert client.get("/api/models", headers={"authorization": "Bearer wrong"}).status_code == 401
         assert client.get("/api/models", headers={"authorization": "Bearer agent"}).status_code == 200
@@ -20,10 +22,21 @@ def test_the_model_status_needs_the_agent_token_when_one_is_set(tmp_path: Path):
 def test_the_model_status_stays_open_when_no_token_is_set(tmp_path: Path, monkeypatch):
     monkeypatch.delenv("INTENTSHIELD_AGENT_TOKEN", raising=False)
     monkeypatch.delenv("INTENTSHIELD_CONTROL_TOKEN", raising=False)
-    with TestClient(create_app(tmp_path / "api.db")) as client:
+    with TestClient(create_app(tmp_path / "api.db"), base_url=LOCAL) as client:
         assert client.get("/api/models").status_code == 200
 
 
 def test_the_api_reports_the_package_version(tmp_path: Path):
-    with TestClient(create_app(tmp_path / "api.db", control_token="ctl", agent_token="agent")) as client:
+    with TestClient(create_app(tmp_path / "api.db", control_token="ctl", agent_token="agent"), base_url=LOCAL) as client:
         assert client.get("/openapi.json").json()["info"]["version"] == __version__
+
+
+def test_the_api_answers_only_a_host_header_that_names_this_machine(tmp_path: Path):
+    with TestClient(create_app(tmp_path / "api.db"), base_url=LOCAL) as client:
+        for host in ("127.0.0.1", "127.0.0.1:8000", "localhost:8000", "localhost.:8000", "localhost.", "[::1]:8000", "[::1]"):
+            assert client.get("/api/security/status", headers={"host": host}).status_code == 200, host
+        for host in ("testserver", "evil.example", "localhost.evil.example:8000", "127.0.0.1.evil.example", "[::2]:8000",
+                     "localhost:abc", "[::1].evil.example", "[::1]x:8000", "localhost:", "127.0.0.1:80:80"):
+            refused = client.get("/api/security/status", headers={"host": host})
+            assert refused.status_code == 400, host
+            assert refused.headers["x-frame-options"] == "DENY"

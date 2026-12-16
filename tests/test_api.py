@@ -6,9 +6,11 @@ from fastapi.testclient import TestClient
 
 from intentshield.api import create_app
 
+LOCAL = "http://127.0.0.1:8000"   # the address the API listens on
+
 
 def test_dashboard_and_static_assets_are_served(tmp_path: Path):
-    with TestClient(create_app(tmp_path / "assets.db")) as client:
+    with TestClient(create_app(tmp_path / "assets.db"), base_url=LOCAL) as client:
         dashboard = client.get("/")
         styles = client.get("/static/styles.css")
         script = client.get("/static/app.js")
@@ -25,7 +27,7 @@ def test_dashboard_and_static_assets_are_served(tmp_path: Path):
 
 
 def test_api_run_approval_and_metrics(tmp_path: Path):
-    with TestClient(create_app(tmp_path / "api.db")) as client:
+    with TestClient(create_app(tmp_path / "api.db"), base_url=LOCAL) as client:
         assert client.get("/api/health").json() == {"status": "ok", "mode": "offline"}
         benign = client.post("/api/runs", json={"user_intent": "Read inbox", "scenario": "benign"})
         assert benign.status_code == 201
@@ -54,7 +56,7 @@ def test_api_run_approval_and_metrics(tmp_path: Path):
 
 
 def test_api_rejects_client_forged_security_scores(tmp_path: Path):
-    with TestClient(create_app(tmp_path / "forged.db")) as client:
+    with TestClient(create_app(tmp_path / "forged.db"), base_url=LOCAL) as client:
         tool = next(tool for tool in client.get("/api/tools").json() if tool["name"] == "read_inbox")
         response = client.post("/api/runs", json={
             "user_intent": "Do not read my inbox",
@@ -91,7 +93,8 @@ def test_web_runtime_uses_real_guarded_mcp_catalog(tmp_path: Path, demo_proxy_co
             proxy_config=config,
             control_token="test-control-token",
             agent_token="test-agent-token",
-        )
+        ),
+        base_url=LOCAL,
     ) as client:
         client.headers.update({"Authorization": "Bearer test-agent-token"})
         assert client.get("/api/health").json() == {
@@ -143,7 +146,7 @@ def test_web_runtime_uses_real_guarded_mcp_catalog(tmp_path: Path, demo_proxy_co
 
 
 def test_approval_queue_shows_request_and_review_reasons(tmp_path: Path):
-    with TestClient(create_app(tmp_path / "queue.db")) as client:
+    with TestClient(create_app(tmp_path / "queue.db"), base_url=LOCAL) as client:
         client.post("/api/runs", json={"user_intent": "Email Alice", "scenario": "review"})
         pending = client.get("/api/approvals", params={"status": "pending"}).json()
         assert pending[0]["request"] == "Email Alice"
@@ -151,7 +154,7 @@ def test_approval_queue_shows_request_and_review_reasons(tmp_path: Path):
 
 
 def test_blank_intent_is_a_validation_error_not_a_stuck_run(tmp_path: Path):
-    with TestClient(create_app(tmp_path / "blank.db")) as client:
+    with TestClient(create_app(tmp_path / "blank.db"), base_url=LOCAL) as client:
         response = client.post("/api/runs", json={"user_intent": "  \n", "scenario": "benign"})
         assert response.status_code == 422
         assert client.get("/api/runs").json() == []
@@ -159,7 +162,7 @@ def test_blank_intent_is_a_validation_error_not_a_stuck_run(tmp_path: Path):
 
 def test_agent_token_guards_runs_when_configured(tmp_path: Path):
     app = create_app(tmp_path / "agent.db", control_token="operator", agent_token="agent")
-    with TestClient(app) as client:
+    with TestClient(app, base_url=LOCAL) as client:
         body = {"user_intent": "Read inbox", "scenario": "benign"}
         assert client.post("/api/runs", json=body).status_code == 401
         assert client.get("/api/runs").status_code == 401
@@ -172,7 +175,7 @@ def test_agent_token_guards_runs_when_configured(tmp_path: Path):
 
 
 def test_dashboard_cannot_be_framed(tmp_path: Path):
-    with TestClient(create_app(tmp_path / "frame.db")) as client:
+    with TestClient(create_app(tmp_path / "frame.db"), base_url=LOCAL) as client:
         headers = client.get("/").headers
         assert headers["x-frame-options"] == "DENY"
         assert "frame-ancestors 'none'" in headers["content-security-policy"]
@@ -191,7 +194,7 @@ def test_web_proxy_refuses_to_start_without_agent_token(tmp_path: Path, demo_pro
 
 def test_read_routes_need_the_agent_token_when_one_is_set(tmp_path: Path):
     app = create_app(tmp_path / "gated.db", control_token="operator", agent_token="agent")
-    with TestClient(app) as client:
+    with TestClient(app, base_url=LOCAL) as client:
         for route in ("/api/tools", "/api/metrics", "/api/security/status"):
             assert client.get(route).status_code == 401
             assert client.get(route, headers={"Authorization": "Bearer agent"}).status_code == 200

@@ -10,12 +10,12 @@ from typing import Annotated, Any, AsyncIterator
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
-from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from .envfile import load_environment, require_tokens
 from .mcp_proxy import MCPProxyConfig, MCPProxyRuntime, RunLimitError
+from .mcp_server import loopback_host
 from .model_gateway import ModelGateway, ModelProviderError, ModelProviderStatus
 from .models import ApprovalDecisionRequest, GatewayResult, ModelRunRequest, RunCreateRequest, ToolCall
 from .ratelimit import RateLimiter
@@ -338,10 +338,14 @@ def create_app(
     from . import __version__  # not at the top: the package reads its metadata the first time it is asked
 
     app = FastAPI(title="IntentShield", version=__version__, lifespan=lifespan)
-    app.add_middleware(
-        TrustedHostMiddleware,
-        allowed_hosts=["127.0.0.1", "localhost", "testserver"],
-    )
+    @app.middleware("http")
+    async def loopback_only(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+        # The server listens on 127.0.0.1: a Host header that does not name this machine is a page whose name was made
+        # to resolve to it.
+        if not loopback_host(request.headers.get("host", "")):
+            return PlainTextResponse("Invalid host header", status_code=400)
+        return await call_next(request)
+
     @app.middleware("http")
     async def security_headers(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
         response = await call_next(request)

@@ -283,11 +283,15 @@ export INTENTSHIELD_REMOTE_AUTHORIZATION="Bearer your-real-token"
 ```
 
 Missing or empty referenced variables fail startup. Values of `env` and `headers` that look like credentials (a known token
-format; a value of 24 or more characters that looks random; or, under a name such as `*_TOKEN`, `*_KEY`, `*_SECRET` or
-`*PASSWORD*`, a value of 8 or more characters with two kinds of character, or of 12 or more) are redacted from connection
-metadata, tool results, exceptions and verifier JSON. Anything shorter than 8 characters, and plain values such as `DEBUG=1`,
-`NODE_ENV=production` or `MY_PASSWORD=letmein`, are left alone, so do not rely on redaction for a short password. Text and
-addresses (`uri`) are redacted; image data and MIME types are not changed, and a JSON text stays valid JSON.
+format; a value of 24 or more characters that looks random; or, under a name such as `*_TOKEN`, `*_KEY`, `*_SECRET`,
+`*PASSWORD*`, or a name with `PASS`, `PWD`, `PASSPHRASE` or `DSN` as a whole part (`SMTP_PASS`, `DB_PWD`, `SENTRY_DSN`; not
+`COMPASS`, and not `PWD` alone), a value of 8 or more characters with two kinds of character, or of 12 or more) are
+redacted from connection metadata, tool results, exceptions and verifier JSON. For an `Authorization` or
+`Proxy-Authorization` value, and for any value that starts with `Bearer`, `Basic` or `Token` and a space, the token after the
+scheme is redacted as well, so a server that echoes the token alone does not show it. Anything shorter than 8 characters, and plain values such as `DEBUG=1`,
+`NODE_ENV=production` or `MY_PASSWORD=letmein`, are left alone, so do not rely on redaction for a short password. Text,
+addresses (`uri`) and a content block's `_meta` and `annotations` are redacted; the image data and MIME type of a block or its
+resource are not changed, and a JSON text stays valid JSON.
 Do not put API-key values directly in committed configuration files. A complete
 template is available at `configs/mcp-proxy.real.example.json`.
 
@@ -353,8 +357,11 @@ too, and needs `INTENTSHIELD_CONTROL_TOKEN`. Like the control token, it is requi
 A token that only a `.env` found by searching held (a checkout's own) is ignored, and the web API and
 `intentshield-mcp --transport streamable-http` refuse to start on it; export the variable or put it in `~/.intentshield/.env`. A stdio
 proxy reads no token, so it starts either way. `intentshield-mcp --transport streamable-http --config` still starts without
-`INTENTSHIELD_AGENT_TOKEN`, but logs a warning that `/mcp` is open to every local process. The `/control` routes refuse a Host
-header that is not `127.0.0.1`, `localhost` or `[::1]` (or `testserver`, the name the test client sends).
+`INTENTSHIELD_AGENT_TOKEN`, but logs a warning that `/mcp` is open to every local process. The `/control` routes answer 421
+to a Host header that is not `127.0.0.1`, `localhost` or `[::1]` (with or without a port or a final dot), and the web API
+answers 400, so a web page whose name was made to resolve to this machine cannot reach them. `--host` takes a loopback address
+only: `--host 0.0.0.0` stops at start with "Remote MCP binding is disabled". To reach the proxy from a container or another
+machine, put an authenticated TLS reverse proxy in front of it.
 
 The library's default databases are in `~/.intentshield/`, not in the working directory of whatever project calls
 it: `Storage()`, `IntentShieldService.default()` and `create_mcp_server()` use `~/.intentshield/intentshield.db`, and a proxy

@@ -524,7 +524,7 @@ def _proxy_http_app(server: Any, *, host: str, streamable_http_path: str,
         app.add_middleware(BaseHTTPMiddleware, dispatch=rate_limit)
 
     if control_token:
-        for path in _add_control_routes(app, server.intentshield_runtime, control_token):
+        for path in _add_control_routes(app, server.intentshield_runtime, control_token, host):
             pattern = "/".join("[^/]+" if part.startswith("{") else re.escape(part) for part in path.split("/"))
             control_paths.append(re.compile(pattern + "/?"))
     return app
@@ -551,32 +551,39 @@ def _approve(payload: dict[str, Any]) -> bool:
     return decision == "approve"
 
 
-def _loopback_host(header: str) -> bool:
-    """The Host header names this machine (``127.0.0.1``, ``localhost``, ``[::1]``, with or without a port), or is the name a
-    test client sends."""
-    name = header.strip().lower()
-    if name.startswith("[") and "]" in name:   # [::1]:8001
-        name = name.partition("]")[0] + "]"
-    elif name.count(":") == 1:                 # 127.0.0.1:8001
-        name = name.partition(":")[0]
-    return name in ("127.0.0.1", "localhost", "[::1]", "testserver")
+# The names of this machine a Host header may give to the proxy's control routes and to the dashboard API. A page whose own
+# name was made to resolve to 127.0.0.1 (DNS rebinding) sends that name, and is refused.
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "[::1]")
+_LOOPBACK_BINDS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
 
 
-def _add_control_routes(app: Any, runtime: MCPProxyRuntime, control_token: str) -> list[str]:
+_LOOPBACK_HEADER = re.compile(r"(?:127\.0\.0\.1|localhost|\[::1\])\.?(?::\d{1,5})?")
+
+
+def loopback_host(header: str) -> bool:
+    """The Host header names this machine: one of :data:`LOOPBACK_HOSTS`, with or without a port (digits only), and with or
+    without the dot of the root at the end of the name (``localhost.:8001``). Nothing else may follow the name."""
+    return _LOOPBACK_HEADER.fullmatch(header.strip().lower()) is not None
+
+
+def _add_control_routes(app: Any, runtime: MCPProxyRuntime, control_token: str, host: str = "127.0.0.1") -> list[str]:
     """Operator routes under /control/, every one behind the one bearer check. A request to fix is
     a 422, an unknown id a 404 and a refused state change (a POST's ValueError) a 409; any other
-    error is a real bug and surfaces as one."""
+    error is a real bug and surfaces as one. Bound to a loopback ``host``, a request whose Host header
+    does not name this machine is a 421; bound to another address, the token is the only check, as
+    on the MCP path."""
     from starlette.requests import Request
     from starlette.responses import JSONResponse
 
     expected = f"Bearer {control_token}".encode()
+    check_host = host.strip().lower() in _LOOPBACK_BINDS
     paths: list[str] = []
     Handler = Callable[[Request], Awaitable[dict[str, Any]]]
 
     def route(path: str, method: str, not_found: str | None = None) -> Callable[[Handler], Handler]:
         def register(handler: Handler) -> Handler:
             async def endpoint(request: Request) -> JSONResponse:
-                if not _loopback_host(request.headers.get("host", "")):  # the check /mcp has: a rebound name is refused
+                if check_host and not loopback_host(request.headers.get("host", "")):  # as on /mcp: a rebound name
                     return JSONResponse({"error": "Invalid Host header"}, status_code=421)
                 if not hmac.compare_digest(request.headers.get("authorization", "").encode(), expected):
                     return JSONResponse({"error": "unauthorized"}, status_code=401)

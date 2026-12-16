@@ -22,12 +22,26 @@ _CREDENTIAL_NAME_PARTS = {
     "auth", "authorization", "bearer", "cookie", "credential", "credentials",
     "key", "password", "passwd", "secret", "session", "token",
 }
+# Name parts that mark a value as a credential to redact (``SMTP_PASS``, ``DB_PWD``, ``SENTRY_DSN``), though a literal
+# value under them is still accepted in a configuration. ``PWD`` alone is the shell's working directory, not one.
+_REDACTED_NAME_PARTS = {"dsn", "pass", "passphrase", "pwd"}
+
+
+def _name_parts(name: str) -> tuple[str, set[str]]:
+    normalized = re.sub(r"[^a-z0-9]+", "_", name.casefold()).strip("_")
+    return normalized, set(normalized.split("_")) if normalized else set()
 
 
 def _credential_shaped_name(name: str) -> bool:
-    normalized = re.sub(r"[^a-z0-9]+", "_", name.casefold()).strip("_")
-    parts = set(normalized.split("_")) if normalized else set()
+    normalized, parts = _name_parts(name)
     return bool(parts & _CREDENTIAL_NAME_PARTS or "apikey" in normalized)
+
+
+def _redacted_name(name: str) -> bool:
+    """A name whose value is redacted as a credential: a credential-shaped one, or one with a part such as ``pass``,
+    ``pwd``, ``passphrase`` or ``dsn``, matched as a whole part (``COMPASS`` and ``PASSENGER_ID`` are not)."""
+    normalized, parts = _name_parts(name)
+    return _credential_shaped_name(name) or normalized != "pwd" and bool(parts & _REDACTED_NAME_PARTS)
 
 
 class MCPUpstreamConfig(BaseModel):
@@ -357,15 +371,29 @@ def _redact_text(text: str, secrets: tuple[str, ...]) -> str:
 
 def _redact(value: Any, secrets: tuple[str, ...], *, skip: frozenset[str] = frozenset()) -> Any:
     """Remove known credential values from externally visible data: from string values only, never from a key, a number
-    or a field named in ``skip``."""
+    or a field of ``value`` itself named in ``skip``. ``skip`` holds for the fields of ``value`` only, not for those of
+    the mappings inside it."""
 
     if isinstance(value, str):
         return _redact_text(value, secrets)
     if isinstance(value, Mapping):
-        return {key: item if key in skip else _redact(item, secrets, skip=skip) for key, item in value.items()}
+        return {key: item if key in skip else _redact(item, secrets) for key, item in value.items()}
     if isinstance(value, list):
-        return [_redact(item, secrets, skip=skip) for item in value]
+        return [_redact(item, secrets) for item in value]
     return value
+
+
+def _redact_block(block: dict[str, Any], secrets: tuple[str, ...]) -> dict[str, Any]:
+    """A content block with credential values removed. Its own structural fields (:data:`_STRUCTURAL_FIELDS`) and those
+    of its ``resource`` are kept as they are; every other field, ``_meta`` and ``annotations`` at any depth included, is
+    redacted."""
+
+    redacted: dict[str, Any] = _redact(block, secrets, skip=_STRUCTURAL_FIELDS | {"resource"})
+    if "resource" in block:
+        resource = block["resource"]
+        redacted["resource"] = (_redact(resource, secrets, skip=_STRUCTURAL_FIELDS) if isinstance(resource, Mapping)
+                                else _redact(resource, secrets))
+    return redacted
 
 
 def _resolve_environment_references(
@@ -392,10 +420,11 @@ def _resolve_environment_references(
 
 def _secret_value(name: str, value: str) -> bool:
     """Whether the value of the variable or header ``name`` is a credential, to be kept out of results. A value under a
-    credential-shaped name (``API_KEY``, ``Authorization``) of at least 8 characters, with two kinds of character or at
-    least 12 of them; a provider token (:func:`credentials.find`) under any name; or a long random-looking run of
-    capitals, small letters and digits. A short or ordinary value (``1``, ``true``, ``text``, ``production``) is never
-    one: replaced in every result, it would rewrite ids, words and content types."""
+    credential-shaped name (``API_KEY``, ``Authorization``, ``DB_PASS``: :func:`_redacted_name`) of at least 8
+    characters, with two kinds of character or at least 12 of them; a provider token (:func:`credentials.find`) under
+    any name; or a long random-looking run of capitals, small letters and digits. A short or ordinary value (``1``,
+    ``true``, ``text``, ``production``) is never one: replaced in every result, it would rewrite ids, words and content
+    types."""
 
     from . import credentials
 
@@ -404,7 +433,7 @@ def _secret_value(name: str, value: str) -> bool:
         return False
     if credentials.find(text):
         return True
-    if _credential_shaped_name(name):
+    if _redacted_name(name):
         kinds = sum(bool(re.search(pattern, text)) for pattern in ("[a-z]", "[A-Z]", "[0-9]", "[^A-Za-z0-9]"))
         return kinds >= 2 or len(text) >= 12
     return (len(text) >= 24 and not re.search(r"\s", text)
@@ -412,11 +441,30 @@ def _secret_value(name: str, value: str) -> bool:
             and credentials._random_like(text))
 
 
+_AUTH_SCHEME = re.compile(r"(?:bearer|basic|token)\s+(\S.*)", re.I | re.S)
+_AUTH_HEADERS = frozenset({"authorization", "proxy-authorization"})
+
+
+def _secret_parts(name: str, value: str) -> list[str]:
+    """The credential values in the variable or header ``name``. For an ``Authorization`` or ``Proxy-Authorization``
+    value, and for any value that starts with ``Bearer``, ``Basic`` or ``Token`` and a space, the part after the scheme
+    is one as well as the whole value: a server that echoes the token alone shows that part."""
+
+    parts = [value] if _secret_value(name, value) else []
+    text = value.strip()
+    scheme = _AUTH_SCHEME.fullmatch(text)
+    words = text.split(None, 1)
+    rest = scheme[1].strip() if scheme else words[1].strip() if name.casefold() in _AUTH_HEADERS and len(words) == 2 else ""
+    if rest and _secret_value("authorization", rest):
+        parts.extend([value, rest])
+    return parts
+
+
 def _credential_values(*mappings: Mapping[str, str]) -> tuple[str, ...]:
-    """Return the values that are credentials (:func:`_secret_value`), longest first, for deterministic redaction."""
+    """Return the values that are credentials (:func:`_secret_parts`), longest first, for deterministic redaction."""
 
     return tuple(sorted(
-        {value for mapping in mappings for name, value in mapping.items() if value and _secret_value(name, value)},
+        {part for mapping in mappings for name, value in mapping.items() if value for part in _secret_parts(name, value)},
         key=len,
         reverse=True,
     ))
@@ -637,11 +685,10 @@ class MCPUpstream:
                 },
             ) from exc
 
-        content = _redact(
-            _content_blocks(_attribute(response, "content", default=[])),
-            self._credential_values,
-            skip=_STRUCTURAL_FIELDS,
-        )
+        content = [
+            _redact_block(block, self._credential_values)
+            for block in _content_blocks(_attribute(response, "content", default=[]))
+        ]
         structured = _redact(
             _normalize(_attribute(response, "structured_content", "structuredContent")),
             self._credential_values,

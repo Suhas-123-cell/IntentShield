@@ -131,7 +131,7 @@ def test_agent_token_guards_mcp_endpoint_but_not_control_route(monkeypatch, demo
         control_token="control-secret",
         agent_token="agent-secret",
     )
-    client = TestClient(captured["app"])
+    client = TestClient(captured["app"], base_url="http://127.0.0.1:8001")
     assert client.post("/mcp", json={}).status_code == 401
     assert client.post(
         "/mcp", json={}, headers={"authorization": "Bearer wrong"}
