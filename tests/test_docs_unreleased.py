@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Every Markdown file that describes the product; none may carry an "on main, after <version>" qualifier.
 QUALIFIER_FILES = (
     "README.md", "CONTRIBUTING.md", "SECURITY.md", "docs/guide.md", "docs/rules.md", "docs/layers.md", "docs/gateway.md",
-    "docs/detectors.md",
+    "docs/detectors.md", "docs/alternatives.md",
     "docs/benchmarks.md", "docs/security-review.md", "docs/architecture-and-testing.md", "docs/hook-fidelity-report.md",
     "docs/hook-fidelity-report-appendix.md", "docs/contribution.md", "results/hook-fidelity/README.md",
 )

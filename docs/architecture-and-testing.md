@@ -375,17 +375,20 @@ INTENTSHIELD_PROXY_CONFIG= INTENTSHIELD_CONTROL_TOKEN= GEMINI_API_KEY= GROQ_API_
 The last line is the test command that [CONTRIBUTING.md](../CONTRIBUTING.md#tests-and-lint) and the pull request template
 give; CI uses `uv sync --group dev --frozen` and has none of those variables set.
 
-Expect every test to pass. Measured on 2026-11-19 on the tree of release 0.4.6.
+Expect every test to pass. Measured on 2026-12-17 on the working tree after release 0.4.6, on macOS with Python 3.14.8, in a run
+detached from the terminal.
 
-`pytest --collect-only` lists 19113 test cases in a clean copy of the tree, which on macOS is the 19107 that passed and the 6
-that skipped. The cases come from 2390 test functions: a parametrised function is collected once for each set of arguments, so the
+`pytest --collect-only` lists 19644 test cases in that tree, which on macOS is the 19639 that passed and the 5
+that skipped. The cases come from 2469 test functions: a parametrised function is collected once for each set of arguments, so the
 larger figure counts cases. Count the functions with `pytest --collect-only -q | grep '::' | sed 's/\[.*//' | sort -u | wc -l`.
 
 | platform | result |
 |---|---|
-| macOS, Python 3.14 | 19107 passed, 6 skipped |
-| Linux container (Debian bookworm), Python 3.14 | 19102 passed, 11 skipped |
-| Linux container, Python 3.11, with `--cov` (93.3% covered; the floor is 85%) | 19102 passed, 11 skipped |
+| macOS, Python 3.14.8 (2026-12-17) | 19639 passed, 5 skipped |
+| Linux container (Debian bookworm), Python 3.14 (2026-12-17) | 19632 passed, 11 skipped |
+| Linux container, Python 3.11, with `--cov` (93.3% covered; the floor is 85%) (the 0.4.6 tree, 2026-11-19) | 19102 passed, 11 skipped |
+
+The Python 3.11 row is from the run of 2026-11-19 on the tree of release 0.4.6, which had 19113 test cases.
 
 The `lowest` job of CI (the lowest allowed version of every direct dependency) was not run locally on this tree; CI runs it.
 
@@ -448,6 +451,7 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_mcp_guardrail.py`, `test_lenient_reads.py` | description and output scanners, quarantine, rug pull, output taint, argument provenance, self-disclosure redaction, lenient reads |
 | `test_mcp_proxy_schema_quarantine.py`, `test_mcp_proxy_regressions.py` | proxy regressions: washed values, unscanned schema text, taint that matched only exact strings, error and transparent-mode results, cache TTL, limits |
 | `test_mcp_proxy_trusted_tools.py` | a tool whose description only names a secret file can be trusted by name and is not taught to the threat memory as an attack |
+| `test_api_models_route.py` | `GET /api/models` needs the agent or control token when an agent token is set and stays open without one; the API reports the package version |
 | `test_provenance.py` | a recipient, URL, account or path the user never gave needs review on any side-effecting call, flagged output or not |
 | `test_api_env_file_loading.py`, `test_proxy_runtime_control_plane.py`, `test_proxy_unread_tool_view_and_pins.py` | which `.env` files may configure the app; the runtime and control plane; pins and unread tools |
 | `test_dos_limits.py` | inputs a hostile server or page controls that made a rule or a parser slow, and the caps that bound a session's state |
@@ -497,6 +501,8 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_outbound_posts.py` | the JSON POST helper (`outbound.py`) and its three users: the judge, the model gateway and rule induction |
 | `test_missing_dependency_message.py` | with the proxy's packages unimportable (a `--no-deps` install) the commands that need them print one line and exit 2 |
 | `test_cli_input_edges.py` | config shapes that once broke `wrap`, `unwrap` or `scan` |
+| `test_install_cli_polish.py` | `uninstall` names only the same harness's directories and removes a directory `install` made; an inline Codex `hooks` table; `--gemini-ask` without `--builtin-tools`; doctor's lines for servers `wrap` skips and tools the proxy hid |
+| `test_install_cli_polish.py` (continued) | the refusal text of an ask; `serve` on a busy port; `--version` on the console scripts and the hook; the hook typed at a terminal; `wrap`'s note on the environment |
 
 **Detection rules, credentials and evasions**
 
@@ -537,6 +543,7 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_dangerous_closed_list_siblings.py` | `dangerous/`: git's XDG credential file, `git config core.fsmonitor`, the account commands and Cursor's file reads, each with the ordinary commands that stay allowed and the siblings left out on purpose |
 | `test_dangerous_selfguard_sql.py` | `dangerous/`: every kind of SQL statement that changes `hooks.db` or `threats.db` asks, through `sqlite3` and `python -c`; reads and other databases are allowed |
 | `test_shell_login_keys_and_selectors.py` | `shell/` and the hook: a key named by `ssh -i` inside `bash -c` and the Codex shape is not a secret read; the value of a test selector is not a path; a key that is read or sent still asks or is refused |
+| `test_shell_heredoc_payloads.py` | the body of a here-document inside `bash -c`, `bash -lc`, `sh -c` and the Codex shape gets the verdict it gets bare; a `<<` inside quotes or a comment does not hide the next lines; a body that a shell runs is still read |
 | `test_dangerous_ordinary_work.py` | `dangerous/` and the hook: about 540 ordinary commands and file calls of a developer's day, on two home layouts, are allowed through the hook with `--builtin-tools`, and the few that ask are each a rule of [rules.md](rules.md) |
 | `test_shell_parser.py`, `test_shell_linear.py`, `test_shell_shifts.py` | `shell/`: newlines, here-documents, variables, wrappers, indirection, send detection, linear cost on long input |
 
@@ -567,14 +574,17 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_injection_eval.py`, `test_adaptive_attacker.py`, `test_self_disclosure_eval.py` | injection evaluation corpus and per-family scoring; the adaptive-attacker protocol; self-disclosure stripping over recorded catalogs |
 | `test_injection_figures.py` | `results/injection/rows.jsonl` holds no text and covers the committed corpus by hash; the table and the report are built from it; the figures the README and `docs/benchmarks.md` cite are recomputed from it |
 | `test_docs_inventory.py`, `test_docs_links.py`, `test_docs_rules_page.py` | this page names every module and test file; every relative link and anchor in the Markdown resolves, as do the README's absolute links to files in the repository, and the README links to its own sections by `#anchor` |
-| `test_docs_inventory.py`, `test_docs_links.py`, `test_docs_rules_page.py` (continued) | the rules page has a class, a verdict and a reason in every row and no release history |
+| `test_docs_inventory.py`, `test_docs_links.py`, `test_docs_rules_page.py` (continued) | the rules page has a class, a verdict and a reason in every row and no release history; each example on it (including every known limit) gets the verdict the page gives it from the hook |
+| `test_docs_rules_page.py` (guide tables) | every reason of the session rules starts the way a row of the guide's reason table quotes it; the guide's table of doctor lines has the messages it names |
 | `test_docs_tables_and_versions.py` | no table cell in any page of `docs/` or in the README is longer than 300 characters, no paragraph in the front-door documents or the guide is longer than 900 characters (700 in the README, 500 in this page), and `pyproject.toml`, `CITATION.cff`, `uv.lock` and the changelog name the same version |
-| `test_docs_figures.py` | the README has at most 2,200 words and no prose line over 160 characters, with the quick start before the threat model and the documents before the results; the reading path's word counts are `wc -w` counts within 3% and `docs/README.md` keeps no other word count |
+| `test_docs_tables_and_versions.py` (continued) | every `INTENTSHIELD_*` variable the code reads is named in a user page; `docs/alternatives.md` is dated, short, linked from both front pages and names each project |
+| `test_docs_figures.py` | the README has at most 2,500 words and no prose line over 160 characters, with the quick start before the threat model and the documents before the results; the reading path's word counts are `wc -w` counts within 3% and `docs/README.md` keeps no other word count |
 | `test_docs_figures.py` (continued) | the injection table matches the committed corpus; the upper bounds beside 0.0% cells are Wilson bounds; the baseline outputs in `CONTRIBUTING.md` are what `injection_eval.py` and `shell_replay.py` print |
 | `test_docs_unreleased.py` | no document carries an "on main, after <version>" qualifier and no usage page dates a statement by the release that changed it; the README has a note that PyPI has an older version only while "Unreleased" in the changelog is not empty |
 | `test_text_encoding.py` | every text-mode `open`, `read_text`, `write_text` and `fdopen` in `src/`, `tests/` and `benchmarks/` names its encoding |
 | `test_import_declarations.py` | every third-party package that `src/intentshield` imports is declared in `pyproject.toml` |
 | `test_workflow_files.py` | the workflow files parse (no `: ` in a plain step name), nothing installs the removed `dev` extra, and every supported Python has a classifier and a CI job |
+| `test_audit_gate.py`, `test_action_pins.py`, `test_changelog_notes.py` | the scripts under `.github/scripts`: the audit fails only on an advisory with a fixed version; each `uses:` is a SHA with a version comment, at most one major behind; release notes are the `CHANGELOG.md` section |
 | `test_coverage_study.py`, `test_security_review_counts.py` | coverage-study instrumentation; `docs/security-review.md` table counts equal its finding rows |
 
 **Hook-fidelity study tooling (offline: no harness or model is launched)**

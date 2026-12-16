@@ -15,11 +15,26 @@ IntentShield puts one set of rules in three places. Each place sees different th
 The hook answers allow, ask or deny. The proxy hides or flags and never asks. The gateway reports ALLOW, REVIEW or BLOCK. Details, per
 harness: [layers.md](layers.md#what-each-layer-sees-and-stops).
 
+## Commands
+
+`pip` or `uv tool` installs eight commands. The first is the one you type; `install` writes the entries that make the others run.
+
+| command | what it does |
+|---|---|
+| `intentshield` | `install`, `uninstall`, `wrap`, `unwrap`, `scan`, `doctor`, `demo`, `wrap-hook` and `serve` (the local dashboard and API, which is what the bare command runs) |
+| `intentshield-hook <harness>` | the hook: a harness runs it before each tool call and it answers allow, ask or deny |
+| `intentshield-wrap-hook` | the same as `intentshield wrap-hook`: runs another guard's hook under the fail-closed launcher |
+| `intentshield-mcp` | the gateway; with `--transparent`, the proxy that `wrap` puts in front of an MCP server |
+| `intentshield-mcp-verify` | checks a guarded MCP server through the proxy without running a tool (`--demo` for the bundled one) |
+| `intentshield-demo-mcp` | the deterministic demo MCP server that the demo configs and `intentshield-mcp-verify --demo` run |
+| `intentshield-threats` | lists, confirms, revokes, allows, imports and exports what the attack memory holds, and installs threat packs |
+| `intentshield-eval` | the offline evaluation: 111 synthetic cases against four defences (`--out FILE` writes the report) |
+
 ## Which files are which
 
 - **Product documentation** (using, checking and changing the tool): the [README](../README.md),
   [guide.md](guide.md), [rules.md](rules.md), [layers.md](layers.md), [gateway.md](gateway.md), [detectors.md](detectors.md),
-  [benchmarks.md](benchmarks.md), [security-review.md](security-review.md),
+  [benchmarks.md](benchmarks.md), [security-review.md](security-review.md), [alternatives.md](alternatives.md),
   [architecture-and-testing.md](architecture-and-testing.md), [CONTRIBUTING.md](../CONTRIBUTING.md), [SECURITY.md](../SECURITY.md)
   and [CHANGELOG.md](../CHANGELOG.md). A user needs only the README and the guide.
 - **Research write-ups** (what the measurements support): [contribution.md](contribution.md), the
@@ -34,12 +49,12 @@ harness: [layers.md](layers.md#what-each-layer-sees-and-stops).
 
 | step | what you get | words | minutes |
 |---|---|---|---|
-| the [README](../README.md) down to Results | what it does, how to install it, its threat model, what it stops and does not stop, where the documents are, what is stored locally | 1,619 | 6 |
+| the [README](../README.md) down to Results | what it does, how to install it, its threat model, what it stops and does not stop, what to expect day to day, where the documents are, what is stored locally | 2,082 | 8 |
 | [contribution.md](contribution.md) | what the work does and does not support as a research contribution | 1,784 | 7 |
 | [hook-fidelity-report.md](hook-fidelity-report.md) | the one study: method, version matrix, four findings, the guard comparison, limits | 3,102 | 12 |
-| all three | | 6,505 | 26 |
+| all three | | 6,968 | 28 |
 
-The first two steps alone take 13 minutes. The report's [appendix](hook-fidelity-report-appendix.md) holds the denominators, the
+The first two steps alone take 15 minutes. The report's [appendix](hook-fidelity-report-appendix.md) holds the denominators, the
 per-build detail and the long caveats. Everything else is reference to look up a number or a protocol.
 
 Where to go next, by what you want:
@@ -57,6 +72,7 @@ Where to go next, by what you want:
 - [gateway.md](gateway.md): the gateway (an MCP server your agent calls through `intentshield_call`), the dashboard, the REST API, production settings and the Gemini proposal path.
 - [benchmarks.md](benchmarks.md): every benchmark protocol and table (MSB, MCPTox, InjecAgent, AgentDojo, judge, self-disclosure, live harness checks, replayed incidents) and the limits of each.
 - [detectors.md](detectors.md): the optional learned detectors, their training, evaluation, negative results, the adaptive attacker and how the operator teaches them.
+- [alternatives.md](alternatives.md): other tools that guard coding agents or MCP servers, when to pick them, and where IntentShield is ahead, level or behind.
 - [security-review.md](security-review.md): the 2026-10-30 review of the guard itself, with each finding's severity and status, the measured effect of the fixes and what is still open.
 
 Project files in the repository root: [CHANGELOG.md](../CHANGELOG.md), [CONTRIBUTING.md](../CONTRIBUTING.md), [SECURITY.md](../SECURITY.md) (reporting, scope, and what the guard stores on your machine), [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md), [CITATION.cff](../CITATION.cff).

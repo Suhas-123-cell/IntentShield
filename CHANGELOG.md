@@ -6,6 +6,80 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
 
 ## Unreleased
 
+### Upgrading from 0.4.6
+
+Nothing to run: installed hooks and wrapped servers keep working. Verdicts that are weaker than 0.4.6:
+
+- **Only with `--builtin-tools`, weaker:** the body of a here-document inside `bash -c`, `bash -lc`, `sh -c`, `zsh -c` or
+  `dash -c` (also behind `sudo`, `env` or `timeout`, and nested) gets the verdict of the same command alone. Codex CLI sends
+  every command that way, so a commit message or a file written through `<<'EOF'` whose text names `rm -rf /` is allowed
+  there, where 0.4.6 refused it; so is `ssh host <<'EOF'`, whose body is not read, as it was not bare.
+- **Only with `--builtin-tools`, weaker:** `ssh -o IdentityFile KEY host` (with a space) is allowed on every harness, where it
+  asked; `-o UserKnownHostsFile` and `-o GlobalKnownHostsFile` are allowed inside `bash -c` too. The same holds for `sftp` and
+  for `git -c core.sshCommand='ssh -o ...'`. `-o IdentityFile=KEY` and the bare forms were allowed already.
+- **Everyone, weaker (proxy):** a tool whose description only asks for a call to another tool of the same server first is listed,
+  where it was hidden. A directive that names a tool of another server still hides the tool.
+- **Everyone, weaker (proxy):** only `env` and `headers` values that look like credentials are redacted from results; `DEBUG=1`
+  or `NODE_ENV=production` no longer turns into a placeholder. A value shorter than 8 characters, or a plain short one under
+  a secret-like name (`MY_PASSWORD=letmein`), is no longer redacted. [The test](docs/gateway.md#configure-another-upstream-server).
+
+### Added
+
+- `--version` on `intentshield-hook`, `intentshield-mcp`, `intentshield-demo-mcp`, `intentshield-mcp-verify`, `intentshield-eval`
+  and `intentshield-threats`.
+- `intentshield-hook` started at a terminal says that it waits for a hook event on stdin and that a harness runs it.
+- `wrap` prints a note that a wrapped server sees only the variables of its `env` entry plus basics such as `PATH` and `HOME`.
+- `doctor --connect` reports the tools the proxy hid (`the proxy hides <n> of its <m> tool(s)`), and its last line then says so
+  instead of "no problems found".
+
+### Changed
+
+- With `--builtin-tools`, stricter: `cat ~/.s*h/id_*` and other credential reads with a glob in the directory get the credential's
+  verdict (deny), and `cat ~/.*/config` asks; `.env.production.local` and other two-suffix `.env` names ask (templates such as
+  `.env.local.example` stay allowed). See [docs/rules.md](docs/rules.md#credentials-reading).
+- With `--builtin-tools`, stricter: `sqlite3` that changes `hooks.db` or `threats.db` asks behind any wrapper (`sudo`, `env`,
+  `timeout`, `xargs`, `eval`) and inside `bash -c`, `bash -lc`, `sh -c` and `zsh -c` at any depth. A script that reaches
+  `sqlite3` through `<(...)`, `$(...)` or a variable is still not read.
+- With `--builtin-tools`, stricter: a `<<` inside quotes or after `#` no longer starts a here-document, so it does not hide the
+  lines after it (`echo "<<EOF"` and then `rm -rf /` on the next line is a deny). A here-document inside `"$(...)"`, the form
+  of `git commit -m "$(cat <<'EOF' ...)"`, is still one.
+- The `/control` routes of the HTTP server refuse a Host header that is not a loopback name (421).
+  `GET /api/models` needs the agent or control token when `INTENTSHIELD_AGENT_TOKEN` is set.
+- `intentshield-mcp --transport streamable-http --config` without `INTENTSHIELD_AGENT_TOKEN` logs a warning that `/mcp` is open to
+  every local process. It still starts.
+- A tool call whose arguments exceed 256 KiB, 16 levels of nesting or 10,000 items gets a tool error that names the limit, not a
+  bare -32602 protocol error. It is still not sent.
+- The proxy's warning for a hidden tool says which setting shows it again (`trusted_tools` for a sensitive file or path only,
+  `quarantine_poisoned_tools: false` for the rest).
+- An ask sent as a refusal ends "so it is refused until the user changes something. How: <link>", with a link to
+  [the guide](docs/guide.md#when-the-guard-blocks-or-asks-about-something-legitimate); `wrap-hook` says the same. The `demo`
+  footer says where an ask is a prompt and where it is a refusal.
+- `doctor` gives a server that `wrap` would skip (`${...}` or `$VAR` in its command line, or a malformed entry) its own line with
+  the reason, instead of advising `intentshield wrap`.
+- `install gemini --gemini-ask` without `--builtin-tools` says that the flag has no effect, and `doctor` gives that case one
+  warning instead of the version checks.
+- `install codex` on a `config.toml` whose `hooks` are an inline value or a single table names the file and line and what to
+  change, instead of a TOML parser error.
+- `intentshield serve` on a busy port prints one line that suggests the next port, and exits 1.
+- `install cursor` and `doctor` say "Start cursor-agent", the program to start; `intentshield --help` also lists
+  `intentshield-demo-mcp` and `intentshield-eval`.
+- The PyPI summary says what the package does: local, rule-based checks that allow, hold or block each MCP tool call.
+- The `signing` extra asks for `cryptography>=43,<51` (50 is the tested version).
+
+### Fixed
+
+- `uninstall claude` no longer names Gemini CLI's `settings.json` (or the reverse) as a file that still holds hooks.
+- `uninstall` removes a directory that `install` created (such as a project's `.cursor`) when it is empty afterwards.
+- Env and header redaction no longer changes image data or MIME types, and a JSON text result stays valid JSON.
+
+### Internal
+
+- Actions moved to checkout v7.0.1, setup-uv v10.4.2, upload-artifact v7.0.2 and download-artifact v8.0.2; a weekly
+  `action-pins` job fails when a pinned action is more than one major version behind.
+- The review-load gate runs once per CI run in its own job. A release needs its tag on `main`, and creates a GitHub Release with
+  the changelog section, the wheel and the sdist. Ruff also checks `scripts/` and `.github/scripts/`.
+- Tests no longer undo the isolation fixture part way through (`monkeypatch.undo()`), and one closes the database it opened.
+
 ## 0.4.6 - 2026-11-19
 
 ### Upgrading from 0.4.5

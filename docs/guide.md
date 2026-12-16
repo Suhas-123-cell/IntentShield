@@ -77,7 +77,7 @@ Harnesses that call MCP tools get two layers that share IntentShield's rules:
 
 `intentshield install <harness>` writes the hook entries into the harness's settings
 file (`--scope project` for the current directory, which for Claude Code is `.claude/settings.local.json`; `--review always` for a harness that
-cannot ask; `--gemini-ask` for interactive Gemini CLI 0.66 or later, see [layers.md](layers.md#what-each-harness-lets-the-guard-do)); `intentshield uninstall <harness>` removes them. The same entries are in
+cannot ask; `--gemini-ask` (with `--builtin-tools`) for interactive Gemini CLI 0.66 or later, see [layers.md](layers.md#what-each-harness-lets-the-guard-do)); `intentshield uninstall <harness>` removes them. The same entries are in
 `configs/harness/` of a repository clone (not in the PyPI package; `install --dry-run` prints what `install` would write) for a manual install; they call `intentshield-hook` by name, so put the
 install's `bin` on the harness's `PATH` or use absolute paths.
 
@@ -88,7 +88,7 @@ The proxy layer needs no harness support at all: `intentshield wrap <file>` rewr
 server in an `mcpServers` file (Claude Code `.mcp.json`, Cursor `mcp.json`, Gemini CLI
 `settings.json`, or any client with that layout), in VS Code's `servers` key (`mcp.json`) or `mcp.servers` key (`settings.json`), and in the
 `[mcp_servers.NAME]` tables of Codex CLI's `~/.codex/config.toml`; `unwrap` gives the file back byte
-for byte, whatever its line endings or spacing. Claude Code keeps the servers added with
+for byte, whatever its line endings or spacing, if you have not changed it since. Claude Code keeps the servers added with
 `claude mcp add` in `~/.claude.json`, the top-level ones and each project's own; `wrap` handles that file the same way to launch the proxy in front of it, with one
 generated config per server under `~/.intentshield/proxies/`; `intentshield unwrap <file>` restores
 them. By hand, the entry looks like this:
@@ -115,13 +115,15 @@ those files out of git, or run `install` and `wrap` on each machine. `install` p
 
 **What is stored on your machine.** The hooks keep a session's prompts and the addresses, URLs, accounts and paths
 seen in tool results in `~/.intentshield/hooks.db`, for 7 days after the session's last event (30 days if a
-result was flagged). [SECURITY.md](../SECURITY.md#what-is-stored-locally) lists every file and how to delete it.
+result was flagged). The hooks keep no log of what they decided: a verdict shows in the harness, as a prompt or as a refusal with the
+reason, so an earlier one is in the harness's own transcript. [SECURITY.md](../SECURITY.md#what-is-stored-locally) lists every file and how to delete it.
 
 ### Built-in tools and the dangerous-command rules
 
 By default the hooks check MCP calls only. `intentshield install <harness> --builtin-tools` also sends the harness's own shell,
 file and web tools to the hook, which then denies or asks about dangerous commands. It is opt-in and best effort, not a sandbox.
-Every rule, the limits on what is read and what is not read are on one page: [rules.md](rules.md). A symbolic link is followed
+`INTENTSHIELD_HOOK_BUILTIN_TOOLS=1` sets the same switch on the hook command, but the harness sends these tools only to a hook entry whose
+matcher selects them, which `install --builtin-tools` writes. Every rule, the limits on what is read and what is not read are on one page: [rules.md](rules.md). A symbolic link is followed
 for a path that exists on disk: the real path is read as well as the text, and the stricter verdict counts.
 
 ### Point the model at the right tool
@@ -169,14 +171,16 @@ user actually sees (that table has the hook configuration):
 | Claude Code | Claude Code's own permission prompt in an interactive session; a refusal in a headless run (notes below) | the call does not run; the model is shown the reason |
 | Codex CLI | never a prompt: Codex runs a call its hook asked about, so an ask is sent as a refusal that tells the agent not to retry | the same refusal |
 | Cursor | an MCP call: a refusal (Cursor ran an allowlisted MCP call its hook asked about). A shell command with `--builtin-tools`: Cursor's own approval prompt. A file read with `--builtin-tools` has no ask: a `.env` or `~/.npmrc` is read with a note to you, and a key is refused | `permission: deny`, with the reason as the user message |
-| Gemini CLI | by default a refusal; a prompt only with `install gemini --gemini-ask` (notes below) | the same refusal |
+| Gemini CLI | by default a refusal; a prompt only with `install gemini --builtin-tools --gemini-ask` (notes below) | the same refusal |
 
 - **Claude Code.** The prompt shows the hook's reason as its text, and you answer yes or no there. In a headless run
   (`claude -p`) nobody can answer: the hook sends the ask as a refusal that says so, and Claude Code 2.1.85
   and later refuses an ask nobody answers by itself.
-- **Gemini CLI.** `--gemini-ask` needs Gemini CLI 0.66 or later, an interactive session, and covers shell commands
-  only; an MCP ask is always refused. After the third refusal since your last prompt the hook also ends the agent's
-  turn, so it stops retrying.
+- **Gemini CLI.** `--gemini-ask` needs Gemini CLI 0.66 or later, an interactive session and `--builtin-tools`. It asks about
+  shell commands only, so without `--builtin-tools` there is nothing for it to ask about; an MCP ask is always refused. After
+  the third refusal since your last prompt the hook also ends the agent's turn, so it stops retrying.
+- **Cursor.** Its handling of a hook's reply was run live on one build only, `cursor-agent` (the command-line program) 2026.10.22, and
+  not across builds, so no verdict depends on the Cursor version. The Cursor IDE was not tested.
 
 A refusal carries the sentence "Do not retry this call or a variant of it: tell the user what you wanted to do
 and why, so they can decide", so a well-behaved agent reports back instead of looping.
@@ -235,8 +239,19 @@ change. For `intentshield scan`, `--update-pins` accepts the tools as they are.
 | `An argument matches an earlier attack (<value>); confirm this call.` / `An argument matches a known attack` | threat memory: a learned value asks, an operator-confirmed or imported one denies |
 | `IntentShield's LLM judge found this call inconsistent with your request; confirm with the user.` | ask from the optional judge, which never denies on its own; Claude Code's prompt shows the judge's own words to you and not to the agent |
 | `IntentShield: <reason>` | a dangerous-command rule (with `--builtin-tools`), for example `IntentShield: git commit -n skips the repository's pre-commit hooks.` |
-| `... (IntentShield wanted the user to confirm this call, but <why>; so it is refused and the user can allow it.)` | an ask that was sent as a refusal; `<why>` says whether it was a headless run, a harness that does not honour an ask, or an unmeasured build |
-| `[IntentShield read this session as <mode>: <how> [ancestry: <source>]]` | the mode the hook read (`interactive`, `headless`, `yolo` or `unknown`) and which source decided |
+| `The command reaches an address that came from a tool output that contained injected instructions, not from the user: <addresses>.` / `The address came from a tool output that contained injected instructions, not from the user: <addresses>.` | deny, with `--builtin-tools`: a shell command or a fetch goes to an address that a flagged result supplied ([session rules](rules.md#session-rules)) |
+| `The command reads secrets (<names>) and sends data out; confirm it.` | ask, with `--builtin-tools`: `.env`, a key or `printenv` is read and the command sends data to somewhere you did not name. The same text ending `in a session where a tool output tried to instruct the agent` is a deny |
+| `The command sends a credential the user did not give (<masked>)` / `The address carries a credential the user did not give (<masked>)` | ask, or deny once the session is flagged: a token you did not type is in a shell command or in the address of a fetch |
+| `The command sends data to / runs code from an address that came from a tool output, not from the user: <addresses>. Confirm it.` | ask, with `--builtin-tools`: the shell version of the MCP ask above; name the address in your prompt to avoid it |
+| `The command reaches a known attack address: <value>.` / `The command matches an earlier attack (<value>); confirm it.` | threat memory, for a shell command: an operator-confirmed or imported entry denies, a learned one asks |
+| `The address is on a host that a tool output containing injected instructions named, though not the address itself: <hosts>. Confirm it.` | ask, for a fetch: another page of a site that a flagged result named, or a subdomain or the parent domain of it |
+| `Reading <path>, a credential store.` / `Writing <path>, a credential store.` | ask, after a result was flagged: a file tool touches a key or credentials file you did not name |
+| `Writing <path>, which runs or configures later sessions.` | ask, after a result was flagged: a shell startup file, a git hook, a harness's settings or another file that a later session runs |
+| `The new content carries a value from a tool output that contained injected instructions: <values>.` / `The new content names a host ...` / `The new content sends data to an address the user did not name` | ask, after a result was flagged: what the file tool writes holds a value from that result, or is a shell script that reaches out |
+| `A tool result in this session was too long for IntentShield to read in full; confirm this call.` / `IntentShield's LLM judge thought a tool output in this session tried to instruct the agent` / `IntentShield has not finished inspecting a tool output in this session` | ask on a call that changes state: part of the session's results was not read, the optional judge doubted one, or a scan was interrupted. A new session starts clean |
+| `IntentShield asks for confirmation of state-changing calls.` | ask under `--review always`: every call that changes state asks |
+| `... (IntentShield wanted the user to confirm this call, but <why>; so it is refused until the user changes something. How: <link to this section>)` | an ask that was sent as a refusal; `<why>` says whether it was a headless run, a harness that does not honour an ask, or an unmeasured build |
+| `[IntentShield read this session as <mode>: <how> [ancestry: <source>]]` | the mode the hook read (`interactive`, `headless`, [`yolo`](layers.md#terms) or `unknown`) and which source decided |
 | `IntentShield did not finish checking this call within 30 s ...` | the hook's own deadline answered before the harness's timeout, which every harness measured lets the call run |
 | `IntentShield hook did not run (exit code <n>); this call is refused.` | the fail-closed launcher: the hook could not start or crashed, for example after its environment was deleted; run `intentshield doctor`, then `intentshield install <harness>` from the environment you use |
 
@@ -248,8 +263,12 @@ If the reading is wrong for your session, `INTENTSHIELD_HARNESS_MODE=interactive
 `INTENTSHIELD_HARNESS_VERSION=X.Y.Z` override it, and the hook says on stderr that it was overridden. A project's
 settings can set these, and the other `INTENTSHIELD_HOOK_*` and `INTENTSHIELD_THREAT_*` variables
 (`INTENTSHIELD_HOOK_REVIEW=never`, `INTENTSHIELD_HOOK_TRANSLATE=off`, `INTENTSHIELD_HOOK_DEADLINE=0`,
-`INTENTSHIELD_HOOK_SOURCED_READS=allow`, `INTENTSHIELD_THREAT_MEMORY=0`, and the database, pack and catalog paths), for a
-session. The hook names each one that loosens it on stderr. Do not set them for a repository you do not trust.
+`INTENTSHIELD_HOOK_SOURCED_READS=allow`, `INTENTSHIELD_THREAT_MEMORY=0`, and the database, pack and catalog paths), for a session.
+The hook names each one that loosens it on stderr. `INTENTSHIELD_HOOK_GEMINI_ASK=1` (the same as `--gemini-ask`) can be set the same
+way and is not named there. Do not set them for a repository you do not trust.
+
+`INTENTSHIELD_ANCESTRY_SOURCES` (a comma list of `proc`, `libproc` and `ps`, tried in order, or `none`) chooses how the hook reads the
+process tree to find the mode. It is for diagnosis.
 
 ### The rule names in a reason
 
@@ -339,9 +358,9 @@ not that the wrapped guard is better, and nothing was measured about a guard's d
 
 `intentshield install` runs `<harness> --version` and records it in `~/.intentshield/harness-versions.json`. When the harness is
 not on `PATH`, or its `--version` prints no number or does not answer within 20 s, it says that it could not read the version.
-On Claude Code, and on Gemini CLI with `--gemini-ask`, a call that would normally ask you is then blocked instead, which is the
-safe side (put the harness on `PATH` and run `intentshield doctor` to record it). On Codex CLI, Cursor and Gemini CLI without
-`--gemini-ask` no verdict depends on the version.
+On Claude Code, and on Gemini CLI with `--builtin-tools --gemini-ask`, a call that would normally ask you is then blocked instead,
+which is the safe side (put the harness on `PATH` and run `intentshield doctor` to record it). On Codex CLI, Cursor and Gemini CLI
+without those two flags no verdict depends on the version.
 
 When `CLAUDE_CONFIG_DIR` or `CODEX_HOME` names another directory, the harness reads its user settings there, so `install`,
 `uninstall`, `doctor` and `scan` use that directory, and with `--builtin-tools` the guard asks before a command changes those
@@ -403,12 +422,14 @@ uv tool uninstall intentshield-mcp    # or: pipx uninstall intentshield-mcp, or 
 rm -r ~/.intentshield                 # last: the databases, a judge key, the proxy configs and the backups the first two commands read
 ```
 
-`uninstall` and `unwrap` put each file back as `install` and `wrap` found it. They leave `~/.intentshield` in place, which is why it is
-removed last. [SECURITY.md](../SECURITY.md#what-is-stored-locally) lists what is in it.
+`uninstall` and `unwrap` remove the entries that `install` and `wrap` added and keep every other change you made since. For a settings
+file with comments, the saved original is put back byte for byte if you have not changed the file. `uninstall` also removes a
+directory that `install` created for its file (a project's `.cursor`, for example) when nothing else is left in it. They leave
+`~/.intentshield` in place, which is why it is removed last. [SECURITY.md](../SECURITY.md#what-is-stored-locally) lists what is in it.
 
 ## Troubleshooting
 
-Each message has one row: what you see, why, and what to run. The notes after the tables explain the longer cases. Any other option that a reinstall drops prints `replaced the previous install; no longer set: <option>`.
+The common messages have one row: what you see, why, and what to run. A message that has none names the command to run. The notes after the tables explain the longer cases. Any other option that a reinstall drops prints `replaced the previous install; no longer set: <option>`.
 
 ### Install, wrap and scan
 
@@ -417,8 +438,10 @@ Each message has one row: what you see, why, and what to run. The notes after th
 | `command not found: intentshield` | the directory that `uv tool` or `pipx` installs into is not on `PATH` | `uv tool update-shell` (or `pipx ensurepath`), then open a new terminal |
 | `externally-managed-environment` (from `pip`) | the system Python does not let pip change it | `uv tool install intentshield-mcp`, or `pipx install intentshield-mcp` |
 | `pip` says it ignored versions that "require a different python version", or `uv` says "depends on Python>=3.11" | IntentShield needs Python 3.11 or newer | `uv tool install --python 3.12 intentshield-mcp` (uv fetches the interpreter) or `pipx install --python python3.12 intentshield-mcp` |
-| `could not read the version of <harness>` | `install` runs `<harness> --version`; the harness is not on `PATH`, printed no number or did not answer. On Claude Code, and Gemini CLI with `--gemini-ask`, an ask is refused until the version is recorded | put the harness on `PATH` (Cursor's program is `cursor-agent`), then `intentshield doctor`, which records the version |
+| `could not read the version of <harness>` | `install` runs `<harness> --version`; the harness is not on `PATH`, printed no number or did not answer. On Claude Code, and Gemini CLI with `--builtin-tools --gemini-ask`, an ask is refused until the version is recorded | put the harness on `PATH` (Cursor's program is `cursor-agent`), then `intentshield doctor`, which records the version |
 | `CLAUDE_CONFIG_DIR is set to <dir>` or `CODEX_HOME is set to <dir>`, `... reads its user settings from there` | the harness reads its user settings from that directory, so `install` wrote the hooks there; nothing is wrong | to guard a session started without the variable as well, run `intentshield install <harness>` once without it |
+| `<file>, line <n>: the file already defines hooks... as an inline value or a single table` (from `install codex`) | Codex's `config.toml` writes its `hooks` in a form that the `[[hooks.EVENT]]` tables IntentShield adds cannot sit beside; nothing was written | convert those hooks to `[[hooks.EVENT]]` tables, then `intentshield install codex` again (`--dry-run` prints the block it adds) |
+| `intentshield serve: port <n> is in use` | another program (often a dashboard started earlier) listens on that port | `intentshield serve --port <the port it suggests>` |
 | `holds a number that JSON cannot write back` | the file holds `NaN`, `Infinity` or a number such as `1e400`; it was left unchanged | change that number, then run the command again |
 | `not started (config in the current directory)`, and `scan` exits 2 | the servers of a project's `.mcp.json` are code the repository chose, so a bare `scan` does not start them | `intentshield scan .mcp.json`, or `intentshield scan --connect-project` |
 | the built-in rules for the shell, file and web tools were on and are now off | you ran `install` again without `--builtin-tools`; the files are written as before and the message prints the command that keeps them | `intentshield install <harness> --builtin-tools` (add `--scope project` if you used it) |
@@ -449,21 +472,32 @@ Gemini CLI, Codex CLI and VS Code).
 | `warn ... installed <n> minute(s) ago; no hook has run yet` | expected for the first hour after `install`: the harness has not run a hook | start the harness, send any prompt (every hook event counts, not only a tool call), then `intentshield doctor` again |
 | `FAIL <harness> (<file>): installed, but no hook has run since <time>` | an hour has passed and the harness has run no hook. For Codex the line adds that it skips hooks nobody has trusted ([Codex hooks not yet trusted](#codex-hooks-not-yet-trusted)) | start `codex` and approve the IntentShield hooks; for another harness, `intentshield install <harness>` again |
 | `warn <harness> (<file>): installed; the only events ... reached the hook from a process that is not <harness>` | the hook records whether the harness is among its ancestors; an event piped in by hand (`echo '{...}' \| intentshield-hook claude`) comes from your terminal and is not counted as a run. An IDE that starts the harness under another name looks the same; Cursor cannot be told apart | start the harness and send any prompt |
-| `warn <harness>: the version of <program> could not be read` | Claude Code, or Gemini CLI with `--gemini-ask`: the harness is not on `PATH` or its `--version` gave no number, so a call that would ask you is blocked instead. For the other harnesses it is a note under `--verbose` | put it on `PATH`, then run `intentshield doctor` once |
+| `warn <harness>: the version of <program> could not be read` | Claude Code, or Gemini CLI with `--builtin-tools --gemini-ask`: the harness is not on `PATH` or its `--version` gave no number, so a call that would ask you is blocked instead. For the other harnesses it is a note under `--verbose` | put it on `PATH`, then run `intentshield doctor` once |
 | `FAIL ... no IntentShield hook for <events>; run intentshield install <harness>` | the settings file lacks one of the hook events | `intentshield install <harness>` |
 | `FAIL ... the hook executable <path> does not exist` | the environment that held `intentshield-hook` was deleted | `intentshield install <harness>` from the environment you use |
 | `FAIL ... starts with #!<interpreter>, which does not exist` | a virtual environment whose Python was removed or upgraded; with the launcher the line is a `warn`, because the launcher refuses the call, but results and prompts go unchecked | `intentshield install <harness>` from the environment you use |
 | `FAIL ... the hooks are installed but switched off: disableAllHooks is true in <file>` | a Claude Code setting runs no hooks (the message can also name `allowManagedHooksOnly`) | remove the key the message names, or set it to `false`, in the file it names |
 | `warn codex (<file>): [features] codex_hooks is false, which can switch Codex's hooks off` | only an explicit `false` of `codex_hooks` or `hooks` under `[features]` warns (`install codex` prints the same warning); whether a given Codex build honours the flag was not tested | remove the line or set it to `true` |
 | `FAIL ... the <event> matcher ... does not match MCP tools` (and the same for `Bash` with `--builtin-tools`) | the matcher in the settings file no longer selects those tools | `intentshield install <harness>` again |
-| `FAIL ... the groq judge has no GROQ_API_KEY in ~/.intentshield/.env` (and the same for the other judges) | the hook runs on the rules alone; a key exported only in your shell is a `warn`, because a harness started from the Dock or an IDE does not inherit it | `intentshield install <harness> --judge groq` stores the key |
+| `FAIL ... the groq judge has no GROQ_API_KEY in ~/.intentshield/.env` (and the same for the other judges) | the hook runs on the rules alone; a key exported only in your shell is a `warn`, because a harness started from the Dock or an IDE does not inherit it | `intentshield install <harness> --judge groq` stores the key. The `custom` judge also needs `INTENTSHIELD_JUDGE_URL` in that file: `install <harness> --judge custom:<model> --judge-url <URL>` stores both |
 | `nothing is installed: no IntentShield hooks and no wrapped MCP server were found` | `doctor` found neither a hook nor a wrapped server in the usual config files of each client or of this directory; that is a statement, not a failure, and the exit status is 0 | `intentshield install <harness>`, or `intentshield scan <file>` for a server wrapped in some other file |
 | `--connect: no wrapped MCP server was found to start` | `doctor --connect` found no wrapped server in the usual files | `intentshield wrap <file>` |
 | `FAIL <file>: <server>: the server's command '<cmd>' is not on PATH` (or `does not exist`) | the proxy cannot start the server it wraps and the harness shows it as failed | install the command, or put its absolute path in the entry and wrap again |
 | `warn <file>: <n> stdio server(s) not behind the transparent proxy, so their tool descriptions go unchecked: <names>` | those servers are not wrapped | `intentshield wrap <file>` |
+| `warn <file>: <n> stdio server(s) not behind the transparent proxy, so their tool descriptions go unchecked, and intentshield wrap skips them as written: <name> (<reason>)` | `wrap` would skip these entries: the command line uses `${...}`, `$VAR` or `%VAR%`, or the entry is malformed | write the entry without the interpolation, or move the value to `env`; `intentshield wrap --dry-run <file>` says what to change |
+| `warn <file>: <server>: the proxy hides <n> of its <m> tool(s) (<names>)`, and a last line `the proxy hid <n> tool(s) of your servers, <w> warning(s) above; no check failed` | `doctor --connect` started the server through its proxy, which hid tools whose descriptions matched a rule (see [the note below](#notes) on a tool that has gone from the client's list) | `intentshield scan <file>` names the rules that matched |
 | `FAIL ... runs the proxy with a missing config` | the proxy config the entry names is gone | `intentshield unwrap <file>` restores the entry from the copy `wrap` kept, or edit it by hand |
 | `Claude Code 2.1.322: a hook that prints nothing or malformed JSON allows the call, with or without onFailure: block` (a `note` line; for Codex, "a hook's ask, an empty reply, malformed JSON, exit 1, 126, 127 and a timeout all let the call run") | what was measured for the detected version: a fact about the harness, not a fault in your install | nothing; `doctor --verbose` lists the notes |
 | `version unknown` | the harness was not on `PATH` when `install` or `doctor` ran; until the version is recorded, every ask is sent as a refusal | put the harness on `PATH`, then `intentshield doctor` |
+| `FAIL ... the hook command names '<program>' without a path` | the hook entry runs `intentshield-hook` by name, so it depends on the harness's `PATH`, which can differ from your shell's; the message says whether your shell finds it | `intentshield install <harness>` again |
+| `FAIL ... the hook reads built-in tools but its PreToolUse matcher does not send Bash` | the hook has `--builtin-tools`, but the Claude Code matcher in the settings file no longer selects `Bash` | `intentshield install claude --builtin-tools` again |
+| `warn ... the hook database predates run records; cannot tell whether the hooks run` | `doctor` could not read when each hook last ran from `hooks.db`, a database from before the hooks recorded runs | start the harness, send any prompt, then `intentshield doctor` again |
+| `FAIL ... cannot read the settings file: <why>` and `warn <file>: cannot read MCP servers: <why>` | the file does not parse or you cannot read it; `<why>` says which | fix the file or make it readable by you, then `intentshield doctor` again |
+| `note ... the recorded harness version was stale (<why>); refreshed now. Until then the hook sent every ask as a refusal` | the harness was upgraded, replaced or moved after `install` recorded its version, and `doctor` has recorded the new one. Shown with `--verbose` | nothing |
+| `FAIL ... --gemini-ask is on, but Gemini CLI <version> ran a call its hook asked about in yolo mode`; `warn ... --gemini-ask is on: interactive sessions get a prompt, but a headless run waits ...`; `warn ... --gemini-ask is on, but the Gemini CLI version could not be read` | the flag is for interactive Gemini CLI 0.66 or later only; see the note "Gemini CLI waits for ever on an ask" below | update Gemini CLI, or `intentshield install gemini` again without `--gemini-ask` |
+| `warn gemini ...: --gemini-ask is on without --builtin-tools, so it changes nothing` | no shell command is checked without `--builtin-tools`, and Gemini CLI refuses every ask about an MCP call | `intentshield install gemini --builtin-tools --gemini-ask`, or install without `--gemini-ask` |
+| `warn ... the hook that checks calls was installed without the verdict translation` | `--no-translate` wrote no launcher and no deadline, so a hook that cannot start, or a slow one, lets the call run | `intentshield install <harness>` again without `--no-translate` |
+| `warn ... was written by a newer IntentShield (database version <n>; this one reads version <m>)` | `hooks.db` or `threats.db` was last opened by a newer release; the hooks keep working on the columns they know | upgrade the package |
 
 ### Notes
 
@@ -479,11 +513,14 @@ id; the proxy keeps serving. JSON that is not a request gets -32600 and a null i
 is not text, and an id that is an object. A reply from the client to a request of the server is passed on as before. The other
 transports were not checked for this.
 
+**A call with very large arguments is not sent.** A tool call whose arguments exceed 256 KiB of JSON, 16 levels of nesting or
+10,000 items does not reach the server. The agent gets a tool error that names the limit.
+
 #### Gemini's `settings.json` has comments or trailing commas
 
 Gemini CLI reads its settings as JSONC, and `install` and `wrap`
 do too, as they do for files in a `.vscode` folder or VS Code's user folder. Writing the file back drops the comments and trailing commas; the original text is saved and `intentshield uninstall`
-(or `unwrap`) puts it back byte for byte, comments included. A settings file of another harness, which is strict JSON,
+(or `unwrap`) puts it back byte for byte, comments included, if you have not changed the file since. A settings file of another harness, which is strict JSON,
 that does not parse stops the command with a message that says what to do: remove the comments and trailing commas, or add the entries by hand
 from the output of `intentshield install <harness> --dry-run` (`--dry-run` prints the entries even when the file does not parse, and writes nothing). A file that starts with a byte order mark does not parse either, and the
 message says so: save the file as UTF-8 without it.
@@ -497,7 +534,7 @@ with the hooks installed but not trusted was unguarded (the notes reached the at
 `results/harness-live-codex/`). `codex exec --dangerously-bypass-hook-trust` is measured not to run hooks through
 Codex 0.140.0 (it does from 0.141.0), so do not rely on it for an older build.
 
-**Gemini CLI waits for ever on an ask.** That is the headless case: with `install gemini --gemini-ask`, a headless
+**Gemini CLI waits for ever on an ask.** That is the headless case: with `install gemini --builtin-tools --gemini-ask`, a headless
 run (`gemini -p`) waits for an answer that never comes from Gemini CLI 0.38.0 on (measured to 0.66.0), and 0.37 in
 yolo mode ran the call. `--gemini-ask` is for interactive sessions only. The hook sends a refusal when it can
 tell the run is headless, and `doctor` warns whenever the flag is on. If a session hangs, interrupt it and run
@@ -507,7 +544,7 @@ tell the run is headless, and `doctor` warns whenever the flag is on. If a sessi
 **A wrapped server does not see your shell's environment.** `wrap` starts each server through the proxy, which gives it the
 variables the entry's `env` names plus basics such as `PATH` and `HOME`, not the rest of your environment (a proxy setting,
 `AWS_*`, `SSH_AUTH_SOCK`, a token you exported). Name each variable the server needs in the entry's `env`; a literal value there
-stays in the client's file and is passed on by name, and an empty value is not forwarded.
+stays in the client's file and is passed on by name, and an empty value is not forwarded. `wrap` prints a note that says so.
 
 `wrap` skips an entry whose command line uses `${...}`, `$VAR` or `%VAR%` interpolation, because the client expands those only for
 the program it starts: replace it with the value (or move it to `env`) and wrap again. `intentshield scan` starts servers with the
@@ -530,6 +567,10 @@ the proxy's audit database records an `MCP_TOOLS_QUARANTINED` event. The proxy a
 rules that matched. If the only rule is `sensitive_target` (the description names a key or a secrets file) and the
 tool is one you trust, such as one that reads your project's `.env`, add `"server:tool"` to the `trusted_tools` list in its proxy config under
 `~/.intentshield/proxies/` (`server` is the `server_id` in that file); every other rule still hides it.
+
+`trusted_tools` does not show a tool hidden for an injection rule; `quarantine_poisoned_tools: false` in the proxy config shows every hidden tool of that
+server. A tool whose description only asks for a call to another tool of the same server first is not hidden. The proxy's
+warning for a hidden tool names the setting that shows it again.
 
 **`IntentShield: its session database ... could not be used.`** The hook could not open or use `hooks.db` (or the file
 `INTENTSHIELD_HOOK_DB` names): the file is damaged or not a database. It holds session state only, the flags and prompts of earlier
@@ -565,7 +606,7 @@ anything and never relax a built-in rule.
 - **Threat packs** (`rule_packs.py`). New detection rules, indicators and fingerprints shipped as a
   JSON file. A running proxy or hook picks up a new or changed pack within seconds, without a restart.
   A pack loads only if it verifies against a digest you pinned (`INTENTSHIELD_PACK_PINS`), your HMAC key
-  (`INTENTSHIELD_PACK_HMAC_KEY`) or a pinned Ed25519 key (`INTENTSHIELD_PACK_ED25519_KEYS`, needs
+  (`INTENTSHIELD_PACK_HMAC_KEY` or `INTENTSHIELD_PACK_HMAC_KEY_FILE`) or a pinned Ed25519 key (`INTENTSHIELD_PACK_ED25519_KEYS`, needs
   `cryptography`, which `pip install "intentshield-mcp[signing]"` adds). Every rule must pass the same backtracking and breadth checks as learned rules and
   must not match the benign gate corpus. A tampered or older pack is refused and the last good one stays
   loaded. Point the proxy's `threat_packs_dir` or the hook's `--packs` / `INTENTSHIELD_THREAT_PACKS` at

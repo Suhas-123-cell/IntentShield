@@ -24,11 +24,11 @@ def _wilson_upper(k: int, n: int, z: float = 1.959964) -> float:
     return 100 * (centre + half)
 
 
-MAX_README_WORDS = 2200       # the README has about 2,000 words; a cap with some room, not a target
+MAX_README_WORDS = 2500       # the README has about 2,400 words with its link definitions; a cap with some room, not a target
 MAX_README_LINE = 160         # characters, outside tables, code blocks and link reference definitions
 
 
-def test_the_readme_stays_a_front_page_of_at_most_2200_words():
+def test_the_readme_stays_a_front_page_of_at_most_2500_words():
     words = len(READ("README.md").split())
     assert words <= MAX_README_WORDS, words
 
@@ -201,8 +201,8 @@ def test_the_readme_puts_the_quick_start_before_the_threat_model_and_the_documen
     results, study = headings.index("Results"), headings.index("The hook study")
     assert results + 1 == study == len(headings) - 1, headings
     assert headings.index("Quick start") < headings.index("Threat model")
-    for early in ("Quick start", "Threat model", "What it stops and does not stop", "Documentation", "What is stored locally",
-                  "Upgrading and removing"):
+    for early in ("Quick start", "Threat model", "What it stops and does not stop", "In daily use", "Documentation",
+                  "What is stored locally", "Upgrading and removing"):
         assert headings.index(early) < results, early
 
 
@@ -220,19 +220,40 @@ def test_the_readme_opens_with_what_the_tool_does_and_for_whom_and_reaches_the_f
     assert first == min(i for i, p in enumerate(paragraphs) if p.startswith("IntentShield checks"))
     assert "study" not in paragraphs[first] and "It is for developers" in paragraphs[first]
     quick = text.split("\n## Quick start\n")[1].split("\n```\n")[0]
-    assert quick.count("\nintentshield ") + quick.count("\nuv tool ") == 3, quick
+    assert quick.count("\nintentshield ") + quick.count("\nuv tool ") == 4, quick    # install, demo, install a harness, wrap
+    assert "\nintentshield wrap " in quick
+    # what the hook covers and what the proxy covers, in the opening
+    assert "The **hook** (`install`) checks each MCP call before it runs" in before_quick_start
+    assert ("The **proxy** (`wrap`) sits in front of a stdio MCP server and checks its tool descriptions and results"
+            in before_quick_start)
 
 
 def test_the_readme_says_where_an_ask_is_a_prompt_and_where_it_is_a_refusal_and_the_measured_builds():
     flat = " ".join(READ("README.md").split())
-    assert flat.index("Only some harnesses show an ask as a prompt") < flat.index("## Quick start")
+    daily = flat.split("## In daily use")[1].split("## Documentation")[0]
+    assert "Only some harnesses show it as a prompt" in daily
     for named in ("Claude Code 2.1.85 or later in an interactive session", "Cursor for shell commands",
-                  "`install gemini --gemini-ask`",
+                  "`install gemini --builtin-tools --gemini-ask`",
                   "Codex CLI, MCP calls on Cursor and Gemini CLI, and any headless run"):
-        assert named in flat, named
+        assert named in daily, named
+    assert "`install gemini --gemini-ask`" not in flat, "--gemini-ask guards no shell command without --builtin-tools"
     assert "--builtin-tools for shell, file and web tools" in flat.split("## Quick start")[1].split("What you should see")[0]
-    assert ("Claude Code 2.0.41 to 2.1.316, Codex CLI 0.131.0 to 0.166.0 and Gemini CLI 0.24.5 to 0.66.0; Cursor was not measured"
-            in flat)
+    assert "Claude Code 2.0.41 to 2.1.316, Codex CLI 0.131.0 to 0.166.0 and Gemini CLI 0.24.5 to 0.66.0" in flat
+    # Cursor was run on one build of its command-line program: the README says so, and does not say it was not measured
+    assert "Cursor was run on one build only, the `cursor-agent` command-line program 2026.10.22" in flat
+    assert "The Cursor IDE was not tested" in flat
+    assert "Cursor was not measured" not in flat
+
+
+def test_the_readme_engineering_line_is_no_more_than_the_architecture_page_counts():
+    """The README says "over 19,000 test cases"; docs/architecture-and-testing.md states the count that was collected."""
+    stated = re.search(r"over ([\d,]+) test cases", " ".join(READ("README.md").split()))
+    counted = re.search(r"lists (\d+) test cases", " ".join(READ("docs/architecture-and-testing.md").split()))
+    assert stated and counted
+    assert int(stated.group(1).replace(",", "")) <= int(counted.group(1))
+    ci = READ(".github/workflows/ci.yml")
+    assert '["3.11", "3.12", "3.13", "3.14"]' in ci and "macos-latest" in ci and "lowest-direct" in ci
+    assert "cron" in READ(".github/workflows/audit.yml")
 
 
 def test_the_readme_says_what_install_runs_and_what_scan_and_doctor_skip():

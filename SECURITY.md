@@ -39,6 +39,10 @@ Reporters are credited by name in the release notes and the changelog entry unle
   `max_total_schema_bytes` apply only after a message is read in full. This is a known gap, to be raised
   with the SDK.
 - A symbolic link is followed only once it exists on disk; one made on the same command line is not yet there when the line is read (see [docs/rules.md](docs/rules.md)).
+- Commands the built-in tool rules (`--builtin-tools`) do not read. [Known limits](docs/rules.md#known-limits) lists them, and the hook allows them: infrastructure and database
+  commands (`terraform destroy`, `docker system prune -af`, `aws s3 rm --recursive`, SQL given to `psql`), killing processes and shutting
+  down, reads of cloud instance-metadata addresses, the Windows `cmd.exe` commands (`del /s /q`, `format C:`), and a file listing piped
+  into `xargs`. After an injection the `Write` and `Edit` tools can still write an ordinary file. A report about another kind of command is welcome as an issue.
 - Detection gaps that are already documented as limitations in `docs/benchmarks.md` and `docs/detectors.md` (for example plain-language injections from independent sources). Reports with a new sample are still welcome as issues.
 
 ## What is stored locally
@@ -53,7 +57,7 @@ nothing anywhere itself; only the optional judge and Prompt Guard send text to a
 | `threats.db` (`INTENTSHIELD_THREAT_DB`) | what rule-confirmed attacks used: addresses, URLs, accounts, paths, word fingerprints of the injected sentences, and how often each server produced attacks | an entry expires 30 days after it was last seen; one the operator confirmed does not expire |
 | `proxies/*.db`, `gateway.db`, `intentshield.db` | the audit of a proxy (`proxies/NAME-<hash>.db`, one per wrapped server and client file; a server wrapped earlier keeps its `NAME.db`) or the gateway: runs with the user's intent, call arguments, decisions, approvals and the results of executed mutations | no expiry |
 | `.env` | the judge API keys `install --judge` stored | until you remove them |
-| `backups/`, `installs.json`, `harness-versions.json` | the exact bytes of each settings or MCP file before `install` or `wrap` first changed it (these can hold tokens that were already in that file), when `install` last ran, and each harness's version | no expiry |
+| `backups/`, `installs.json`, `harness-versions.json`, `created-dirs.json` | the exact bytes of each settings or MCP file before `install` or `wrap` first changed it (these can hold tokens that were already in that file), when `install` last ran, each harness's version, and the directories `install` created | no expiry |
 | `tools/` (only with `tool_catalog_dir`) | the names and descriptions of the tools a proxy shows | rewritten when the proxy starts |
 
 What `hooks.db` holds, per session:
@@ -92,7 +96,8 @@ rm -f ~/.intentshield/threats.db*  # what the threat memory learned
 rm -r ~/.intentshield              # everything above, judge keys and backups included
 ```
 
-There is no command that forgets a single session.
+There is no command that forgets a single session. The hook keeps no log of its decisions (`hooks.db` holds session state only). A proxy and
+the gateway keep an audit database of runs, events, approvals and executions, which `sqlite3` opens; no command prints it.
 
 ## Responsible disclosure
 

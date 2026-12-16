@@ -108,6 +108,7 @@ PARAGRAPH_FILES = (
     "docs/hook-fidelity-report.md",
     "docs/guide.md",
     "docs/rules.md",
+    "docs/alternatives.md",
 )
 # Sections that the paragraph test does not read, by file. None: every section of every file listed above is checked.
 PARAGRAPH_EXCLUDED_SECTIONS: dict[str, tuple[str, ...]] = {}
@@ -197,3 +198,47 @@ def test_the_changelog_opens_with_an_unreleased_heading_and_closed_code_spans():
     assert headings[0] == "## Unreleased"
     for number, line in enumerate(lines[:12], 1):
         assert line.count("`") % 2 == 0, f"CHANGELOG.md:{number} has an unclosed code span"
+
+
+# The pages that tell a user how to run the tool. A variable that the code reads is named in at least one of them.
+USER_PAGES = ("README.md", "CONTRIBUTING.md", "SECURITY.md", "docs/README.md", "docs/guide.md", "docs/layers.md",
+              "docs/gateway.md", "docs/rules.md", "docs/detectors.md", "docs/benchmarks.md", "docs/architecture-and-testing.md")
+# Names that are not settings: none today. Add one here with the reason when the code names a variable it does not read.
+NOT_SETTINGS: frozenset[str] = frozenset()
+
+
+def test_every_intentshield_variable_the_code_reads_is_documented():
+    names: set[str] = set()
+    for path in (ROOT / "src").rglob("*.py"):
+        names |= set(re.findall(r"INTENTSHIELD_[A-Z0-9_]*[A-Z0-9]", path.read_text(encoding="utf-8")))
+    pages = "\n".join((ROOT / page).read_text(encoding="utf-8") for page in USER_PAGES)
+    missing = sorted(name for name in names - NOT_SETTINGS if name not in pages)
+    assert len(names) > 30, "the scan found too few variables to be reading the code"
+    assert not missing, f"name these variables in a page of USER_PAGES (the guide, next to the option they mirror): {missing}"
+
+
+ALTERNATIVES = (ROOT / "docs" / "alternatives.md").read_text(encoding="utf-8")
+
+
+def test_the_page_on_other_tools_is_linked_from_both_front_pages():
+    assert "docs/alternatives.md" in (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "(alternatives.md)" in (ROOT / "docs" / "README.md").read_text(encoding="utf-8")
+
+
+def test_the_page_on_other_tools_is_dated_short_and_makes_no_ranking_or_count_claims():
+    flat = " ".join(ALTERNATIVES.split())
+    assert "as read on the projects' public pages on 2026-12-16" in flat
+    assert "their own pages are the authority" in flat
+    assert len(ALTERNATIVES.split()) <= 700, len(ALTERNATIVES.split())
+    assert not re.search(r"\bstars?\b|\bforks\b|\bcommits\b|\u2605", flat, re.I)
+    assert not re.search(r"\b(best|fastest|leading|number one|#1)\b", flat.replace("does not say which tool is best", ""), re.I)
+
+
+def test_the_page_on_other_tools_names_each_project_by_its_address_and_marks_each_capability_ahead_level_or_behind():
+    for address in ("kenryu42/cc-safety-net", "Dicklesworthstone/destructive_command_guard", "snyk/agent-scan",
+                    "IBM/mcp-context-forge", "lasso-security/mcp-gateway", "cisco-ai-defense/mcp-scanner",
+                    "invariantlabs-ai/invariant-gateway", "TracineHQ/guard"):
+        assert f"https://github.com/{address})" in ALTERNATIVES, address
+    table = [line for line in ALTERNATIVES.splitlines() if line.startswith("|")][2:]
+    assert len(table) >= 8
+    assert {_cells(line)[-1] for line in table} == {"ahead", "level", "behind"}
