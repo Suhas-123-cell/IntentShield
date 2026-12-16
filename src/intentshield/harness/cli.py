@@ -118,8 +118,21 @@ def _with_loosening_notes(harness: str, reply: dict[str, Any] | None, notes: lis
     return out
 
 
+def _typed_at_a_terminal() -> bool:
+    """Whether stdin is a terminal: someone started the hook by hand. A harness always pipes the event in."""
+    try:
+        return sys.stdin is not None and sys.stdin.isatty()
+    except (ValueError, OSError, AttributeError):
+        return False
+
+
 def main(argv: list[str] | None = None) -> None:
     global _REPLY
+    if (sys.argv[1:] if argv is None else argv) == ["--version"]:
+        from intentshield import __version__
+
+        print(f"intentshield-hook {__version__}")
+        return
     _REPLY = threading.Lock()  # one answer per hook process: a new lock per call, for callers that run main in-process
     parser = argparse.ArgumentParser(description="IntentShield hook for MCP-using agent harnesses")
     parser.add_argument("harness", choices=("claude", "codex", "cursor", "gemini"))
@@ -154,7 +167,8 @@ def main(argv: list[str] | None = None) -> None:
                         help="also guard the harness's built-in shell, file and web tools (the matcher must send them)")
     parser.add_argument("--gemini-ask", action="store_true",
                         default=os.getenv("INTENTSHIELD_HOOK_GEMINI_ASK", "").lower() in ("1", "true", "yes", "on"),
-                        help="Gemini CLI 0.66 or later, interactive only: ask the user instead of refusing. A headless "
+                        help="Gemini CLI 0.66 or later, interactive only: ask the user instead of refusing a shell "
+                             "command (needs --builtin-tools; an ask about an MCP call is always a refusal). A headless "
                              "run (gemini -p) then waits for an answer that never comes, and Gemini CLI 0.37 in yolo "
                              "mode runs the call")
     parser.add_argument("--no-translate", action="store_true",
@@ -183,6 +197,9 @@ def main(argv: list[str] | None = None) -> None:
         elif raw not in ("", "0", "false", "no", "off"):  # a typo must not silently turn the judge off
             parser.error(f"INTENTSHIELD_HOOK_JUDGE_OUTPUTS must be on or off, not {raw!r}")
     event: dict[str, Any] = {}
+    if _typed_at_a_terminal():
+        print("intentshield-hook: waiting for a hook event on stdin. A harness runs this command (`intentshield install "
+              f"{args.harness}` writes the entry that does); press Ctrl-C to quit.", file=sys.stderr)
     try:
         event = _no_surrogates(json.loads(sys.stdin.read()))
         if not isinstance(event, dict):

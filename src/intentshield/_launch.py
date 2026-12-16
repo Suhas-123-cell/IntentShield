@@ -41,16 +41,21 @@ def guarded(run: Callable[[], Any]) -> Any:
         raise SystemExit(2) from None
 
 
-def _entry(module: str, function: str = "main") -> Callable[[], Any]:
+def _entry(module: str, program: str, function: str = "main") -> Callable[[], Any]:
     def run() -> Any:
+        if sys.argv[1:] == ["--version"]:  # answered before the command's own packages are imported
+            from . import __version__
+
+            print(f"{program} {__version__}")
+            return None
         return guarded(lambda: getattr(importlib.import_module(f"intentshield.{module}"), function)())
 
     run.__name__ = f"{module}_{function}"
     return run
 
 
-mcp = _entry("mcp_server")
-demo_mcp = _entry("demo_mcp_server")
-mcp_verify = _entry("mcp_verify")
-evaluation = _entry("evaluation")
-threats = _entry("threat_memory")
+mcp = _entry("mcp_server", "intentshield-mcp")
+demo_mcp = _entry("demo_mcp_server", "intentshield-demo-mcp")
+mcp_verify = _entry("mcp_verify", "intentshield-mcp-verify")
+evaluation = _entry("evaluation", "intentshield-eval")
+threats = _entry("threat_memory", "intentshield-threats")

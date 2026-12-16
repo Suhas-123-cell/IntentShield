@@ -195,8 +195,8 @@ def decide(harness: str, event: dict[str, Any], code: int, stdout: str, stderr: 
                 "ask", ""
         wanted = _reason_or(reason, "The guard wanted this call confirmed").rstrip()
         text = (f"{wanted} (the guard wanted the user to confirm this "
-                f"call, but {why}; so wrap-hook refuses it and the user can allow it.) Do not retry this call or a variant of "
-                "it: tell the user what you wanted to do and why, so they can decide.")
+                f"call, but {why}; so wrap-hook refuses it until the user changes something. How: {translation.APPROVE_DOC}.) "
+                "Do not retry this call or a variant of it: tell the user what you wanted to do and why, so they can decide.")
         return translation.native_reply(harness, "deny", text), "deny (ask refused)", why
     return translation.native_reply(harness, "deny", reason), "deny", ""
 
@@ -332,8 +332,8 @@ https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/guide.md#wrapping-
 """
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="intentshield wrap-hook", description=_HELP,
+def build_parser(prog: str = "intentshield wrap-hook") -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog=prog, description=_HELP,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--harness", required=True, choices=("claude", "codex", "gemini", "cursor"))
     parser.add_argument("--version", default=None, help="the harness build (X.Y.Z); default: the one `doctor` recorded")
@@ -355,7 +355,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> None:
-    args = build_parser().parse_args(sys.argv[1:] if argv is None else argv)
+    # The same code runs as `intentshield wrap-hook` and as the `intentshield-wrap-hook` script: usage names the one typed.
+    prog = "intentshield-wrap-hook" if Path(sys.argv[0]).name.startswith("intentshield-wrap-hook") else "intentshield wrap-hook"
+    args = build_parser(prog).parse_args(sys.argv[1:] if argv is None else argv)
     guard = args.guard[1:] if args.guard[:1] == ["--"] else args.guard
     if not guard:
         print("intentshield wrap-hook: no guard command after `--`", file=sys.stderr)

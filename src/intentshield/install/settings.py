@@ -4,6 +4,7 @@ from __future__ import annotations
 import getpass
 import json
 import re
+import shlex
 import time
 import tomllib
 from collections.abc import Callable
@@ -35,8 +36,10 @@ from .records import (
     _backup_path,
     _exact_text,
     _keep_original,
+    _note_created_dir,
     _read_json,
     _record_install,
+    _remove_created_dir,
     _undone_text,
     _undone_toml,
 )
@@ -77,7 +80,7 @@ def install(harness: str, scope: str = "user", review: str | None = None, hook: 
                              "install codex` again (`--dry-run` prints the block it adds)") from None
         stripped, had_block = _strip_toml_block(text)  # replace an earlier block instead of stacking a second
         new = (stripped.rstrip("\n") + "\n\n" if stripped.strip() else "") + codex_toml(command, builtin_tools, translate)
-        tomllib.loads(new)
+        _refuse_clashing_hooks(path, text, new, codex_toml(command, builtin_tools, translate) if dry_run else "")
         if new == text:
             print(f"already installed: {path}")
             return path
@@ -86,9 +89,11 @@ def install(harness: str, scope: str = "user", review: str | None = None, hook: 
             _say_what_was_replaced([json.loads(c) for c in re.findall(r'^command = (".*")\s*$', block, re.M)], command,
                                    harness, scope, dry_run)
         _keep_original(path, home, dry_run)
+        parent_existed = path.parent.exists()
         records._write(path, new, dry_run)
         if not dry_run:
             _record_install(path, home, time.time())
+            _note_created_dir(path.parent, parent_existed, home)
     else:
         existed = path.exists()
         try:
@@ -112,14 +117,16 @@ def install(harness: str, scope: str = "user", review: str | None = None, hook: 
         if harness == "cursor" and not existed:  # a file Cursor wrote already has it; uninstall restores theirs
             settings.setdefault("version", 1)
         _keep_original(path, home, dry_run)
+        parent_existed = path.parent.exists()
         records._write(path, records._json_text(settings), dry_run)
         if not dry_run:
             _record_install(path, home, time.time())
+            _note_created_dir(path.parent, parent_existed, home)
     print(f"{'would install' if dry_run else 'installed'} {harness} hooks in {path}")
     if scope == "user" and (moved := relocated_config_dir(harness, home)):
         print(relocated_config_advice(harness, *moved, path))
     if translate and not dry_run:
-        _record_version(harness, home, gemini_ask)
+        _record_version(harness, home, gemini_ask and builtin_tools)  # --gemini-ask does nothing without --builtin-tools
     if harness == "codex" and (switched_off := codex_hooks_switched_off(path)):
         print(f"warning: {path} has `{switched_off} = false` under [features], which can switch Codex's hooks off, so these "
               "hooks may not run. Remove that line or set it to true.")
@@ -131,13 +138,54 @@ def install(harness: str, scope: str = "user", review: str | None = None, hook: 
     if scope == "project" and not dry_run:
         print(f"note: {path} now holds absolute paths of this machine (the hook command): do not commit it, and do not share it "
               "with a team that has the tools elsewhere.")
-    if not builtin_tools:
-        print("This guards MCP calls only, not the shell or the file tools. To guard those too: "
-              f"intentshield install {harness} --builtin-tools")
+    _say_reach(harness, builtin_tools, gemini_ask)
     if not dry_run:
-        print(f"Next: {NEXT_STEP.format(harness=harness)} Until the harness has run a hook, `doctor` says \"no hook has run "
+        program = translation._PROCESS.get(harness, harness)  # Cursor's command line program is `cursor-agent`
+        print(f"Next: {NEXT_STEP.format(harness=program)} Until the harness has run a hook, `doctor` says \"no hook has run "
               "yet\" as a warning: that is expected right after an install.")
     return path
+
+
+_CODEX_EVENTS = ("UserPromptSubmit", "PreToolUse", "PostToolUse")
+_EVENT = "|".join(_CODEX_EVENTS)
+_INLINE_HOOKS = re.compile(rf"^\s*(?:(hooks)\s*=|(?:hooks\s*\.\s*)?({_EVENT})\s*=|\[\s*hooks\s*\.\s*({_EVENT})\s*\])")
+
+
+def _refuse_clashing_hooks(path: Path, text: str, new: str, block: str) -> None:
+    """Refuses ``new`` (``text`` with our block added) when it does not parse because ``hooks`` is already written in a form that
+    ``[[hooks.EVENT]]`` tables cannot sit beside. ``block`` is printed first on a dry run."""
+    try:
+        tomllib.loads(new)
+    except tomllib.TOMLDecodeError:
+        if block:
+            print(f"--- would add to {path} (not written: it clashes with the hooks already in the file)\n{block}", end="")
+        raise ValueError(_inline_hooks_advice(path, text)) from None
+
+
+def _inline_hooks_advice(path: Path, text: str) -> str:
+    """What to change in a Codex ``config.toml`` whose ``hooks`` are written as inline values or as one table, which the
+    ``[[hooks.EVENT]]`` tables of IntentShield cannot sit beside."""
+    for number, line in enumerate(text.splitlines(), 1):
+        if match := _INLINE_HOOKS.match(line):
+            event = match.group(2) or match.group(3)
+            what, tables = (f"hooks.{event}", f"[[hooks.{event}]]") if event else ("hooks", "[[hooks.EVENT]]")
+            return (f"{path}, line {number}: the file already defines {what} as an inline value or a single table, and "
+                    f"IntentShield adds {tables} tables, which cannot sit beside it. Convert it to {tables} tables (or move "
+                    "it out of the file), then run `intentshield install codex` again (`--dry-run` prints the block it adds)")
+    return (f"{path}: the hooks already in the file clash with the [[hooks.EVENT]] tables IntentShield adds. Write each hook "
+            "as a [[hooks.EVENT]] table (or move them out of the file), then run `intentshield install codex` again "
+            "(`--dry-run` prints the block it adds)")
+
+
+def _say_reach(harness: str, builtin_tools: bool, gemini_ask: bool) -> None:
+    """What the hooks written cover: MCP calls only, unless ``--builtin-tools`` adds the harness's own tools."""
+    if builtin_tools:
+        return
+    if gemini_ask:
+        print("--gemini-ask has no effect on shell commands without --builtin-tools (nothing checks them), and Gemini CLI "
+              "always refuses an ask about an MCP call.")
+    print("This guards MCP calls only, not the shell or the file tools. To guard those too: "
+          f"intentshield install {harness} --builtin-tools")
 
 
 def _record_version(harness: str, home: Path | None, gemini_ask: bool) -> None:
@@ -207,10 +255,22 @@ def uninstall(harness: str, scope: str = "user", dry_run: bool = False,
     return done
 
 
-def _holds_hooks_of(harness: str, path: Path) -> bool:
-    """``path`` exists and holds IntentShield's hooks for ``harness``: a block of the Codex TOML, or entries of a JSON file."""
+def _runs_hook_for(command: str, harness: str) -> bool:
+    """Whether ``command`` (``intentshield-hook claude ...``) is the hook of ``harness``, not of another one."""
     try:
-        return _TOML_BEGIN in path.read_text(encoding="utf-8") if harness == "codex" else _holds_our_hooks(path)
+        argv = shlex.split(command)
+    except ValueError:
+        return False
+    return argv[1:2] == [harness]
+
+
+def _holds_hooks_of(harness: str, path: Path) -> bool:
+    """``path`` exists and holds IntentShield's hooks for ``harness``: a block of the Codex TOML, or entries of a JSON file.
+    Claude Code and Gemini CLI both name their file ``settings.json``, so the harness the command names must be the one asked."""
+    try:
+        if harness == "codex":
+            return _TOML_BEGIN in path.read_text(encoding="utf-8")
+        return path.exists() and any(_runs_hook_for(c, harness) for c in _our_commands(_read_json(path)))
     except (OSError, ValueError):
         return False
 
@@ -263,6 +323,7 @@ def _uninstall_file(harness: str, path: Path, dry_run: bool, home: Path | None) 
             path.unlink()
             backup.unlink(missing_ok=True)
             _record_install(path, home)
+            _remove_created_dir(path.parent, home)
         print(f"{'would remove' if dry_run else 'removed'} {path} (it held only IntentShield's hooks)")
         return path
     records._write(path, text, dry_run)

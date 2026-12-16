@@ -688,10 +688,16 @@ def resolve(harness: str, event: dict[str, Any] | None = None, home: Path | None
     return sem
 
 
+# Where the ways to let a refused call through are written down (the wheel carries no docs/ directory).
+APPROVE_DOC = ("https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/guide.md"
+               "#when-the-guard-blocks-or-asks-about-something-legitimate")
+
+
 def ask_refusal(reason: str, why: str) -> str:
-    """The reason of an ask sent as a refusal: what the guard wanted, and why the user was not asked."""
-    return (f"{reason.rstrip()} (IntentShield wanted the user to confirm this call, but {why}; so it is refused and the user "
-            "can allow it.)")
+    """The reason of an ask sent as a refusal: what the guard wanted, why the user was not asked, and where the ways to allow it
+    are listed. A hook never approves a call, so it stays refused until the user changes something."""
+    return (f"{reason.rstrip()} (IntentShield wanted the user to confirm this call, but {why}; so it is refused until the user "
+            f"changes something. How: {APPROVE_DOC})")
 
 
 # ---------------------------------------------------------------------------------------------------- fail-closed hook

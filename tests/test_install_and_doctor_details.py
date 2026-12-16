@@ -320,7 +320,7 @@ def test_the_install_line_about_the_version_is_true_of_what_the_hook_does(tmp_pa
     unread = _ask(harness, kind, home, monkeypatch, None, gemini_ask)
     read = _ask(harness, kind, home, monkeypatch, KNOWN[harness], gemini_ask)
     assert (unread != read) is depends, (unread, read)
-    install.install(harness, home=home, cwd=tmp_path, hook=HOOK, gemini_ask=gemini_ask)
+    install.install(harness, home=home, cwd=tmp_path, hook=HOOK, gemini_ask=gemini_ask, builtin_tools=gemini_ask)
     said = capsys.readouterr().out
     assert "could not read the version" in said
     assert ("blocked instead" in said) is (harness == "claude" or (harness == "gemini" and gemini_ask))
@@ -331,7 +331,7 @@ def test_the_install_line_about_the_version_is_true_of_what_the_hook_does(tmp_pa
                                                 ("cursor", False)])
 def test_doctor_says_only_what_is_true_of_each_harness(tmp_path, home, capsys, monkeypatch, harness, ask_flag):
     monkeypatch.setattr(doctor, "gemini_version", lambda: None)
-    install.install(harness, home=home, cwd=tmp_path, hook=_hook(tmp_path), gemini_ask=ask_flag)
+    install.install(harness, home=home, cwd=tmp_path, hook=_hook(tmp_path), gemini_ask=ask_flag, builtin_tools=ask_flag)
     capsys.readouterr()
     doctor.doctor(home, tmp_path, home / ".intentshield" / "hooks.db", verbose=True)
     lines = [ln for ln in capsys.readouterr().out.splitlines() if "could not be read" in ln and f" {harness}:" in ln]

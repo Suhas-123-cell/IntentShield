@@ -223,6 +223,7 @@ def test_the_demo_says_that_shell_commands_are_guarded_only_with_the_option_and_
     assert "guarded only with --builtin-tools" in out and "default install guards MCP calls only" in out
     assert out.index("default install guards MCP calls only") < out.index("$ ls -la")
     assert "Arguments carry injected instructions" in out
+    assert "Everywhere else an ask is a refusal" in out and "A harness shows an ask as a prompt" not in out
     assert out.rstrip().endswith("intentshield install claude --builtin-tools")
 
 

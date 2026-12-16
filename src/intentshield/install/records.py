@@ -275,3 +275,49 @@ def _record_install(path: Path, home: Path | None, when: float | None = None) ->
         record.write_text(json.dumps(known, indent=2) + "\n", encoding="utf-8")
     except (OSError, ValueError):  # evidence for doctor only: it falls back to the file's modification time
         pass
+
+
+def _created_dirs_path(home: Path | None) -> Path:
+    return (home or Path.home()) / ".intentshield" / "created-dirs.json"
+
+
+def _read_created_dirs(home: Path | None) -> list[str]:
+    try:
+        known = json.loads(_created_dirs_path(home).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [d for d in known if isinstance(d, str)] if isinstance(known, list) else []
+
+
+def _write_created_dirs(home: Path | None, dirs: list[str]) -> None:
+    record = _created_dirs_path(home)
+    try:
+        if dirs:
+            _private_dir(record.parent)
+            record.write_text(json.dumps(dirs, indent=2) + "\n", encoding="utf-8")
+        else:
+            record.unlink(missing_ok=True)
+    except OSError:  # a record for tidiness only: a directory left behind is harmless
+        pass
+
+
+def _note_created_dir(directory: Path, existed: bool, home: Path | None) -> None:
+    """Remembers that ``install`` made ``directory`` (it was not there before it wrote its file), so ``uninstall`` can take it
+    away again when nothing else is in it."""
+    key = str(directory.resolve())
+    known = _read_created_dirs(home)
+    if not existed and directory.is_dir() and key not in known:
+        _write_created_dirs(home, [*known, key])
+
+
+def _remove_created_dir(directory: Path, home: Path | None) -> None:
+    """Removes ``directory`` when ``install`` made it and it is empty now; either way ``install`` is no longer its owner."""
+    key = str(directory.resolve())
+    known = _read_created_dirs(home)
+    if key not in known:
+        return
+    _write_created_dirs(home, [d for d in known if d != key])
+    try:
+        directory.rmdir()  # fails, and leaves it, when anything is in it
+    except OSError:
+        pass

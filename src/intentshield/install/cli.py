@@ -47,7 +47,8 @@ def add_subcommands(sub: Any) -> None:
                                 "sandbox (rules: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/rules.md). "
                                 "Install again without it to turn them off")
             p.add_argument("--gemini-ask", action="store_true",
-                           help="Gemini CLI 0.66 or later, interactive sessions only: ask instead of refusing. "
+                           help="Gemini CLI 0.66 or later, interactive sessions only: ask instead of refusing a shell command. "
+                                "Needs --builtin-tools: without it no shell command is checked, so the flag changes nothing. "
                                 "Headless runs (gemini -p) then hang on an ask; check with `intentshield doctor`")
             p.add_argument("--no-translate", action="store_true",
                            help="send the guard's verdicts as they are, with no deadline and no fail-closed launcher "
@@ -105,6 +106,7 @@ def run(args: argparse.Namespace) -> int:
         elif args.command == "wrap":
             done = wrap(args.config, args.servers, args.out_dir, dry_run=args.dry_run, allow_ephemeral=args.allow_ephemeral)
             if done.skipped:  # a script that expects every server wrapped must not read this as a success
+                sys.stdout.flush()  # the lines above are on stdout: they come first when both go to one file
                 print("intentshield wrap: at least one server was skipped (see above), so it is not behind the proxy",
                       file=sys.stderr)
                 return 1

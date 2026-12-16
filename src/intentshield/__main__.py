@@ -17,13 +17,38 @@ proxy); this command installs and runs them. Other commands it installs:
     intentshield-mcp-verify --demo     # check a guarded MCP server through the proxy; no tool is run (--config FILE for yours)
     intentshield-threats list          # show, export or import the attack memory that the hooks and proxies share
     intentshield-hook <harness>        # the hook itself: a harness runs it, `install` writes the entry that does
+    intentshield-demo-mcp              # the demo MCP server that `intentshield-mcp-verify --demo` and the demo configs run
+    intentshield-eval                  # the offline evaluation on synthetic cases (--out FILE writes the JSON report)
 """
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from . import __version__, _launch, doctor, install, scan
+
+
+def _port_problem(port: int) -> str:
+    """Why the dashboard cannot listen on 127.0.0.1:``port``, in one line with what to do, or "" when it can."""
+    import errno
+    import socket
+
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            if os.name != "nt":  # as the server sets it: a port in TIME_WAIT is free, one that is listening is not
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.bind(("127.0.0.1", port))
+    except (OSError, OverflowError) as exc:
+        other = port + 1 if 1023 < port < 65535 else 8001  # below 1024 the next port needs the same rights
+        if isinstance(exc, OverflowError):
+            return f"port {port} is not a port number (use 1 to 65535)"
+        if exc.errno == errno.EADDRINUSE:
+            return f"port {port} is in use; try `intentshield serve --port {other}`"
+        if exc.errno == errno.EACCES:
+            return f"port {port} needs more rights than you have; try `intentshield serve --port {other}`"
+        return f"cannot listen on port {port} ({exc.strerror or exc}); try `intentshield serve --port {other}`"
+    return ""
 
 
 def serve(port: int = 8000) -> None:
@@ -31,6 +56,9 @@ def serve(port: int = 8000) -> None:
 
     from .logs import configure_logging
 
+    if problem := _port_problem(port):
+        print(f"intentshield serve: {problem}", file=sys.stderr)
+        raise SystemExit(1)
     configure_logging()
     print(f"IntentShield dashboard on http://127.0.0.1:{port}, Ctrl-C to stop; `intentshield --help` for commands", flush=True)
     # No proxy headers: every local client would be a trusted proxy and could pick its own

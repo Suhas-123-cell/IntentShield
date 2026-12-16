@@ -325,6 +325,8 @@ def test_wrap_hook_refuses_a_deadline_it_cannot_arm(tmp_path, monkeypatch, capsy
 def test_serving_says_where_the_dashboard_is_before_it_starts(monkeypatch, capsys, argv):
     import uvicorn
 
+    monkeypatch.setattr(cli, "_port_problem", lambda port: "")  # a developer's own dashboard may hold the port
+
     printed_first: list[bool] = []
     monkeypatch.setattr(uvicorn, "run", lambda *a, **k: printed_first.append("IntentShield dashboard on" in capsys.readouterr().out))
     cli.main(argv)
@@ -333,6 +335,8 @@ def test_serving_says_where_the_dashboard_is_before_it_starts(monkeypatch, capsy
 
 def test_the_dashboard_line_names_the_port_and_the_help_command(monkeypatch, capsys):
     import uvicorn
+
+    monkeypatch.setattr(cli, "_port_problem", lambda port: "")
 
     monkeypatch.setattr(uvicorn, "run", lambda *a, **k: None)
     cli.main(["serve", "--port", "8123"])

@@ -64,6 +64,7 @@ class Report:
         self.problems = 0
         self.notes = 0
         self.warnings = 0
+        self.hidden = 0  # tools a proxy hid (--connect)
         self.verbose = verbose
         self._home = str(home) if home else ""
         homes = {self._home, os.path.realpath(self._home)} - {""} if home else set()
@@ -344,7 +345,13 @@ def _check_command(report: Report, subject: str, harness: str, command: str, hoo
             report.line("FAIL", subject, "the hook reads built-in tools but its PreToolUse matcher does not send "
                                          "Bash; run `intentshield install claude --builtin-tools` again")
     if "--gemini-ask" in argv and harness == "gemini":
-        _check_gemini_ask(report, subject, version)
+        if "--builtin-tools" in argv:
+            _check_gemini_ask(report, subject, version)
+        else:  # no shell command is checked, and Gemini CLI refuses every ask about an MCP call: the flag does nothing
+            report.line("warn", subject, "--gemini-ask is on without --builtin-tools, so it changes nothing: no shell command "
+                                         "is checked, and an ask about an MCP call is always a refusal on Gemini CLI. Run "
+                                         "`intentshield install gemini --builtin-tools --gemini-ask`, or install without "
+                                         "--gemini-ask")
 
 
 def _check_runs(report: Report, subject: str, harness: str, path: Path, home: Path, runs: Runs | None, project: Path | None,
@@ -353,6 +360,7 @@ def _check_runs(report: Report, subject: str, harness: str, path: Path, home: Pa
     # When install last changed the hooks (not the file's modification time, which every unrelated edit moves).
     installed = install.installed_at(path, home) or path.stat().st_mtime
     last = runs.last(harness, project) if runs is not None else None
+    program = translation._PROCESS.get(harness, harness)  # what to start: Cursor's command line program is `cursor-agent`
     if runs is None:
         report.line("warn", subject, "the hook database predates run records; cannot tell whether the hooks run")
     elif last is None or last < installed:
@@ -364,7 +372,7 @@ def _check_runs(report: Report, subject: str, harness: str, path: Path, home: Pa
             report.line("warn", subject, "installed; the only events since "
                         f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(installed))} reached the hook from a process that is "
                         f"not {harness} (last at {time.strftime('%Y-%m-%d %H:%M', time.localtime(piped))}), which is what a "
-                        f"hand-piped test event looks like, so it is not counted as a run. Start {harness} and send any "
+                        f"hand-piped test event looks like, so it is not counted as a run. Start {program} and send any "
                         "prompt; if this stays, the harness is not running the hooks.")
         elif (runs.events.get(harness) or 0) < installed and time.time() - installed < FRESH_SECONDS:
             # Right after an install no hook has run, which is what a working install looks like until the harness is used.
@@ -372,14 +380,14 @@ def _check_runs(report: Report, subject: str, harness: str, path: Path, home: Pa
                 return
             minutes = max(int((time.time() - installed) // 60), 0)
             report.line("warn", subject, f"installed {minutes} minute(s) ago; no hook has run yet, which is expected until "
-                        f"you use {harness}. Start {harness}, send any prompt"
+                        f"you use {harness}. Start {program}, send any prompt"
                         + (" and approve the IntentShield hooks when Codex asks (it skips hooks nobody has trusted)"
                            if harness == "codex" else "")
                         + ", then run `intentshield doctor` again: this line becomes ok.")
         else:
             hint = (" Codex skips hooks nobody has trusted: start `codex` and approve the IntentShield hooks."
                     if harness == "codex" else
-                    f" Start {harness} and send any prompt; if this stays, the harness is not running them.")
+                    f" Start {program} and send any prompt; if this stays, the harness is not running them.")
             report.line("FAIL", subject, "installed, but no hook has run since "
                         f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(installed))}.{hint}")
     elif report.problems == problems_before:
@@ -430,7 +438,9 @@ def _check_harness(report: Report, harness: str, path: Path, runs: Runs | None, 
             report.line("warn", subject, "the hook that checks calls was installed without the verdict translation (no launcher, "
                                          "no deadline): a hook that cannot start, or a slow one, lets the call run on every "
                                          f"harness measured; run `intentshield install {harness}` again")
-    gemini_ask = any("--gemini-ask" in h["command"] for handlers in hooks.values() for h in handlers)
+    # --gemini-ask changes a verdict only for the built-in tools: without --builtin-tools it has no effect
+    gemini_ask = any("--gemini-ask" in h["command"] and "--builtin-tools" in h["command"]
+                     for handlers in hooks.values() for h in handlers)
     if version is None:  # the notes below say the same, but a note is hidden by default and this one costs the user prompts
         program = translation._PROCESS.get(harness, harness)  # Cursor's command line program is `cursor-agent`
         why = (f"the version of {program} could not be read ({program} is not on PATH, or its --version printed no number or "
@@ -501,6 +511,7 @@ def _check_servers(report: Report, path: Path, connect: list[tuple[Path, str, di
         report.line("warn", str(path), f"cannot read MCP servers: {why}")
         return 0
     bare = []
+    blocked = []  # (label, why): not behind the proxy, and `wrap` would skip them again
     wrapped = 0
     found_ok: list[str] = []
     for scope, entries in groups:
@@ -532,6 +543,8 @@ def _check_servers(report: Report, path: Path, connect: list[tuple[Path, str, di
                         found_ok.append(label)
                         if connect is not None:
                             connect.append((path, label, server))
+            elif obstacle := install._wrap_obstacle(server):
+                blocked.append((label, obstacle))
             else:
                 bare.append(label)
     if found_ok:
@@ -544,6 +557,11 @@ def _check_servers(report: Report, path: Path, connect: list[tuple[Path, str, di
         report.line("warn", str(path), f"{len(bare)} stdio server(s) not behind the transparent proxy, so their tool "
                                        f"descriptions go unchecked: {', '.join(sorted(bare))}. ",
                     command=f"Run `intentshield wrap {shlex.quote(str(path))}`")
+    if blocked:  # `wrap` says why it skips each one: advising it again would only repeat that
+        report.line("warn", str(path), f"{len(blocked)} stdio server(s) not behind the transparent proxy, so their tool "
+                                       "descriptions go unchecked, and `intentshield wrap` skips them as written: "
+                                       + "; ".join(f"{label} ({why})" for label, why in sorted(blocked)) + ". ",
+                    command=f"Change each as `intentshield wrap --dry-run {shlex.quote(str(path))}` says, then wrap the file")
     return wrapped
 
 
@@ -553,7 +571,7 @@ def _connect(report: Report, targets: list[tuple[Path, str, dict[str, Any]]], ti
     try:
         from .mcp_inspect import scan_description, tool_text
         from .mcp_upstream import MCPUpstream, MCPUpstreamConfig
-        from .scan import safe_environment
+        from .scan import _server_stderr, safe_environment
     except ModuleNotFoundError as exc:
         print(f"intentshield doctor: --connect needs the package '{exc.name}'; pip install intentshield-mcp", file=sys.stderr)
         report.line("FAIL", "--connect", f"the package '{exc.name}' is not installed")
@@ -571,17 +589,44 @@ def _connect(report: Report, targets: list[tuple[Path, str, dict[str, Any]]], ti
                         for t in await upstream.list_tools()]
 
     for path, label, server in targets:
-        try:
-            names = asyncio.run(tools(server))
-        except Exception as exc:  # one server that does not start must not hide the others
-            report.line("FAIL", str(path), f"{label}: the proxy did not answer tools/list ({type(exc).__name__}: "
-                                           f"{str(exc).splitlines()[0][:160] if str(exc) else 'no message'})")
-        else:
-            report.line("ok", str(path), f"{label}: started through the proxy and listed {len(names)} tool(s)")
-            if hidden := [name for name, poisoned in names if poisoned]:
-                report.line("warn", str(path), f"{label}: the proxy hides {len(hidden)} of its {len(names)} tool(s) "
-                                               f"({', '.join(hidden)}) because the description matches the poisoning rules",
-                            command=f". See why with `intentshield scan {shlex.quote(str(path))}`")
+        failure: Exception | None = None
+        names: list[tuple[str, bool]] = []
+        with _server_stderr() as heard:  # the proxy says on its stderr which tools it hid
+            try:
+                names = asyncio.run(tools(server))
+            except Exception as exc:  # one server that does not start must not hide the others
+                failure = exc
+            said = heard()
+        logged, rest = _hidden_tools(said)
+        if rest:
+            print(rest, file=sys.stderr)  # what the server itself wrote stays visible
+        if failure is not None:
+            report.line("FAIL", str(path), f"{label}: the proxy did not answer tools/list ({type(failure).__name__}: "
+                                           f"{str(failure).splitlines()[0][:160] if str(failure) else 'no message'})")
+            continue
+        report.line("ok", str(path), f"{label}: started through the proxy and listed {len(names)} tool(s)")
+        poisoned = [name for name, flagged in names if flagged]
+        extra = [name for name in logged if name not in poisoned and name.partition(":")[2] not in poisoned]
+        if hidden := [*poisoned, *extra]:
+            report.hidden += len(hidden)
+            report.line("warn", str(path), f"{label}: the proxy hides {len(hidden)} of its {len(names) + len(extra)} tool(s) "
+                                           f"({', '.join(hidden)}) because the description matches the poisoning rules",
+                        command=f". See why with `intentshield scan {shlex.quote(str(path))}`")
+
+
+_HID = re.compile(r"IntentShield hid the tool '([^']+)'")
+
+
+def _hidden_tools(text: str) -> tuple[list[str], str]:
+    """(the tools a proxy said it hid, the rest of what it wrote) in the stderr text of one ``--connect`` start."""
+    hid: list[str] = []
+    rest: list[str] = []
+    for line in text.splitlines():
+        if match := _HID.search(line):
+            hid.append(match.group(1))
+        elif line.strip():
+            rest.append(line)
+    return list(dict.fromkeys(hid)), "\n".join(rest)
 
 
 def _check_database_versions(report: Report, db: Path) -> None:
@@ -649,6 +694,8 @@ def doctor(home: Path | None = None, cwd: Path | None = None, db: Path | None = 
               "Install the hooks with `intentshield install <harness>` (claude, codex, cursor or gemini). That is as far as "
               "doctor can tell: it reads the usual config files of each client and those of this directory, and a server "
               "wrapped in some other file is checked with `intentshield scan <file>`.")
+    elif report.hidden:  # a poisoned tool is not "no problems"
+        print(f"\nthe proxy hid {report.hidden} tool(s) of your servers, {report.warnings} warning(s) above; no check failed")
     elif report.warnings:
         print(f"\nno problems found, {report.warnings} warning(s) above")
     else:
@@ -708,7 +755,10 @@ def demo() -> int:
           "arguments "
           "carry an instruction that the user never gave.")
     failures += _demo_mcp_call(env)
-    print("\nA harness shows an ask as a prompt, a deny as a refusal the agent sees, and an allow as nothing.")
+    print("\nClaude Code shows an ask as a prompt in an interactive session, and so do shell commands on Cursor (with "
+          "--builtin-tools) and on Gemini CLI (with --builtin-tools --gemini-ask). Everywhere else an ask is a refusal that "
+          "carries the reason: Codex CLI, MCP calls on Cursor and Gemini CLI, and headless runs. A deny is a refusal the agent "
+          "sees, and an allow is nothing.")
     print("To guard the shell and file tools too: intentshield install claude --builtin-tools")
     return 1 if failures else 0
 
@@ -753,7 +803,8 @@ def add_demo_subcommand(sub: Any) -> None:
 
 def add_subcommand(sub: Any) -> None:
     p = sub.add_parser("doctor",
-                       help="check the hook entries, the hook programs and the wrapped MCP servers (it does not start a proxy)",
+                       help="check the hook entries, the hook programs and the wrapped MCP servers (starts nothing unless "
+                            "--connect)",
                        description="Checks what is installed, without starting anything: for each harness the hook entries, the "
                                    "matcher, that the hook program exists and runs, and when a hook last ran; for each "
                                    "wrapped MCP "

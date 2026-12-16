@@ -215,7 +215,7 @@ def test_install_gemini_ask_is_for_gemini_only_and_doctor_checks_the_version(tmp
         install.hook_command("claude", "/opt/bin/h", gemini_ask=True)
     home, cwd, db = tmp_path / "home", tmp_path / "work", tmp_path / "home" / ".intentshield" / "hooks.db"
     cwd.mkdir(parents=True)
-    install.install("gemini", home=home, cwd=cwd, hook=_hook_exe(tmp_path), gemini_ask=True)
+    install.install("gemini", home=home, cwd=cwd, hook=_hook_exe(tmp_path), gemini_ask=True, builtin_tools=True)
     _ran(db, "gemini", time.time() + 5)
     monkeypatch.setattr(doctor, "gemini_version", lambda: (0, 37, 1))
     assert doctor.doctor(home, cwd, db) == 1
@@ -386,10 +386,10 @@ def test_doctor_passes_a_working_install_and_fails_one_that_never_ran(tmp_path: 
     out = capsys.readouterr().out
     assert "no hook has run yet, which is expected" in out and "doctor` again" in out and "FAIL" not in out
     # The same state an hour later is a failure: the harness is not running the hooks.
-    monkeypatch.setattr(doctor, "FRESH_SECONDS", 0)
-    assert doctor.doctor(home, cwd, db) == 1
-    assert "no hook has run since" in capsys.readouterr().out
-    monkeypatch.undo()
+    with monkeypatch.context() as m:
+        m.setattr(doctor, "FRESH_SECONDS", 0)
+        assert doctor.doctor(home, cwd, db) == 1
+        assert "no hook has run since" in capsys.readouterr().out
     _ran(db, "claude", time.time() + 5)
     assert doctor.doctor(home, cwd, db) == 0
     assert "ok   claude" in capsys.readouterr().out

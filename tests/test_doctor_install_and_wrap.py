@@ -395,11 +395,24 @@ def test_a_setting_of_the_users_that_has_a_cost_stays_a_warning(tmp_path: Path, 
     monkeypatch.setattr(doctor, "_harness_version", lambda harness, home: (0, 66, 0))
     cwd = tmp_path / "work"
     cwd.mkdir()
-    install.install("gemini", home=home, cwd=cwd, hook=_exe(tmp_path), gemini_ask=True)
+    install.install("gemini", home=home, cwd=cwd, hook=_exe(tmp_path), gemini_ask=True, builtin_tools=True)
     _ran(_db(home), "gemini", time.time() + 5)
     _rc, out = _doctor(home, cwd, capsys)
     assert any(line.startswith("warn gemini") and "--gemini-ask is on" in line for line in out.splitlines())
     assert re.search(r"no problems found, \d+ warning\(s\) above", out)  # the summary does not hide the warning
+
+
+def test_gemini_ask_without_the_builtin_tools_is_one_warning_that_it_changes_nothing(tmp_path: Path, home: Path, capsys,
+                                                                                         monkeypatch):
+    monkeypatch.setattr(doctor, "_harness_version", lambda harness, home: (0, 66, 0))
+    cwd = tmp_path / "work"
+    cwd.mkdir()
+    install.install("gemini", home=home, cwd=cwd, hook=_exe(tmp_path), gemini_ask=True)
+    _ran(_db(home), "gemini", time.time() + 5)
+    _rc, out = _doctor(home, cwd, capsys)
+    lines = [line for line in out.splitlines() if "--gemini-ask is on" in line]
+    assert len(lines) == 1 and lines[0].startswith("warn gemini") and "without --builtin-tools, so it changes nothing" in lines[0]
+    assert "install gemini --builtin-tools --gemini-ask" in lines[0] and "never comes" not in out
 
 
 def test_the_module_text_names_no_flag_that_the_command_does_not_have(capsys):

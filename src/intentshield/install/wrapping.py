@@ -89,6 +89,13 @@ def _interpolated(server: dict[str, Any]) -> str:
     return "args" if isinstance(args, list) and any(_INTERPOLATION.search(str(a)) for a in args) else ""
 
 
+def _wrap_obstacle(server: dict[str, Any]) -> str:
+    """Why ``wrap`` will skip this stdio server as it is written, in a phrase, or "": the checks that need no other package."""
+    if interpolated := _interpolated(server):
+        return f"its command line ({interpolated}) has ${{...}}, $VAR or %VAR% interpolation"
+    return _entry_problem(server)
+
+
 def _is_wrapped(server: dict[str, Any]) -> bool:
     return Path(str(server.get("command", ""))).stem == _PROXY and "--transparent" in (server.get("args") or [])
 
@@ -193,8 +200,8 @@ def _plan_wrap(path: Path, groups: list[tuple[str, dict[str, Any]]], servers: li
                 # wrapping is the proxy: the server would get the text as written.
                 print(f"skipped {_label(name, scope)}: its command line ({interpolated}) uses ${{...}}, "
                       "$VAR or %VAR% interpolation, which the client "
-                      "expands only for the program it starts; replace it with the value (or move it to 'env', "
-                      "which is kept) and wrap again")
+                      "expands only for the program it starts; replace it with the value (a path then ties the file to this "
+                      "machine) or move it to 'env', which is kept, and wrap again")
                 skipped = True
                 continue
             if problem := _entry_problem(server):
@@ -246,6 +253,9 @@ def _say_wrapped(path: Path, wrapped: Wrapped, groups: list[tuple[str, dict[str,
             else:   # doctor reads only the usual client files, so it would not list this one
                 check = (f"`intentshield scan {shlex.quote(str(path))}` to start each wrapped server through the proxy and "
                          "check its tools (`intentshield doctor` reads only the usual client files, not this one).")
+            print("note: a wrapped server sees only the variables in its env entry plus basics such as PATH and HOME, not your "
+                  "shell's environment. Name each variable it needs in that env entry "
+                  "(https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/guide.md#troubleshooting).")
             print(f"Next: restart the MCP client that reads {path}{closing_note}, then run {check}")
     elif any(isinstance(s, dict) and _is_wrapped(s) for _, entries in groups for s in entries.values()):
         print(f"already wrapped: {path}")
