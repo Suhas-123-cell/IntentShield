@@ -5,10 +5,12 @@ and ``scan --no-connect`` run on it. The other commands (the proxy, ``wrap``, th
 verifier) need the packages the normal install brings."""
 from __future__ import annotations
 
+import contextlib
 import importlib
+import os
 import sys
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Iterator
+from typing import Any, TextIO, cast
 
 # The packages intentshield-mcp depends on (import name -> name on PyPI). Only these are explained: any other missing module is a
 # different problem and keeps its traceback.
@@ -39,6 +41,53 @@ def guarded(run: Callable[[], Any]) -> Any:
             raise
         print(explain(package), file=sys.stderr)
         raise SystemExit(2) from None
+
+
+class _KeepsGoingOnClosedPipe:
+    """stdout of a command whose reader has gone (``intentshield install claude | head -1``). The first write that fails puts
+    /dev/null in place of the pipe, so that the command finishes what it was doing (an install is not cut off half way) and
+    Python has no flush to complain about at exit. Everything else is the real stream."""
+
+    def __init__(self, stream: TextIO) -> None:
+        self._stream = stream
+
+    def _discard(self) -> None:
+        with contextlib.suppress(OSError, ValueError):  # no file descriptor (a test's capture): nothing to redirect
+            os.dup2(os.open(os.devnull, os.O_WRONLY), self._stream.fileno())
+
+    def write(self, text: str) -> int:
+        try:
+            return self._stream.write(text)
+        except BrokenPipeError:
+            self._discard()
+            return len(text)
+
+    def flush(self) -> None:
+        try:
+            self._stream.flush()
+        except BrokenPipeError:
+            self._discard()
+            with contextlib.suppress(OSError, ValueError):
+                self._stream.flush()  # what was buffered goes to /dev/null now
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+
+@contextlib.contextmanager
+def closed_pipe_ok() -> Iterator[None]:
+    """Run the body with a stdout that survives a closed pipe quietly (see ``_KeepsGoingOnClosedPipe``)."""
+    stdout = sys.stdout
+    if stdout is None:  # pythonw has none
+        yield
+        return
+    wrapper = _KeepsGoingOnClosedPipe(stdout)
+    sys.stdout = cast(TextIO, wrapper)
+    try:
+        yield
+    finally:
+        wrapper.flush()
+        sys.stdout = stdout
 
 
 def _entry(module: str, program: str, function: str = "main") -> Callable[[], Any]:

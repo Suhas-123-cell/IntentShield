@@ -195,7 +195,7 @@ def decide(harness: str, event: dict[str, Any], code: int, stdout: str, stderr: 
                 "ask", ""
         wanted = _reason_or(reason, "The guard wanted this call confirmed").rstrip()
         text = (f"{wanted} (the guard wanted the user to confirm this "
-                f"call, but {why}; so wrap-hook refuses it until the user changes something. How: {translation.APPROVE_DOC}.) "
+                f"call, but {why}; so wrap-hook refuses it until the user changes something. How: {translation.APPROVE_DOC}) "
                 "Do not retry this call or a variant of it: tell the user what you wanted to do and why, so they can decide.")
         return translation.native_reply(harness, "deny", text), "deny (ask refused)", why
     return translation.native_reply(harness, "deny", reason), "deny", ""
@@ -357,7 +357,13 @@ def build_parser(prog: str = "intentshield wrap-hook") -> argparse.ArgumentParse
 def main(argv: list[str] | None = None) -> None:
     # The same code runs as `intentshield wrap-hook` and as the `intentshield-wrap-hook` script: usage names the one typed.
     prog = "intentshield-wrap-hook" if Path(sys.argv[0]).name.startswith("intentshield-wrap-hook") else "intentshield wrap-hook"
-    args = build_parser(prog).parse_args(sys.argv[1:] if argv is None else argv)
+    arguments = sys.argv[1:] if argv is None else argv
+    if arguments == ["--version"]:  # alone: `--version X.Y.Z` is still the harness build, which this does not touch
+        from . import __version__
+
+        print(f"{prog} {__version__}")
+        return
+    args = build_parser(prog).parse_args(arguments)
     guard = args.guard[1:] if args.guard[:1] == ["--"] else args.guard
     if not guard:
         print("intentshield wrap-hook: no guard command after `--`", file=sys.stderr)

@@ -65,6 +65,7 @@ class Report:
         self.notes = 0
         self.warnings = 0
         self.hidden = 0  # tools a proxy hid (--connect)
+        self.remote = 0  # HTTP and SSE servers that no proxy covers
         self.verbose = verbose
         self._home = str(home) if home else ""
         homes = {self._home, os.path.realpath(self._home)} - {""} if home else set()
@@ -346,7 +347,8 @@ def _check_command(report: Report, subject: str, harness: str, command: str, hoo
                                          "Bash; run `intentshield install claude --builtin-tools` again")
     if "--gemini-ask" in argv and harness == "gemini":
         if "--builtin-tools" in argv:
-            _check_gemini_ask(report, subject, version)
+            if version is not None:  # an unreadable version is one warning, said by _check_harness together with this flag
+                _check_gemini_ask(report, subject, version)
         else:  # no shell command is checked, and Gemini CLI refuses every ask about an MCP call: the flag does nothing
             report.line("warn", subject, "--gemini-ask is on without --builtin-tools, so it changes nothing: no shell command "
                                          "is checked, and an ask about an MCP call is always a refusal on Gemini CLI. Run "
@@ -378,8 +380,9 @@ def _check_runs(report: Report, subject: str, harness: str, path: Path, home: Pa
             # Right after an install no hook has run, which is what a working install looks like until the harness is used.
             if report.problems > problems_before:  # a FAIL above says why; this line would promise that it turns ok
                 return
-            minutes = max(int((time.time() - installed) // 60), 0)
-            report.line("warn", subject, f"installed {minutes} minute(s) ago; no hook has run yet, which is expected until "
+            seconds = time.time() - installed
+            when = "just now" if seconds < 60 else f"{int(seconds // 60)} minute(s) ago"
+            report.line("warn", subject, f"installed {when}; no hook has run yet, which is expected until "
                         f"you use {harness}. Start {program}, send any prompt"
                         + (" and approve the IntentShield hooks when Codex asks (it skips hooks nobody has trusted)"
                            if harness == "codex" else "")
@@ -446,12 +449,15 @@ def _check_harness(report: Report, harness: str, path: Path, runs: Runs | None, 
         why = (f"the version of {program} could not be read ({program} is not on PATH, or its --version printed no number or "
                "did not answer) and none was recorded")
         if harness == "claude" or (harness == "gemini" and gemini_ask):  # the only verdicts that depend on the version
-            report.line("warn", harness, f"{why}, so a call that would ask you is blocked instead. Put {program} on PATH, then "
-                                         "run `intentshield doctor` again to record it")
+            ask_flag = ("; --gemini-ask cannot be checked (it was measured on 0.24.5 to 0.66.0 only), and in a headless run "
+                        "(gemini -p) it waits for an answer that never comes" if harness == "gemini" else "")
+            report.line("warn", harness, f"{why}, so a call that would ask you is blocked instead{ask_flag}. Put {program} on "
+                                         "PATH, then run `intentshield doctor` again to record it")
         else:
             report.line("note", harness, f"{why}. The hook's verdicts for {harness} do not depend on it, so nothing changes. "
                                          f"Put {program} on PATH, then run `intentshield doctor` again to record it")
-    for level, message in translation.findings(harness, version, gemini_ask):
+    # --gemini-ask is judged above (_check_gemini_ask, or the one warning for an unreadable version): not said a second time
+    for level, message in translation.findings(harness, version):
         if version is None and message.startswith(f"{harness}: version unknown"):
             continue  # said above, for the harnesses whose verdicts depend on it and for the others
         report.line(level, subject, message)
@@ -512,13 +518,19 @@ def _check_servers(report: Report, path: Path, connect: list[tuple[Path, str, di
         return 0
     bare = []
     blocked = []  # (label, why): not behind the proxy, and `wrap` would skip them again
+    broken = []  # (label, why): entries that no client can start
+    remote = []  # HTTP and SSE servers, which `wrap` does not take
     wrapped = 0
     found_ok: list[str] = []
     for scope, entries in groups:
         for name, server in entries.items():
-            if not isinstance(server, dict) or not server.get("command") or server.get("url"):
-                continue
             label = install._label(name, scope)
+            if install.is_remote(server):
+                remote.append(label)
+                continue
+            if reason := install.no_server_reason(server):
+                broken.append((label, reason))
+                continue
             if install._is_wrapped(server):
                 wrapped += 1
                 args = server.get("args") or []
@@ -562,6 +574,17 @@ def _check_servers(report: Report, path: Path, connect: list[tuple[Path, str, di
                                        "descriptions go unchecked, and `intentshield wrap` skips them as written: "
                                        + "; ".join(f"{label} ({why})" for label, why in sorted(blocked)) + ". ",
                     command=f"Change each as `intentshield wrap --dry-run {shlex.quote(str(path))}` says, then wrap the file")
+    if broken:
+        report.line("warn", str(path), f"{len(broken)} entry(ies) are not servers a client can start, and `intentshield wrap` "
+                                       "skips them: " + "; ".join(f"{label} ({why})" for label, why in sorted(broken))
+                                       + ". Fix or delete each entry")
+    if remote:
+        report.remote += len(remote)
+        names = ", ".join(sorted(remote))
+        report.line("--", str(path), f"{len(remote)} HTTP or SSE server(s) ({names}) are not behind the proxy, which starts "
+                                     "only stdio servers, and `intentshield wrap` does not take them; nothing checks their "
+                                     "tool descriptions. To guard one, put the gateway in front of it: "
+                                     f"{install.records.GATEWAY_DOC}")
     return wrapped
 
 
@@ -687,6 +710,8 @@ def doctor(home: Path | None = None, cwd: Path | None = None, db: Path | None = 
         for path in unstarted:
             report.line("--", str(path), "its wrapped servers were not started: the file is in this directory, so it is code the "
                                          "repository chose. Pass --connect-project to start them")
+    unchecked = (f"; {report.remote} HTTP or SSE server(s) are not behind the proxy and were not checked (listed above)"
+                 if report.remote else "")
     if report.problems:
         print(f"\n{report.problems} problem(s)" + (f", {report.warnings} warning(s)" if report.warnings else ""))
     elif not guarded and not proxied:
@@ -695,11 +720,12 @@ def doctor(home: Path | None = None, cwd: Path | None = None, db: Path | None = 
               "doctor can tell: it reads the usual config files of each client and those of this directory, and a server "
               "wrapped in some other file is checked with `intentshield scan <file>`.")
     elif report.hidden:  # a poisoned tool is not "no problems"
-        print(f"\nthe proxy hid {report.hidden} tool(s) of your servers, {report.warnings} warning(s) above; no check failed")
+        print(f"\nthe proxy hid {report.hidden} tool(s) of your servers, {report.warnings} warning(s) above; no check failed"
+              f"{unchecked}")
     elif report.warnings:
-        print(f"\nno problems found, {report.warnings} warning(s) above")
+        print(f"\nno problems found, {report.warnings} warning(s) above{unchecked}")
     else:
-        print("\nno problems found")
+        print(f"\nno problems found{unchecked}")
     if report.notes and report.verbose:
         print(f"{report.notes} note(s) above state how a harness behaves and what IntentShield does about it.")
     elif report.notes:

@@ -124,6 +124,22 @@ def _label(name: str, scope: str) -> str:
     return f"{name} [{scope}]" if scope else name
 
 
+def is_remote(server: Any) -> bool:
+    """The entry names an HTTP or SSE server by url (``url``, Gemini CLI's ``httpUrl`` or Windsurf's ``serverUrl``). The client
+    connects to it itself, so there is no process for the proxy to stand in front of."""
+    return isinstance(server, dict) and any(server.get(key) for key in ("url", "httpUrl", "serverUrl"))
+
+
+def no_server_reason(server: Any) -> str:
+    """Why an entry of an MCP file is not a server at all (not an object, or neither a command nor a url), or "". ``wrap``,
+    ``doctor`` and ``scan`` all say this one reason about it."""
+    if not isinstance(server, dict):
+        return "the entry is not an object"
+    if not server.get("command") and not is_remote(server):
+        return "the entry has no command or url"
+    return ""
+
+
 def _entry_problem(server: Any) -> str:
     """Why a stdio server entry cannot be put behind the proxy, or "": its command is not text, its args are not a list of
     text, its env is not an object of text."""
@@ -188,7 +204,11 @@ def _plan_wrap(path: Path, groups: list[tuple[str, dict[str, Any]]], servers: li
         for name, server in entries.items():
             if servers and name not in servers:
                 continue
-            if not isinstance(server, dict) or not server.get("command") or server.get("url"):
+            if reason := no_server_reason(server):  # no command and no url: a mistake in the file that the user can fix
+                print(f"skipped {_label(name, scope)}: {reason}")
+                skipped = True
+                continue
+            if is_remote(server):
                 # HTTP servers are not launched by the client, so there is no process to stand in front of.
                 print(f"skipped {_label(name, scope)}: not a stdio server (guard HTTP servers with the gateway, "
                       f"see {GATEWAY_DOC})")

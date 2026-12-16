@@ -43,7 +43,16 @@ from typing import Any
 
 from . import credentials, translation
 from .harness import is_mutation
-from .install import _HOOK, relocated_client_files, server_stem, settings_path, strip_json_comments
+from .install import (
+    _HOOK,
+    _entry_problem,
+    is_remote,
+    no_server_reason,
+    relocated_client_files,
+    server_stem,
+    settings_path,
+    strip_json_comments,
+)
 from .mcp_inspect import explain_rules, scan_description, scan_server, self_disclosure_fields, tool_text
 
 ERROR, WARNING, NOTE = "error", "warning", "note"
@@ -168,8 +177,11 @@ def discover(home: Path, cwd: Path, files: list[Path] | None = None) -> list[Ser
             groups.append(local.get("mcpServers") if isinstance(local, dict) else None)
         for group in groups:
             for name, entry in (group or {}).items() if isinstance(group, dict) else ():
-                if isinstance(entry, dict):
-                    found.append(Server(client, path, str(name), entry, project=project))
+                # An entry that is not a server (no command or url, or not an object) is listed with the reason `wrap` and
+                # `doctor` give, not left out.
+                reason = no_server_reason(entry) or ("" if is_remote(entry) else _entry_problem(entry))
+                found.append(Server(client, path, str(name), entry if isinstance(entry, dict) else {},
+                                    error=f"malformed entry: {reason}" if reason else None, project=project))
     return found
 
 
@@ -477,7 +489,7 @@ def report(servers: list[Server], findings: list[Finding], home: Path, connected
     failed = any(s.error for s in real)  # a server held back for being in this directory has its own hint above
     head = f"{len(real)} server(s) checked" if not left else \
         f"{len(real) - left} of {len(real)} server(s) checked, {left} not scanned" \
-        + (" (--no-connect checks the configs without starting them)" if failed else "")
+        + (" (--no-connect checks the configs without starting them)" if failed and connected else "")
     if unreadable:
         head += f", {unreadable} config(s) not readable"
     lines.append(f"{head}: {errors} error(s), {warnings} warning(s)" if servers else "no MCP configs found")

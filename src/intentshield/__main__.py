@@ -23,6 +23,7 @@ proxy); this command installs and runs them. Other commands it installs:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import sys
 
@@ -34,6 +35,8 @@ def _port_problem(port: int) -> str:
     import errno
     import socket
 
+    if not 1 <= port <= 65535:  # 0 would bind, to a port the OS picks, and the banner would name port 0
+        return f"port {port} is not a port number (use 1 to 65535)"
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
             if os.name != "nt":  # as the server sets it: a port in TIME_WAIT is free, one that is listening is not
@@ -68,8 +71,12 @@ def serve(port: int = 8000) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
+    # The hook shim is on the path of every tool call and writes its one reply itself: it runs as it always did.
+    given = sys.argv[1:] if argv is None else argv
+    quiet = contextlib.nullcontext() if given[:1] == ["wrap-hook"] else _launch.closed_pipe_ok()
     try:
-        _launch.guarded(lambda: _main(argv))
+        with quiet:
+            _launch.guarded(lambda: _main(argv))
     except KeyboardInterrupt:  # Ctrl-C during a scan or a connection check is not an error to show a traceback for
         print("intentshield: interrupted", file=sys.stderr)
         raise SystemExit(130) from None
@@ -94,7 +101,12 @@ def _main(argv: list[str] | None = None) -> None:
     doctor.add_demo_subcommand(sub)
     sub.add_parser("wrap-hook", help="run any third-party hook under the fail-closed launcher and verdict translation "
                                      "(see intentshield wrap-hook --help)", add_help=False)
-    args = parser.parse_args(argv or ["serve"])
+    for name, subparser in sub.choices.items():  # `intentshield doctor --version` answers, instead of a usage error
+        if name != "wrap-hook":
+            subparser.add_argument("--version", action="version", version=f"intentshield {__version__}", help=argparse.SUPPRESS)
+    args, extra = parser.parse_known_args(argv or ["serve"])
+    if extra:  # name the subcommand and print its usage, not the top-level one
+        (sub.choices[args.command] if args.command in sub.choices else parser).error(f"unrecognized arguments: {' '.join(extra)}")
     if args.command == "serve":
         serve(args.port)
         return

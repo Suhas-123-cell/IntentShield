@@ -159,6 +159,12 @@ every request. A malicious server can still word its descriptions to be ranked f
 
 ## When the guard blocks or asks about something legitimate
 
+**A shell, file or web command that a `--builtin-tools` rule refused.** There is no allow list for single commands. Run the command
+yourself in a terminal, outside the agent. To let the agent run commands that the rules only ask about, install again with
+`--review never` (it removes every ask, not one; the denies stay, and a command too long or too odd to read is refused). To
+drop the rules, install again without `--builtin-tools`. Typing the command in your prompt turns a deny into an ask, which is
+a refusal on a harness that cannot show one.
+
 A false positive costs a refused call or a prompt, and a guard that is turned off for that reason protects
 nothing, so this section says what each harness shows, how to approve, which settings exist and how to read the
 reason. The messages quoted here come from the code and from runs under a temporary home directory.
@@ -311,7 +317,8 @@ intentshield wrap-hook --harness claude|codex|gemini|cursor [--version X.Y.Z] [-
     [--deadline SECONDS] [--hook-timeout SECONDS] [--on-empty deny|allow] [--gemini-ask] [--print-entry] -- <guard command ...>
 ```
 
-`--print-entry` prints the full entry to put in the harness's settings instead of running anything. The shim is named
+`--print-entry` prints the full entry to put in the harness's settings instead of running anything.
+`--version` alone prints IntentShield's version; with a value it is the harness build. The shim is named
 by the absolute path of the `intentshield` program, as `install` writes it, because a harness started from the Dock or an IDE
 may not have it on `PATH`. The guard may be given as one shell string or as separate arguments. Give `--hook-timeout` the same
 number as the entry's own timeout setting. For Cursor, `install` relies on `"failClosed": true` in the hook entry and not on the
@@ -389,7 +396,8 @@ intentshield scan --format sarif   # for GitHub code scanning; also --format jso
 lists its tools without calling any, and checks them offline: poisoned descriptions, split instructions, self-disclosure
 parameters, shadowed names, credentials written into a config, and tools that changed since the last scan. It exits 0 when no
 error-level finding remains (also when no MCP config is found), 1 when one does, and 2 when a named file is missing or unreadable
-or no server could be started or read. The full description and exit codes are in
+or no server could be started or read. An entry that is not an object, or has no `command` or `url`, is listed as
+`not scanned: malformed entry` with the reason. The full description and exit codes are in
 [layers.md](layers.md#scan-the-mcp-servers-you-already-use).
 
 ## Upgrading and removing IntentShield
@@ -442,8 +450,11 @@ The common messages have one row: what you see, why, and what to run. A message 
 | `CLAUDE_CONFIG_DIR is set to <dir>` or `CODEX_HOME is set to <dir>`, `... reads its user settings from there` | the harness reads its user settings from that directory, so `install` wrote the hooks there; nothing is wrong | to guard a session started without the variable as well, run `intentshield install <harness>` once without it |
 | `<file>, line <n>: the file already defines hooks... as an inline value or a single table` (from `install codex`) | Codex's `config.toml` writes its `hooks` in a form that the `[[hooks.EVENT]]` tables IntentShield adds cannot sit beside; nothing was written | convert those hooks to `[[hooks.EVENT]]` tables, then `intentshield install codex` again (`--dry-run` prints the block it adds) |
 | `intentshield serve: port <n> is in use` | another program (often a dashboard started earlier) listens on that port | `intentshield serve --port <the port it suggests>` |
+| `intentshield serve: port <n> is not a port number (use 1 to 65535)` | `--port` was 0, negative or above 65535; the server did not start | `intentshield serve --port 8000`, or another number in that range |
 | `holds a number that JSON cannot write back` | the file holds `NaN`, `Infinity` or a number such as `1e400`; it was left unchanged | change that number, then run the command again |
 | `not started (config in the current directory)`, and `scan` exits 2 | the servers of a project's `.mcp.json` are code the repository chose, so a bare `scan` does not start them | `intentshield scan .mcp.json`, or `intentshield scan --connect-project` |
+| `intentshield wrap: at least one server was skipped (see above)`, and `wrap` exits 1 | `wrap` could not rewrite a stdio server for a reason you can fix, such as `${VAR}` in its command line, wrapped the rest and said why in a `skipped <name>:` line; that server is not behind the proxy. An HTTP server is skipped with exit 0 | fix what the `skipped` line names, then run `wrap` again |
+| `intentshield wrap: <file> was not found`, and `wrap` exits 1 | the file does not exist | name the file your client reads: `~/.claude.json` for servers added with `claude mcp add`, or a project's `.mcp.json` |
 | the built-in rules for the shell, file and web tools were on and are now off | you ran `install` again without `--builtin-tools`; the files are written as before and the message prints the command that keeps them | `intentshield install <harness> --builtin-tools` (add `--scope project` if you used it) |
 | `could not save the tool hashes to <file>` | `scan --pins` names a file or place you cannot write | give `--pins` a file in a directory you can write, or `--no-pins` |
 | `TimeoutError: it did not list its tools within <n> s` | a server that downloads its package on its first start is slow | start it once by hand, or `intentshield scan --timeout 120` |
@@ -469,7 +480,7 @@ Gemini CLI, Codex CLI and VS Code).
 
 | you see | why | what to run |
 |---|---|---|
-| `warn ... installed <n> minute(s) ago; no hook has run yet` | expected for the first hour after `install`: the harness has not run a hook | start the harness, send any prompt (every hook event counts, not only a tool call), then `intentshield doctor` again |
+| `warn ... installed just now; no hook has run yet` (or `installed <n> minute(s) ago`) | expected for the first hour after `install`: the harness has not run a hook | start the harness, send any prompt (every hook event counts, not only a tool call), then `intentshield doctor` again |
 | `FAIL <harness> (<file>): installed, but no hook has run since <time>` | an hour has passed and the harness has run no hook. For Codex the line adds that it skips hooks nobody has trusted ([Codex hooks not yet trusted](#codex-hooks-not-yet-trusted)) | start `codex` and approve the IntentShield hooks; for another harness, `intentshield install <harness>` again |
 | `warn <harness> (<file>): installed; the only events ... reached the hook from a process that is not <harness>` | the hook records whether the harness is among its ancestors; an event piped in by hand (`echo '{...}' \| intentshield-hook claude`) comes from your terminal and is not counted as a run. An IDE that starts the harness under another name looks the same; Cursor cannot be told apart | start the harness and send any prompt |
 | `warn <harness>: the version of <program> could not be read` | Claude Code, or Gemini CLI with `--builtin-tools --gemini-ask`: the harness is not on `PATH` or its `--version` gave no number, so a call that would ask you is blocked instead. For the other harnesses it is a note under `--verbose` | put it on `PATH`, then run `intentshield doctor` once |
@@ -485,6 +496,8 @@ Gemini CLI, Codex CLI and VS Code).
 | `FAIL <file>: <server>: the server's command '<cmd>' is not on PATH` (or `does not exist`) | the proxy cannot start the server it wraps and the harness shows it as failed | install the command, or put its absolute path in the entry and wrap again |
 | `warn <file>: <n> stdio server(s) not behind the transparent proxy, so their tool descriptions go unchecked: <names>` | those servers are not wrapped | `intentshield wrap <file>` |
 | `warn <file>: <n> stdio server(s) not behind the transparent proxy, so their tool descriptions go unchecked, and intentshield wrap skips them as written: <name> (<reason>)` | `wrap` would skip these entries: the command line uses `${...}`, `$VAR` or `%VAR%`, or the entry is malformed | write the entry without the interpolation, or move the value to `env`; `intentshield wrap --dry-run <file>` says what to change |
+| `warn <file>: <n> entry(ies) are not servers a client can start, and intentshield wrap skips them: <name> (<reason>)` | the entry is not an object, or has no `command` or `url`; `wrap` skips it and exits 1, and `scan` lists it as `not scanned: malformed entry` | fix or delete each entry |
+| `-- <file>: <n> HTTP or SSE server(s) (<names>) are not behind the proxy` | the proxy starts only stdio servers, so nothing checks their tool descriptions; the last line of `doctor` says so too | put [the gateway](gateway.md#real-mcp-proxy) in front of a server you want guarded |
 | `warn <file>: <server>: the proxy hides <n> of its <m> tool(s) (<names>)`, and a last line `the proxy hid <n> tool(s) of your servers, <w> warning(s) above; no check failed` | `doctor --connect` started the server through its proxy, which hid tools whose descriptions matched a rule (see [the note below](#notes) on a tool that has gone from the client's list) | `intentshield scan <file>` names the rules that matched |
 | `FAIL ... runs the proxy with a missing config` | the proxy config the entry names is gone | `intentshield unwrap <file>` restores the entry from the copy `wrap` kept, or edit it by hand |
 | `Claude Code 2.1.322: a hook that prints nothing or malformed JSON allows the call, with or without onFailure: block` (a `note` line; for Codex, "a hook's ask, an empty reply, malformed JSON, exit 1, 126, 127 and a timeout all let the call run") | what was measured for the detected version: a fact about the harness, not a fault in your install | nothing; `doctor --verbose` lists the notes |
