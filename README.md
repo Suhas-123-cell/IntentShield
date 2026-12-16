@@ -7,7 +7,8 @@
 IntentShield checks what your AI coding agent does with MCP (Model Context Protocol) tools, on your machine, before anything runs:
 each call is allowed, held for you to confirm (an "ask"), or blocked (a "deny"). It is for developers who use Claude Code, Codex CLI,
 Cursor or Gemini CLI, or any MCP client that starts stdio servers, and who want a poisoned tool or an injected instruction stopped
-before it acts. It uses deterministic rules and needs no API key.
+before it acts. It uses deterministic rules and needs no API key. Claude Code shows an ask as a prompt; Codex CLI, MCP calls on
+Cursor and Gemini CLI, and headless runs get a refusal with the reason.
 
 Two parts do the work. The **hook** (`install`) checks each MCP call before it runs, against what you asked for, but never sees tool
 descriptions. The **proxy** (`wrap`) sits in front of a stdio MCP server and checks its tool descriptions and results.
@@ -16,7 +17,8 @@ descriptions. The **proxy** (`wrap`) sits in front of a stdio MCP server and che
 default hook install runs rules and a memory of attacks the rules confirmed; it loads no trained model and calls no LLM judge.
 One author; how the work was produced is in [Authorship and process][authorship].
 
-What the harnesses do with a hook's verdict is in [the hook study](#the-hook-study) below.
+Shell guards (cc-safety-net, dcg) cover more shell commands, and scanners (Snyk agent-scan) analyse servers; this checks MCP calls
+as they happen ([other tools][alternatives]). How harnesses treat a verdict: [the hook study](#the-hook-study).
 
 ## Quick start
 
@@ -27,23 +29,24 @@ uv tool install intentshield-mcp   # or: pipx install intentshield-mcp
 intentshield demo                  # sample calls through the real hook: an allow, an ask, a deny; no settings change, nothing runs
 intentshield install claude        # the hook; or codex, cursor, gemini. MCP calls only: add --builtin-tools for shell, file and web tools (best effort)
                                    # --scope project: this directory only (not Codex)
-intentshield wrap .mcp.json        # the proxy, on a file that lists your MCP servers (below); it checks tool descriptions, which the hook cannot see
+intentshield wrap .mcp.json        # the proxy, on the file that lists your MCP servers (~/.claude.json, or a project .mcp.json); it needs that file
 intentshield-mcp-verify --demo --stdio --summary   # optional: the proxy's own check against a bundled demo server
 ```
 
 > **PyPI has 0.4.6**, which predates some of what this page describes. See
 > [Unreleased](https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#unreleased) for the differences and
 > [Upgrading from 0.4.6](https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#upgrading-from-046) for what changes for you.
+> To try what is on main: `uv tool install git+https://github.com/Suhas-123-cell/IntentShield`. It still reports 0.4.6.
 
 What you should see:
 - `demo` prints one line per sample call (`allow`, `ask`, `deny`) with the rule's reason, then a second `deny` for an MCP call, and exits 0.
 - `install` runs `<harness> --version` once to record the build, prints `installed claude hooks in <the settings file>`, then a `Next:` line.
-- `wrap` prints `wrapped N server(s) in <file>`; restart the client. Until you wrap a stdio server, `doctor` warns that its tool descriptions go unchecked.
+- `wrap` prints `wrapped N server(s) in <file>`; restart the client. With no such file it says so and exits 1. Until you wrap a stdio
+  server, `doctor` warns that its tool descriptions go unchecked.
 - Start the harness (Codex CLI first asks you to trust the hooks), send any prompt and run `intentshield doctor`. Right after
   `install` it prints a `warn` that no hook has run yet and exits 0; a line that stays `FAIL` is in [Troubleshooting][troubleshooting].
 - If `install` says it could not read the version of the harness, put the harness on `PATH` and run `intentshield doctor`.
-  Until then Claude Code, and Gemini CLI with `--builtin-tools --gemini-ask`, refuse a call that would normally ask you. On the other harnesses
-  no verdict depends on the version.
+  Until then Claude Code, and Gemini CLI with `--builtin-tools --gemini-ask`, refuse a call that would normally ask you.
 
 **What the default install guards.** MCP calls. Shell, file and web tools are guarded only with `--builtin-tools` (opt-in, best effort;
 [the rules][rules]); `demo` runs its shell calls with that flag on.
@@ -127,12 +130,9 @@ These figures come from this repository's own runs on small sets written for it,
   for shell commands (with `--builtin-tools`) and Gemini CLI for shell commands (with `install gemini --builtin-tools --gemini-ask`).
   Everywhere else it is a refusal that carries the reason: Codex CLI, MCP calls on Cursor and Gemini CLI, and any headless run
   ([what each harness shows][asks]).
-- **Speed:** about 70 ms per hook event.
-- **Records:** the hook keeps no log of its decisions. `hooks.db` holds session state, and a verdict shows in the harness as a prompt or a
-  refusal with the reason, so an earlier one is in the harness's own transcript. A wrapped server's proxy and the gateway keep an audit
-  database of runs, events, approvals and executions; no command prints it, but `sqlite3` opens it.
-- **Engineering:** over 19,000 test cases ([count and platforms][testing]). CI runs them on Linux with Python 3.11 to 3.14 and on macOS
-  with 3.12, again with the lowest dependency versions allowed, and audits the locked dependencies every week.
+- **Records:** the hook keeps no log of its decisions; a verdict shows in the harness, so an earlier one is in its own transcript. A proxy
+  and the gateway keep an audit database ([stored locally](#what-is-stored-locally)).
+- **Engineering:** over 20,000 test cases ([count and platforms][testing]).
 
 ## Documentation
 
@@ -146,6 +146,9 @@ These figures come from this repository's own runs on small sets written for it,
   [docs/hook-fidelity-report.md][report]: the hook study.
 - [SECURITY.md][security], [CONTRIBUTING.md][contributing], [CHANGELOG.md][changelog], [CITATION.cff][citation].
   Licence: Apache-2.0, [LICENSE][licence].
+
+The repository: `src/intentshield/` is the package, `tests/` its tests, `docs/` these documents and `benchmarks/` the study's scripts.
+Most files are the study's data in `results/`, which the package does not ship.
 
 ## What is stored locally
 
@@ -169,9 +172,8 @@ uv tool uninstall intentshield-mcp; rm -r ~/.intentshield         # last
 
 Give `install` the options you used before: running it again without `--builtin-tools` turns those rules off.
 
-Coming from 0.4.5: [Upgrading from 0.4.5][upgrade-045] matters only if you set `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. Coming from
-0.4.4: [Upgrading from 0.4.4][upgrade-044] lists what changes for you, including the verdicts that are weaker than in 0.4.4.
-Coming from 0.4.3: [Upgrading from 0.4.3][upgrade-043]. Full steps: [Upgrading and removing][upgrading].
+Coming from an earlier 0.4.x: the changelog has an Upgrading section for [0.4.5][upgrade-045], [0.4.4][upgrade-044] and
+[0.4.3][upgrade-043]. Full steps: [Upgrading and removing][upgrading].
 
 ## Results
 

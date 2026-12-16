@@ -228,17 +228,20 @@ def test_the_page_on_other_tools_is_linked_from_both_front_pages():
 def test_the_page_on_other_tools_is_dated_short_and_makes_no_ranking_or_count_claims():
     flat = " ".join(ALTERNATIVES.split())
     assert "as read on the projects' public pages on 2026-12-16" in flat
+    assert "and on 2026-12-17 for Doberman, ai-guardian and Prempti" in flat
     assert "their own pages are the authority" in flat
-    assert len(ALTERNATIVES.split()) <= 700, len(ALTERNATIVES.split())
+    assert len(ALTERNATIVES.split()) <= 1200, len(ALTERNATIVES.split())
     assert not re.search(r"\bstars?\b|\bforks\b|\bcommits\b|\u2605", flat, re.I)
-    assert not re.search(r"\b(best|fastest|leading|number one|#1)\b", flat.replace("does not say which tool is best", ""), re.I)
+    assert not re.search(r"\b(best|fastest|leading|number one|#1)\b", flat.replace("It does not pick an overall best.", ""), re.I)
 
 
 def test_the_page_on_other_tools_names_each_project_by_its_address_and_marks_each_capability_ahead_level_or_behind():
     for address in ("kenryu42/cc-safety-net", "Dicklesworthstone/destructive_command_guard", "snyk/agent-scan",
                     "IBM/mcp-context-forge", "lasso-security/mcp-gateway", "cisco-ai-defense/mcp-scanner",
-                    "invariantlabs-ai/invariant-gateway", "TracineHQ/guard"):
+                    "invariantlabs-ai/invariant-gateway", "TracineHQ/guard", "fu351/doberman-core"):
         assert f"https://github.com/{address})" in ALTERNATIVES, address
+    for address in ("https://pypi.org/project/ai-guardian/)", "https://prempti.falco.org/)"):
+        assert address in ALTERNATIVES, address
     table = [line for line in ALTERNATIVES.splitlines() if line.startswith("|")][2:]
     assert len(table) >= 8
     assert {_cells(line)[-1] for line in table} == {"ahead", "level", "behind"}
@@ -252,3 +255,12 @@ def test_the_readme_has_the_verify_command_the_build_workflow_runs():
     assert pattern, "build.yml no longer reads its command from README.md; update this test"
     lines = [line for line in (ROOT / "README.md").read_text(encoding="utf-8").splitlines() if re.search(pattern[1], line)]
     assert lines and lines[0].startswith("intentshield-mcp-verify --demo"), lines[:1]
+
+
+def test_the_page_on_other_tools_says_when_to_pick_intentshield_and_states_what_a_chooser_needs_about_two_listed_tools():
+    flat = " ".join(ALTERNATIVES.split())
+    assert "**Pick IntentShield when**" in flat and "**Pick another tool when**" in flat
+    assert "MIT with a rider that grants no rights to OpenAI, Anthropic or their affiliates" in flat
+    assert "`guard` command that installs, uninstalls or shows the status of an Agent Guard hook" in flat
+    assert "it is not a measurement" in flat
+    assert "does not intercept calls at run time" not in flat, "the Cisco page does not state that"

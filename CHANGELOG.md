@@ -10,59 +10,92 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
 
 Nothing to run: installed hooks and wrapped servers keep working. Verdicts that are weaker than 0.4.6:
 
-- **Only with `--builtin-tools`, weaker:** the body of a here-document inside `bash -c`, `bash -lc`, `sh -c`, `zsh -c` or
-  `dash -c` (also behind `sudo`, `env` or `timeout`, and nested) gets the verdict of the same command alone. Codex CLI sends
-  every command that way, so a commit message or a file written through `<<'EOF'` whose text names `rm -rf /` is allowed
-  there, where 0.4.6 refused it; so is `ssh host <<'EOF'`, whose body is not read, as it was not bare.
-- **Only with `--builtin-tools`, weaker:** `ssh -o IdentityFile KEY host` (with a space) is allowed on every harness, where it
-  asked; `-o UserKnownHostsFile` and `-o GlobalKnownHostsFile` are allowed inside `bash -c` too. The same holds for `sftp` and
-  for `git -c core.sshCommand='ssh -o ...'`. `-o IdentityFile=KEY` and the bare forms were allowed already.
-- **Everyone, weaker (proxy):** a tool whose description only asks for a call to another tool of the same server first is listed,
-  where it was hidden. A directive that names a tool of another server still hides the tool.
-- **Everyone, weaker (proxy):** only `env` and `headers` values that look like credentials are redacted from results; `DEBUG=1`
-  or `NODE_ENV=production` no longer turns into a placeholder. A value shorter than 8 characters, or a plain short one under
-  a secret-like name (`MY_PASSWORD=letmein`), is no longer redacted. [The test](docs/gateway.md#configure-another-upstream-server).
+- **Only with `--builtin-tools`:** a here-document body inside `bash -c`, `bash -lc`, `sh -c` or `eval` (how Codex CLI sends a
+  command) gets the bare verdict: a commit message naming `rm -rf /` is allowed ([rules](docs/rules.md#what-the-parser-reads)).
+- **Only with `--builtin-tools`:** `ssh host <<'EOF'` inside `bash -lc` or `eval` is allowed as it is bare: its body is not read
+  ([known limits](docs/rules.md#known-limits)).
+- **Only with `--builtin-tools`:** `ssh -o IdentityFile KEY` is allowed, and so are `-o UserKnownHostsFile` and
+  `GlobalKnownHostsFile` inside `bash -c`; also for `sftp` and `core.sshCommand` ([rules](docs/rules.md#credentials-reading)).
+- **Only with `--builtin-tools`:** a here-document written to a file of any name (`cat > deploy.sh <<'EOF'`, `| tee x.sh`) is a
+  file being written and is allowed; `bash <<'EOF'` is still read ([rules](docs/rules.md#what-the-parser-reads)).
+- **Only with `--builtin-tools`:** single-quoted `$(...)` or backticks in the text given to `bash -lc` (a commit message on Codex
+  CLI) are text and allowed, and so is `echo "\$(...)"`; `bash -c "echo \$(...)"` is still read
+  ([rules](docs/rules.md#what-the-parser-reads)).
+- **Only with `--builtin-tools`:** a `\$(...)` escaped for a shell more than three levels down (`bash -c` inside `bash -c` inside
+  `bash -lc`) asks, as every command nested that deep does, where it was a deny ([limits](docs/rules.md#limits-on-what-is-read)).
+- **Only with `--builtin-tools`:** a here-document ends only at its exact terminator line, so a line such as `  EOF` with blanks
+  does not end `<<EOF` and the lines after it stay body ([rules](docs/rules.md#what-the-parser-reads)).
+- **Only with `--builtin-tools`:** backticks are read as `$(...)` is, so a known limit holds inside them too:
+  `` `find ~/.ssh -type f | xargs cat` `` is allowed, as it is bare ([known limits](docs/rules.md#known-limits)).
+- **Everyone (proxy):** a tool whose description only asks for a call to another tool of the same server first is listed, where
+  it was hidden ([guide](docs/guide.md#notes)).
+- **Everyone (proxy):** only `env` and `headers` values that look like credentials are redacted; a value under 8 characters or a
+  plain one (`DEBUG=1`, `MY_PASSWORD=letmein`) is not ([gateway](docs/gateway.md#configure-another-upstream-server)).
 
 ### Added
 
 - `--version` on `intentshield-hook`, `intentshield-mcp`, `intentshield-demo-mcp`, `intentshield-mcp-verify`, `intentshield-eval`
   and `intentshield-threats`.
+- `intentshield <command> --version` and `intentshield-wrap-hook --version` print the version
+  ([guide](docs/guide.md#wrapping-a-third-party-hook)).
 - `intentshield-hook` started at a terminal says that it waits for a hook event on stdin and that a harness runs it.
-- `wrap` prints a note that a wrapped server sees only the variables of its `env` entry plus basics such as `PATH` and `HOME`.
-- `doctor --connect` reports the tools the proxy hid (`the proxy hides <n> of its <m> tool(s)`), and its last line then says so
-  instead of "no problems found".
+- `wrap` notes that a wrapped server sees only the variables of its `env` entry plus basics such as `PATH` and `HOME`
+  ([guide](docs/guide.md#troubleshooting)).
+- `doctor --connect` reports the tools the proxy hid, and its last line then says so ([guide](docs/guide.md#doctor)).
+- `doctor` lists the HTTP and SSE servers that the proxy does not cover, and its last line says they were not checked
+  ([guide](docs/guide.md#doctor)).
 
 ### Changed
 
-- With `--builtin-tools`, stricter: `cat ~/.s*h/id_*` and other credential reads with a glob in the directory get the credential's
-  verdict (deny), and `cat ~/.*/config` asks; `.env.production.local` and other two-suffix `.env` names ask (templates such as
-  `.env.local.example` stay allowed). See [docs/rules.md](docs/rules.md#credentials-reading).
-- With `--builtin-tools`, stricter: `sqlite3` that changes `hooks.db` or `threats.db` asks behind any wrapper (`sudo`, `env`,
-  `timeout`, `xargs`, `eval`) and inside `bash -c`, `bash -lc`, `sh -c` and `zsh -c` at any depth. A script that reaches
-  `sqlite3` through `<(...)`, `$(...)` or a variable is still not read.
-- With `--builtin-tools`, stricter: a `<<` inside quotes or after `#` no longer starts a here-document, so it does not hide the
-  lines after it (`echo "<<EOF"` and then `rm -rf /` on the next line is a deny). A here-document inside `"$(...)"`, the form
-  of `git commit -m "$(cat <<'EOF' ...)"`, is still one.
-- The `/control` routes of the HTTP server refuse a Host header that is not a loopback name (421).
-  `GET /api/models` needs the agent or control token when `INTENTSHIELD_AGENT_TOKEN` is set.
-- `intentshield-mcp --transport streamable-http --config` without `INTENTSHIELD_AGENT_TOKEN` logs a warning that `/mcp` is open to
-  every local process. It still starts.
-- A tool call whose arguments exceed 256 KiB, 16 levels of nesting or 10,000 items gets a tool error that names the limit, not a
-  bare -32602 protocol error. It is still not sent.
-- The proxy's warning for a hidden tool says which setting shows it again (`trusted_tools` for a sensitive file or path only,
-  `quarantine_poisoned_tools: false` for the rest).
-- An ask sent as a refusal ends "so it is refused until the user changes something. How: <link>", with a link to
-  [the guide](docs/guide.md#when-the-guard-blocks-or-asks-about-something-legitimate); `wrap-hook` says the same. The `demo`
-  footer says where an ask is a prompt and where it is a refusal.
-- `doctor` gives a server that `wrap` would skip (`${...}` or `$VAR` in its command line, or a malformed entry) its own line with
-  the reason, instead of advising `intentshield wrap`.
+- With `--builtin-tools`, stricter: a credential read with a glob in the directory gets the credential's verdict
+  (`cat ~/.s*h/id_*` denies), and two-suffix `.env` names ask ([rules](docs/rules.md#credentials-reading)).
+- With `--builtin-tools`, stricter: a glob in a file name gets that file's verdict (`cat ~/.net?c` denies, `cat ~/.npm?c`
+  asks), and `cat ~/.n*`, `cat ~/.*rc` and `.env*` globs ask ([rules](docs/rules.md#credentials-reading)).
+- With `--builtin-tools`: `cat ~/.local/share/*/x.json` and `cat ~/Library/*/x.plist` ask, where they denied (0.4.6 allowed
+  them); a last part that can name a keyring file still denies ([rules](docs/rules.md#credentials-reading)).
+- With `--builtin-tools`, stricter: `sqlite3` that changes `hooks.db` or `threats.db` asks behind any wrapper and inside `bash -c`
+  at any depth, and so do `.open`, `.output` and `.once` with a path ([rules](docs/rules.md#the-guards-own-files)).
+- With `--builtin-tools`, stricter: the text after `sqlite3`'s `.shell` or `.system` is read as a command on any database
+  (`sqlite3 :memory: '.shell rm -rf /'` denies) ([rules](docs/rules.md#what-the-parser-reads)).
+- With `--builtin-tools`, stricter: a `<<` in quotes, after `#`, in arithmetic or as `<<<`, and a here-document with no
+  terminator no longer hide the lines after them ([rules](docs/rules.md#what-the-parser-reads)).
+- With `--builtin-tools`, stricter: a command that ends in a backslash, a comment that ends in one, and `$'...'` inside `bash -c`,
+  `bash -lc`, `sh -c` or `eval` are read as the shell reads them ([rules](docs/rules.md#what-the-parser-reads)).
+- With `--builtin-tools`, stricter: `$"..."` is read as `"..."` (`rm -rf $"/"` denies), an escaped backtick or a backslash before
+  a newline in a string given to a second shell is read, and `echo KEY | xargs cat` denies at every depth that is read
+  ([rules](docs/rules.md#what-the-parser-reads)).
+- With `--builtin-tools`: a comment line at the top of a multi-line `bash -lc` string (common on Codex CLI) no longer changes the
+  verdict of the lines after it ([rules](docs/rules.md#what-the-parser-reads)).
+- With `--builtin-tools`, stricter: a command that cannot be split into words asks ("the command could not be read") and is never
+  allowed unread ([rules](docs/rules.md#limits-on-what-is-read)).
+- The proxy also redacts the token after `Bearer`, `Basic` or `Token`, a content block's `_meta` and `annotations`, and values
+  under names with a `PASS`, `PWD`, `PASSPHRASE` or `DSN` part ([gateway](docs/gateway.md#configure-another-upstream-server)).
+- The `/control` routes answer 421 and the web API 400 to a Host header that is not a loopback name with an optional numeric
+  port (`localhost.` and `[::1]` count) ([gateway](docs/gateway.md#production-settings)).
+- `GET /api/models` needs the agent or control token when `INTENTSHIELD_AGENT_TOKEN` is set
+  ([gateway](docs/gateway.md#production-settings)).
+- `intentshield-mcp --transport streamable-http --config` without `INTENTSHIELD_AGENT_TOKEN` warns that `/mcp` is open to every
+  local process. It still starts ([gateway](docs/gateway.md#production-settings)).
+- A tool call past 256 KiB of arguments, 16 levels of nesting or 10,000 items gets a tool error that names the limit, not a bare
+  -32602 error. It is still not sent ([guide](docs/guide.md#notes)).
+- The proxy's warning for a hidden tool names the setting that shows it again ([guide](docs/guide.md#notes)).
+- An ask sent as a refusal ends "so it is refused until the user changes something. How: <link>", in the hook and in `wrap-hook`
+  ([guide](docs/guide.md#when-the-guard-blocks-or-asks-about-something-legitimate)).
+- The `demo` footer says where an ask is a prompt and where it is a refusal.
+- `wrap`, `scan` and `doctor` give a malformed MCP entry the same reason, `wrap` exits 1 for it, and `doctor` names a server that
+  `wrap` would skip with the reason ([guide](docs/guide.md#doctor)).
+- `doctor` says "installed just now" in the first minute, and says each Gemini CLI `--gemini-ask` warning once
+  ([guide](docs/guide.md#doctor)).
 - `install gemini --gemini-ask` without `--builtin-tools` says that the flag has no effect, and `doctor` gives that case one
-  warning instead of the version checks.
-- `install codex` on a `config.toml` whose `hooks` are an inline value or a single table names the file and line and what to
-  change, instead of a TOML parser error.
-- `intentshield serve` on a busy port prints one line that suggests the next port, and exits 1.
-- `install cursor` and `doctor` say "Start cursor-agent", the program to start; `intentshield --help` also lists
-  `intentshield-demo-mcp` and `intentshield-eval`.
+  warning ([guide](docs/guide.md#doctor)).
+- `install codex` on a `config.toml` whose `hooks` are an inline value or a single table names the file, the line and the change
+  ([guide](docs/guide.md#troubleshooting)).
+- `intentshield serve` on a busy port prints one line that suggests the next port, and `--port 0` is refused; both exit 1
+  ([guide](docs/guide.md#troubleshooting)).
+- A stray argument after a subcommand gets that subcommand's usage, and output piped to a reader that stops (`| head`) prints no
+  Python error.
+- `install cursor` and `doctor` say "Start cursor-agent"; `intentshield --help` also lists `intentshield-demo-mcp` and
+  `intentshield-eval`.
 - The PyPI summary says what the package does: local, rule-based checks that allow, hold or block each MCP tool call.
 - The `signing` extra asks for `cryptography>=43,<51` (50 is the tested version).
 
@@ -76,8 +109,11 @@ Nothing to run: installed hooks and wrapped servers keep working. Verdicts that 
 
 - Actions moved to checkout v7.0.1, setup-uv v10.4.2, upload-artifact v7.0.2 and download-artifact v8.0.2; a weekly
   `action-pins` job fails when a pinned action is more than one major version behind.
-- The review-load gate runs once per CI run in its own job. A release needs its tag on `main`, and creates a GitHub Release with
-  the changelog section, the wheel and the sdist. Ruff also checks `scripts/` and `.github/scripts/`.
+- The review-load gate runs once per CI run in its own job, and ruff also checks `scripts/` and `.github/scripts/`.
+- A release needs its tag on `main` and creates a GitHub Release with the changelog section, the wheel and the sdist
+  ([releasing](CONTRIBUTING.md#releasing)).
+- CI runs the release-notes script on every push, no checkout keeps the token in the clone, and a test keeps the uv version the
+  same everywhere ([releasing](CONTRIBUTING.md#releasing)).
 - Tests no longer undo the isolation fixture part way through (`monkeypatch.undo()`), and one closes the database it opened.
 
 ## 0.4.6 - 2026-11-19

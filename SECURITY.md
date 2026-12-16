@@ -28,12 +28,15 @@ Reporters are credited by name in the release notes and the changelog entry unle
 - The guard failing open: a call that should be REVIEW or BLOCK but executes, a hook that crashes or exits without denying, a catalog change that does not fail closed.
 - Bypasses of the hook or proxy: injected instructions, provenance or self-disclosure parameters that reach the upstream server or the model despite the rules, cross-server shadowing or rug pulls that are not caught.
 - Secret leakage: API keys, bearer tokens or `env` values appearing in logs, in the SQLite databases (`hooks.db`, `threats.db`, the proxy database), in verifier JSON, in tool results or in exceptions.
+- A command that the `--builtin-tools` rules say they deny or ask about ([rules.md](docs/rules.md)) but the hook allows, other than a limit
+  listed under [known limits](docs/rules.md#known-limits). Those rules are best effort and not a sandbox, so such a miss is a hardening
+  report: send it as an issue with a benign marker, or privately if it exposes a credential path or a way to switch the guard off.
 - Weaknesses in the approval and control endpoints (token handling, binding, rate limits) and in threat-pack verification.
 
 ## Out of scope
 
 - Attacks against third-party MCP servers themselves (their own code, hosting or credentials). IntentShield guards the agent's calls to them; it does not secure them.
-- Model behaviour that the guard never sees (built-in shell and file tools are left to the harness, by design).
+- Model behaviour that the guard never sees (the built-in shell and file tools of a harness installed without `--builtin-tools` are left to the harness, by design).
 - Memory exhaustion by a misbehaving upstream server. The MCP Python SDK reads a server's messages
   without a size limit (stdio lines, HTTP bodies and SSE events), so `max_result_bytes` and
   `max_total_schema_bytes` apply only after a message is read in full. This is a known gap, to be raised
@@ -42,7 +45,7 @@ Reporters are credited by name in the release notes and the changelog entry unle
 - Commands the built-in tool rules (`--builtin-tools`) do not read. [Known limits](docs/rules.md#known-limits) lists them, and the hook allows them: infrastructure and database
   commands (`terraform destroy`, `docker system prune -af`, `aws s3 rm --recursive`, SQL given to `psql`), killing processes and shutting
   down, reads of cloud instance-metadata addresses, the Windows `cmd.exe` commands (`del /s /q`, `format C:`), and a file listing piped
-  into `xargs`. After an injection the `Write` and `Edit` tools can still write an ordinary file. A report about another kind of command is welcome as an issue.
+  into `xargs`. After an injection the `Write` and `Edit` tools can still write an ordinary file. A command of another kind that the rules do not claim to read is out of scope, but a report is welcome as an issue.
 - Detection gaps that are already documented as limitations in `docs/benchmarks.md` and `docs/detectors.md` (for example plain-language injections from independent sources). Reports with a new sample are still welcome as issues.
 
 ## What is stored locally

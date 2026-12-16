@@ -246,7 +246,7 @@ def test_the_readme_says_where_an_ask_is_a_prompt_and_where_it_is_a_refusal_and_
 
 
 def test_the_readme_engineering_line_is_no_more_than_the_architecture_page_counts():
-    """The README says "over 19,000 test cases"; docs/architecture-and-testing.md states the count that was collected."""
+    """The README says "over 20,000 test cases"; docs/architecture-and-testing.md states the count that was collected."""
     stated = re.search(r"over ([\d,]+) test cases", " ".join(READ("README.md").split()))
     counted = re.search(r"lists (\d+) test cases", " ".join(READ("docs/architecture-and-testing.md").split()))
     assert stated and counted
