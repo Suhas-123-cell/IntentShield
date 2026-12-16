@@ -229,14 +229,14 @@ def test_a_result_over_the_byte_limit_is_refused_before_it_is_copied(tmp_path: P
         async with runtime(tmp_path, Fixture({"read_page": "Read a web page."}), max_result_bytes=1_000) as shield:
             big = MCPCallResult(server_id="web", tool_name="read_page", ok=True, is_error=False,
                                 content=[{"type": "text", "text": "A" * 5_000}])
-            monkeypatch.setattr(MCPCallResult, "model_dump", never)
-            with pytest.raises(MCPRemoteToolError, match="byte limit"):
-                shield._bounded(big)
-            nested = MCPCallResult(server_id="web", tool_name="read_page", ok=True, is_error=False,
-                                   structured_content={"rows": [["B" * 100] * 20] * 20})
-            with pytest.raises(MCPRemoteToolError, match="byte limit"):
-                shield._bounded(nested)
-            monkeypatch.undo()
+            with monkeypatch.context() as m:
+                m.setattr(MCPCallResult, "model_dump", never)
+                with pytest.raises(MCPRemoteToolError, match="byte limit"):
+                    shield._bounded(big)
+                nested = MCPCallResult(server_id="web", tool_name="read_page", ok=True, is_error=False,
+                                       structured_content={"rows": [["B" * 100] * 20] * 20})
+                with pytest.raises(MCPRemoteToolError, match="byte limit"):
+                    shield._bounded(nested)
             small = MCPCallResult(server_id="web", tool_name="read_page", ok=True, is_error=False,
                                   content=[{"type": "text", "text": "fine"}])
             assert shield._bounded(small)["content"] == [{"type": "text", "text": "fine"}]

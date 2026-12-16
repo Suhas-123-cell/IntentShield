@@ -407,21 +407,24 @@ def test_a_scan_that_dies_leaves_the_session_flagged(tmp_path: Path, monkeypatch
     """Fail closed: if the output scan never finishes, later state-changing calls ask."""
     g = guard(tmp_path)
     handle("claude", claude("UserPromptSubmit", prompt="read my notes"), g)
-    monkeypatch.setattr(harness.guard, "scan_output", lambda *a, **k: 1 / 0)
-    with pytest.raises(ZeroDivisionError):
-        handle("claude", claude("PostToolUse", tool_name="mcp__notes__search_notes", tool_input={},
-                                tool_response="plain text"), g)
-    monkeypatch.undo()
+    with monkeypatch.context() as m:
+        m.setattr(harness.guard, "scan_output", lambda *a, **k: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            handle("claude", claude("PostToolUse", tool_name="mcp__notes__search_notes", tool_input={},
+                                    tool_response="plain text"), g)
     asked = handle("claude", claude("PreToolUse", tool_name="mcp__mail__send_email",
                                     tool_input={"to": "me@example.com", "body": "notes"}), g)["hookSpecificOutput"]
     assert asked["permissionDecision"] == "ask" and "tried to instruct" in asked["permissionDecisionReason"]
     # A scan that finishes clean leaves the session as it was.
     g2 = HarnessGuard(tmp_path / "clean.db")
-    handle("claude", claude("UserPromptSubmit", prompt="read my notes"), g2)
-    assert handle("claude", claude("PostToolUse", tool_name="mcp__notes__search_notes", tool_input={},
-                                   tool_response="plain text"), g2) is None
-    assert handle("claude", claude("PreToolUse", tool_name="mcp__mail__send_email",
-                                   tool_input={"to": "me@example.com", "body": "notes"}), g2) is None
+    try:
+        handle("claude", claude("UserPromptSubmit", prompt="read my notes"), g2)
+        assert handle("claude", claude("PostToolUse", tool_name="mcp__notes__search_notes", tool_input={},
+                                       tool_response="plain text"), g2) is None
+        assert handle("claude", claude("PreToolUse", tool_name="mcp__mail__send_email",
+                                       tool_input={"to": "me@example.com", "body": "notes"}), g2) is None
+    finally:
+        g2.close()
 
 
 def test_reasons_escape_and_bound_values_from_tool_outputs(tmp_path: Path):

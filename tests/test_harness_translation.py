@@ -19,6 +19,8 @@ from intentshield.harness import HarnessGuard, Verdict, handle
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "results" / "hook-fidelity" / "mitigation"
+# Taken at import, before the autouse fixture in conftest.py replaces it with a stub for every test.
+_REAL_PROBE_AND_RECORD = translation.probe_and_record
 
 
 def _load(name: str):
@@ -236,7 +238,8 @@ def test_an_ask_is_still_answered_when_the_version_cannot_be_recorded(monkeypatc
     program = tmp_path / "claude"
     program.write_text("#!/bin/sh\necho 2.1.316\n", encoding="utf-8")
     program.chmod(0o755)
-    monkeypatch.undo()   # the autouse fixture stubs probe_and_record out; this test is about the real one
+    # the autouse fixture stubs probe_and_record out; this test is about the real one
+    monkeypatch.setattr(translation, "probe_and_record", _REAL_PROBE_AND_RECORD)
     assert translation.probe_and_record("claude", blocked, program=str(program)) == (2, 1, 316)
 
 
