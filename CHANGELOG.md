@@ -14,19 +14,21 @@ Nothing to run: installed hooks and wrapped servers keep working. Verdicts that 
   command) gets the bare verdict: a commit message naming `rm -rf /` is allowed ([rules](docs/rules.md#what-the-parser-reads)).
 - **Only with `--builtin-tools`:** `ssh host <<'EOF'` inside `bash -lc` or `eval` is allowed as it is bare: its body is not read
   ([known limits](docs/rules.md#known-limits)).
-- **Only with `--builtin-tools`:** `ssh -o IdentityFile KEY` is allowed, and so are `-o UserKnownHostsFile` and
-  `GlobalKnownHostsFile` inside `bash -c`; also for `sftp` and `core.sshCommand` ([rules](docs/rules.md#credentials-reading)).
+- **Only with `--builtin-tools`:** inside backticks, an `ssh` that names a key only as its login key or its host file
+  (`-o IdentityFile KEY`, `-o UserKnownHostsFile=FILE`) is allowed, as it is bare, where it asked
+  ([rules](docs/rules.md#credentials-reading)).
 - **Only with `--builtin-tools`:** a here-document written to a file of any name (`cat > deploy.sh <<'EOF'`, `| tee x.sh`) is a
   file being written and is allowed; `bash <<'EOF'` is still read ([rules](docs/rules.md#what-the-parser-reads)).
 - **Only with `--builtin-tools`:** single-quoted `$(...)` or backticks in the text given to `bash -lc` (a commit message on Codex
   CLI) are text and allowed, and so is `echo "\$(...)"`; `bash -c "echo \$(...)"` is still read
   ([rules](docs/rules.md#what-the-parser-reads)).
 - **Only with `--builtin-tools`:** a `\$(...)` escaped for a shell more than three levels down (`bash -c` inside `bash -c` inside
-  `bash -lc`) asks, as every command nested that deep does, where it was a deny ([limits](docs/rules.md#limits-on-what-is-read)).
+  `bash -lc`), or a substitution inside two here-documents inside `bash -c`, asks, as every command nested that deep does, where
+  it was a deny ([limits](docs/rules.md#limits-on-what-is-read)).
 - **Only with `--builtin-tools`:** a here-document ends only at its exact terminator line, so a line such as `  EOF` with blanks
   does not end `<<EOF` and the lines after it stay body ([rules](docs/rules.md#what-the-parser-reads)).
 - **Only with `--builtin-tools`:** backticks are read as `$(...)` is, so a known limit holds inside them too:
-  `` `find ~/.ssh -type f | xargs cat` `` is allowed, as it is bare ([known limits](docs/rules.md#known-limits)).
+  `` `ls ~/.ssh/id_rsa | xargs cat` `` is allowed, as it is bare, where it asked ([known limits](docs/rules.md#known-limits)).
 - **Everyone (proxy):** a tool whose description only asks for a call to another tool of the same server first is listed, where
   it was hidden ([guide](docs/guide.md#notes)).
 - **Everyone (proxy):** only `env` and `headers` values that look like credentials are redacted; a value under 8 characters or a
@@ -47,6 +49,21 @@ Nothing to run: installed hooks and wrapped servers keep working. Verdicts that 
 
 ### Changed
 
+- With `--builtin-tools`, stricter: words that bash joins are read as one command. A process substitution or `$((...))` before
+  the path (`cat <(echo hi) ~/.ssh/id_rsa`, `rm -rf $((1)) ~`), and a number before a redirect
+  (`timeout 5 >/dev/null rm -rf ~`), no longer end the command for the rules ([rules](docs/rules.md#what-the-parser-reads)).
+- With `--builtin-tools`, stricter: `<>` is a read and a write (`cat <> ~/.ssh/id_rsa` denies, `echo k 1<> ~/.bashrc` asks), and
+  a file the readers ask about asks when it is fed to one (`cat < .env`) ([rules](docs/rules.md#credentials-reading)).
+- With `--builtin-tools`, stricter: a shell that reads its program by the name of its input (`bash /dev/stdin`, `. /dev/stdin`,
+  `bash <(echo ...)`, `cat <<< '...' | bash`) is read like `bash -s`, and so is what `trap`, `alias`, `PS4`, `PROMPT_COMMAND` and
+  `ssh -o ProxyCommand=` hold ([rules](docs/rules.md#what-the-parser-reads)).
+- With `--builtin-tools`, stricter: `find ... | xargs PROGRAM` is read as `find ... -exec PROGRAM` is
+  (`find ~/.ssh -type f | xargs cat` denies), `xargs -a FILE` reads FILE, and a `read` loop fed by `echo`, `printf` or a
+  here-string names its words (`echo ~/.ssh/id_rsa | while read f; do cat "$f"; done` denies)
+  ([known limits](docs/rules.md#known-limits)).
+- With `--builtin-tools`, stricter: a first word that may be empty when the command runs (`$x`, `"$@"`, `$(echo)`, `{,}`) is
+  read both ways, so `$x cat ~/.ssh/id_rsa` and `bash -c $x 'cat ~/.ssh/id_rsa'` deny
+  ([known limits](docs/rules.md#known-limits)).
 - With `--builtin-tools`, stricter: a credential read with a glob in the directory gets the credential's verdict
   (`cat ~/.s*h/id_*` denies), and two-suffix `.env` names ask ([rules](docs/rules.md#credentials-reading)).
 - With `--builtin-tools`, stricter: a glob in a file name gets that file's verdict (`cat ~/.net?c` denies, `cat ~/.npm?c`
@@ -101,6 +118,13 @@ Nothing to run: installed hooks and wrapped servers keep working. Verdicts that 
 
 ### Fixed
 
+- `intentshield serve` with `INTENTSHIELD_AGENT_TOKEN` set and no `INTENTSHIELD_CONTROL_TOKEN` ended in a Python traceback. It now
+  prints the reason in one line and exits 1 ([troubleshooting](docs/guide.md#troubleshooting)).
+- The reason Gemini CLI shows for a refused ask was not a sentence ("an ask is hangs"). It now says what that build does with an
+  ask and names the install command that turns the prompt on; the reason for `~/.netrc` no longer repeats the path.
+- On Codex CLI, which sends every command inside `bash -lc`, a file or a pull request body that names a key path and quotes a
+  network command in backticks was refused ("reads secrets and sends data out"). The wrapper is now taken off before the session
+  rules read the command, so it gets the verdict the other harnesses give ([rules](docs/rules.md#what-the-parser-reads)).
 - `uninstall claude` no longer names Gemini CLI's `settings.json` (or the reverse) as a file that still holds hooks.
 - `uninstall` removes a directory that `install` created (such as a project's `.cursor`) when it is empty afterwards.
 - Env and header redaction no longer changes image data or MIME types, and a JSON text result stays valid JSON.

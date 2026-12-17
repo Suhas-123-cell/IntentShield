@@ -378,14 +378,14 @@ give; CI uses `uv sync --group dev --frozen` and has none of those variables set
 Expect every test to pass. Measured on 2026-12-17 on the working tree after release 0.4.6, on macOS with Python 3.14.8, in a run
 detached from the terminal.
 
-`pytest --collect-only` lists 20519 test cases in that tree, which on macOS is the 20514 that passed and the 5
-that skipped. The cases come from 2539 test functions: a parametrised function is collected once for each set of arguments, so the
+`pytest --collect-only` lists 20723 test cases in that tree, which on macOS is the 20718 that passed and the 5
+that skipped. The cases come from 2552 test functions: a parametrised function is collected once for each set of arguments, so the
 larger figure counts cases. Count the functions with `pytest --collect-only -q | grep '::' | sed 's/\[.*//' | sort -u | wc -l`.
 
 | platform | result |
 |---|---|
-| macOS, Python 3.14.8 (2026-12-17) | 20514 passed, 5 skipped |
-| Linux container (Debian bookworm), Python 3.14 (2026-12-17) | 20507 passed, 11 skipped |
+| macOS, Python 3.14.8 (2026-12-17) | 20718 passed, 5 skipped |
+| Linux container (Debian bookworm), Python 3.14 (2026-12-17) | 20711 passed, 11 skipped |
 | Linux container, Python 3.11, with `--cov` (93.3% covered; the floor is 85%) (the 0.4.6 tree, 2026-11-19) | 19102 passed, 11 skipped |
 
 The Python 3.11 row is from the run of 2026-11-19 on the tree of release 0.4.6, which had 19113 test cases.
@@ -547,7 +547,7 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_sqlite_dot_commands.py` | `dangerous/`: the command line after `sqlite3`'s `.shell` and `.system` is read as a command on any database; `.open`, `.output` and `.once` with a path on the guard's database ask; ordinary `sqlite3` work is unchanged |
 | `test_shell_login_keys_and_selectors.py` | `shell/` and the hook: a key named by `ssh -i` inside `bash -c` and the Codex shape is not a secret read; the value of a test selector is not a path; a key that is read or sent still asks or is refused |
 | `test_shell_heredoc_payloads.py` | the body of a here-document inside `bash -c`, `bash -lc`, `sh -c` and the Codex shape gets the verdict it gets bare; a `<<` inside quotes or a comment does not hide the next lines; a body that a shell runs is still read |
-| `test_shell_unread_input.py` | a command the shell runs is never allowed unread: a trailing backslash, here-strings, odd delimiters, an operator inside quotes, `$'...'` and `$"..."`, `\$(` in a string for a second shell, a comment line atop a shell string, `xargs` at any depth, `.env` globs; data and written scripts stay allowed |
+| `test_shell_unread_input.py` | a command the shell runs is never allowed unread: a trailing backslash, here-strings, odd delimiters, `$'...'`, `\$(` for a second shell, a comment atop a shell string, words bash joins (`<(...)`, `$((...))`, `5 >f`, `<>`), text that runs later (`trap`, `alias`, a `read` loop); data stays allowed |
 | `test_shell_oracle.py` | a seeded run of real bash on a few hundred generated commands: a canary that ran must have been refused; skipped when bash is missing |
 | `test_dangerous_ordinary_work.py` | `dangerous/` and the hook: about 540 ordinary commands and file calls of a developer's day, on two home layouts, are allowed through the hook with `--builtin-tools`, and the few that ask are each a rule of [rules.md](rules.md) |
 | `test_shell_parser.py`, `test_shell_linear.py`, `test_shell_shifts.py` | `shell/`: newlines, here-documents, variables, wrappers, indirection, send detection, linear cost on long input |
