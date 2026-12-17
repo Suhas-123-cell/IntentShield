@@ -861,7 +861,12 @@ def _verify_and_print(args: argparse.Namespace) -> int:
     except Exception as exc:  # CLI boundary: always emit a machine-readable report.
         report = _failure_report(args.config, exc)
         # The report on stdout redacts values; stderr says which kind of failure it was and what the proxy printed.
-        print(f"intentshield-mcp-verify: FAIL: {_type_chain(exc)}", file=sys.stderr)
+        chain = _type_chain(exc)
+        print(f"intentshield-mcp-verify: FAIL: {chain}", file=sys.stderr)
+        if "ValidationError" in chain.split(" > "):
+            print("intentshield-mcp-verify: this file is not a proxy config. --config takes the file that `intentshield wrap` "
+                  "wrote for a server (under ~/.intentshield/proxies/, or the --out-dir given to wrap), not a client's MCP "
+                  "file such as .mcp.json. Pass that file, or use --demo to try the bundled one.", file=sys.stderr)
         if mode == "stdio_wire":
             tail = _child_stderr_tail(args.config)
             if tail:

@@ -256,3 +256,18 @@ def test_a_proxy_that_cannot_start_shows_its_own_message_on_stderr(tmp_path: Pat
     assert main(["--config", str(path), "--stdio"]) == 1
     err = capsys.readouterr().err
     assert "FAIL:" in err and "does not exist" in err
+
+
+def test_a_clients_mcp_file_given_to_config_is_told_to_use_the_proxy_config_wrap_wrote(tmp_path: Path, capsys) -> None:
+    client = tmp_path / ".mcp.json"
+    client.write_text(json.dumps({"mcpServers": {"fs": {"command": "npx", "args": ["-y", "some-server"]}}}), encoding="utf-8")
+    assert main(["--config", str(client), "--summary"]) == 1
+    captured = capsys.readouterr()
+    assert "FAIL: ValidationError" in captured.err
+    assert "not a proxy config" in captured.err and "~/.intentshield/proxies/" in captured.err and "--demo" in captured.err
+    assert "FAIL 0/1 checks" in captured.out
+
+
+def test_other_failures_do_not_get_the_proxy_config_hint(tmp_path: Path, capsys) -> None:
+    assert main(["--config", str(tmp_path / "missing.json")]) == 1
+    assert "not a proxy config" not in capsys.readouterr().err

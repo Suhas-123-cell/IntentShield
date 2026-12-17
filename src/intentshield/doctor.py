@@ -30,6 +30,7 @@ import subprocess
 import sys
 import time
 import tomllib
+from collections.abc import Iterable
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -364,8 +365,20 @@ def _argv_of(command: str) -> list[str]:
         return []
 
 
+def _options_on(commands: Iterable[str]) -> str:
+    """In words, the options of the installed hook commands that change what is checked ("" when none is on). --log-only is not
+    named: its own warning says it."""
+    words = {w for command in commands for w in _argv_of(command)}
+    on = []
+    if "--builtin-tools" in words:
+        on.append("shell, file and web tools guarded (--builtin-tools)")
+        if "--infra-rules" in words:
+            on.append("infrastructure rules on (--infra-rules)")
+    return "".join(f"; {item}" for item in on)
+
+
 def _check_runs(report: Report, subject: str, harness: str, path: Path, home: Path, runs: Runs | None, project: Path | None,
-                problems_before: int) -> None:
+                problems_before: int, options: str = "") -> None:
     """Whether the harness has run the hooks since install changed them."""
     # When install last changed the hooks (not the file's modification time, which every unrelated edit moves).
     installed = install.installed_at(path, home) or path.stat().st_mtime
@@ -404,7 +417,7 @@ def _check_runs(report: Report, subject: str, harness: str, path: Path, home: Pa
     elif report.problems == problems_before:
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(last))
         note = " (Cursor's hooks cannot be told from an event piped in by hand)" if harness == "cursor" else ""
-        report.line("ok", subject, f"hooks installed; last ran {when}{note}")
+        report.line("ok", subject, f"hooks installed; last ran {when}{note}{options}")
 
 
 def _check_harness(report: Report, harness: str, path: Path, runs: Runs | None, home: Path,
@@ -465,7 +478,9 @@ def _check_harness(report: Report, harness: str, path: Path, runs: Runs | None, 
         if harness == "claude" or (harness == "gemini" and gemini_ask):  # the only verdicts that depend on the version
             ask_flag = ("; --gemini-ask cannot be checked (it was measured on 0.24.5 to 0.66.0 only), and in a headless run "
                         "(gemini -p) it waits for an answer that never comes" if harness == "gemini" else "")
-            report.line("warn", harness, f"{why}, so a call that would ask you is blocked instead{ask_flag}. Put {program} on "
+            blocked = ("so a call that would ask you is recorded as a refusal in the log, and nothing is blocked (log-only)"
+                       if log_only else "so a call that would ask you is blocked instead")
+            report.line("warn", harness, f"{why}, {blocked}{ask_flag}. Put {program} on "
                                          "PATH, then run `intentshield doctor` again to record it")
         else:
             report.line("note", harness, f"{why}. The hook's verdicts for {harness} do not depend on it, so nothing changes. "
@@ -482,7 +497,7 @@ def _check_harness(report: Report, harness: str, path: Path, runs: Runs | None, 
             if matcher is not None and not _covers_mcp(harness, matcher):
                 report.line("FAIL", subject, f"the {event} matcher {matcher!r} does not match MCP tools, so no MCP "
                                              f"{what}; run `intentshield install {harness}` again")
-    _check_runs(report, subject, harness, path, home, runs, project, problems_before)
+    _check_runs(report, subject, harness, path, home, runs, project, problems_before, _options_on(commands))
     return True
 
 
@@ -682,7 +697,23 @@ def _check_database_versions(report: Report, db: Path) -> None:
                         "proxy process is the same version.")
 
 
-def _check_allow_list(report: Report, db: Path, named_by_environment: bool) -> None:
+def _builtin_hook_argvs(home: Path, cwd: Path) -> list[list[str]]:
+    """The command lines of the installed hooks that guard the built-in tools (--builtin-tools), the only ones that read the
+    allow list. A settings file that cannot be read is skipped: the check of that harness says why."""
+    found = []
+    for harness in install.HARNESSES:
+        scopes = ("user",) if harness == "codex" else ("user", "project")
+        paths = [install.settings_path(harness, scope, home, cwd) for scope in scopes]
+        for path in dict.fromkeys(paths):
+            try:
+                handlers = [h for hooks in _hooks(harness, path).values() for h in hooks] if path.exists() else []
+            except (OSError, ValueError, tomllib.TOMLDecodeError):
+                continue
+            found += [argv for h in handlers if "--builtin-tools" in (argv := _argv_of(h["command"]))]
+    return found
+
+
+def _check_allow_list(report: Report, db: Path, named_by_environment: bool, hook_argvs: list[list[str]] | None = None) -> None:
     """The user's allow list next to the session database: how many entries it has, or why the hooks do not use it."""
     from .harness import allowlist
 
@@ -704,6 +735,11 @@ def _check_allow_list(report: Report, db: Path, named_by_environment: bool) -> N
                                        "environment, which a project's settings can set. A hook reads the list next to a "
                                        "database named with --db on its command line, or ~/.intentshield/allow.json")
         return
+    if why := next((w for argv in hook_argvs or [] if (w := allowlist.home_problem(argv))), ""):
+        report.line("warn", str(path), f"this allow list is not read by a hook with no --db on its command line, because {why}. "
+                                       "Run the harness with the account's own HOME, or add "
+                                       f"`--db {path.parent / 'hooks.db'}` to the hook command in its settings file")
+        return
     count = len(found.entries)
     report.line("--", str(path), f"allow list: {count} entr{'y' if count == 1 else 'ies'} that let a call the --builtin-tools "
                                  "rules ask about pass (never one they refuse). `intentshield allow list` prints them")
@@ -721,7 +757,7 @@ def doctor(home: Path | None = None, cwd: Path | None = None, db: Path | None = 
     report = Report(home, verbose)
     runs = _last_runs(db)
     _check_database_versions(report, db)
-    _check_allow_list(report, db, from_environment)
+    _check_allow_list(report, db, from_environment, _builtin_hook_argvs(home, cwd))
     guarded = []
     for harness in install.HARNESSES:
         paths = [install.settings_path(harness, "user", home, cwd)]

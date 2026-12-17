@@ -331,16 +331,28 @@ def place_problem(path: Path) -> str:
     return ""
 
 
+def _names_db(argv: list[str]) -> bool:
+    return any(a == "--db" or a.startswith("--db=") for a in argv)
+
+
+def home_problem(argv: list[str]) -> str:
+    """Why a hook with the command line ``argv`` does not read ``~/.intentshield/allow.json`` when HOME in the environment is not
+    the account's own home directory, or "". A hook that names its database with ``--db`` is not affected."""
+    if not _names_db(argv) and _home_moved():
+        return "HOME in the environment is not this account's home directory"
+    return ""
+
+
 def hook_path(db: str | Path, argv: list[str]) -> tuple[Path | None, str]:
     """(the list a hook reads, "") or (None, why not). The list is ``allow.json`` next to the session database, when the place
     of that database is the default or is named by ``--db`` on the hook's command line (``argv``). A place taken from the
     environment (``INTENTSHIELD_HOOK_DB``, or a ``HOME`` that is not the account's own) is not trusted with it: a project's
     settings can set the environment of a hook, and a list read from there would be the project's, not the user's."""
-    if not any(a == "--db" or a.startswith("--db=") for a in argv):
+    if not _names_db(argv):
         if os.environ.get(_ENV_DB, "").strip():
             return None, f"{_ENV_DB} in the environment names the database (name it with --db on the hook's command line)"
-        if _home_moved():
-            return None, "HOME in the environment is not this account's home directory"
+        if why := home_problem(argv):
+            return None, why
     path = Path(db).with_name(FILE_NAME)
     why = place_problem(path)
     return (None, why) if why else (path, "")
@@ -446,6 +458,18 @@ def _effect(kind: str, pattern: str, cwd: str) -> tuple[bool, str]:
     return True, f"The rules ask about it because: {reason}"
 
 
+def _unread_notes(path: Path) -> list[str]:
+    """Why a hook may not read the list at ``path``, as lines for the user (none when it does)."""
+    notes = []
+    if why := place_problem(path.absolute()):
+        notes.append(f"Note: a hook does not read this file, because {why}.")
+    if why := home_problem([]):
+        notes.append(f"Note: {why}, so a hook with no --db on its command line does not read this list. Run the harness with "
+                     f"the account's own HOME, or add `--db {path.parent / 'hooks.db'}` to the hook command in its settings "
+                     "file.")
+    return notes
+
+
 def _print_list(found: AllowList, path: Path) -> None:
     if not found.entries:
         print(f"The allow list is empty ({path}). {_ABOUT}\n"
@@ -502,14 +526,19 @@ def _run(args: argparse.Namespace, action: str, path: Path) -> int:
               "moved aside.", file=sys.stderr)
         return 1
     entries = list(found.entries)
-    unread = place_problem(path.absolute())
+    unread = _unread_notes(path)
     if action == "list":
         _print_list(found, path)
-        if unread and found.entries:
-            print(f"Note: a hook does not read this file, because {unread}.")
+        if found.entries:
+            for line in unread:
+                print(line)
         return 0
     if action == "remove":
         wrong = [n for n in args.numbers if not 1 <= n <= len(entries)]
+        if wrong and not entries:
+            print(f"intentshield allow: the list is empty ({path}), so there is no entry {', '.join(map(str, wrong))} to remove.",
+                  file=sys.stderr)
+            return 1
         if wrong:
             print(f"intentshield allow: no entry {', '.join(map(str, wrong))}; `intentshield allow list` prints the numbers "
                   f"(1 to {len(entries)}).", file=sys.stderr)
@@ -533,6 +562,11 @@ def _run(args: argparse.Namespace, action: str, path: Path) -> int:
     if why := problem(action, pattern, where):
         print(f"intentshield allow: not added, because {why}.", file=sys.stderr)
         return 1
+    if action != "command" and "*" not in pattern and _too_wide(pattern):
+        print(f"intentshield allow: not added, because {pattern} is your home directory or a directory above it, and an entry "
+              "without a `*` covers that one path, not the files below it. Name one file, or a directory below your home "
+              "directory with `/**` at the end.", file=sys.stderr)
+        return 1
     works, note = _effect(action, pattern, cwd)
     if not works:
         print(f"intentshield allow: not added, because {note}.", file=sys.stderr)
@@ -547,8 +581,7 @@ def _run(args: argparse.Namespace, action: str, path: Path) -> int:
         return 1
     save(path, [*entries, entry])
     print(f"Added to the allow list ({path}), entry {len(entries) + 1}: {entry.shown()}")
-    place = f"Note: a hook does not read this file, because {unread}." if unread else ""
-    for line in (note, *_width_notes(action, pattern), place):
+    for line in (note, *_width_notes(action, pattern), *unread):
         if line:
             print(line)
     print("A call the rules refuse is still refused, and so is any call in a session where a tool output tried to instruct the "

@@ -46,6 +46,13 @@ from .records import (
 from .textedit import _TOML_BEGIN, _TOML_END, _strip_toml_block
 
 
+def _keep_original_of_user_file(path: Path, home: Path | None, dry_run: bool) -> None:
+    """Keeps the file's original text before the first install. A file that an earlier install recorded and left no backup of is
+    one that install made (it had no original), so it is not kept as one: uninstall must still tell that it created the file."""
+    if records.installed_at(path, home) is None:
+        _keep_original(path, home, dry_run)
+
+
 def install(harness: str, scope: str = "user", review: str | None = None, hook: str | None = None,
             dry_run: bool = False, home: Path | None = None, cwd: Path | None = None,
             judge: str | None = None, api_key: str | None = None,
@@ -93,7 +100,7 @@ def install(harness: str, scope: str = "user", review: str | None = None, hook: 
             block = text[text.find(_TOML_BEGIN):text.find(_TOML_END)]
             _say_what_was_replaced([json.loads(c) for c in re.findall(r'^command = (".*")\s*$', block, re.M)], command,
                                    harness, scope, dry_run)
-        _keep_original(path, home, dry_run)
+        _keep_original_of_user_file(path, home, dry_run)
         parent_existed = path.parent.exists()
         records._write(path, new, dry_run)
         if not dry_run:
@@ -122,7 +129,7 @@ def install(harness: str, scope: str = "user", review: str | None = None, hook: 
             _say_what_was_replaced(previous, command, harness, scope, dry_run)
         if harness == "cursor" and not existed:  # a file Cursor wrote already has it; uninstall restores theirs
             settings.setdefault("version", 1)
-        _keep_original(path, home, dry_run)
+        _keep_original_of_user_file(path, home, dry_run)
         parent_existed = path.parent.exists()
         records._write(path, records._json_text(settings), dry_run)
         if not dry_run:
@@ -132,7 +139,8 @@ def install(harness: str, scope: str = "user", review: str | None = None, hook: 
     if scope == "user" and (moved := relocated_config_dir(harness, home)):
         print(relocated_config_advice(harness, *moved, path))
     if translate and not dry_run:
-        _record_version(harness, home, gemini_ask and builtin_tools)  # --gemini-ask does nothing without --builtin-tools
+        # --gemini-ask does nothing without --builtin-tools
+        _record_version(harness, home, gemini_ask and builtin_tools, log_only)
     if harness == "codex" and (switched_off := codex_hooks_switched_off(path)):
         print(f"warning: {path} has `{switched_off} = false` under [features], which can switch Codex's hooks off, so these "
               "hooks may not run. Remove that line or set it to true.")
@@ -201,7 +209,7 @@ def _say_reach(harness: str, builtin_tools: bool, gemini_ask: bool, infra_rules:
           f"intentshield install {harness} --builtin-tools")
 
 
-def _record_version(harness: str, home: Path | None, gemini_ask: bool) -> None:
+def _record_version(harness: str, home: Path | None, gemini_ask: bool, log_only: bool = False) -> None:
     """Reads the harness's version (it can take up to 20 s) and says what was found. Only Claude Code, and Gemini CLI with
     --gemini-ask, send an ask as a prompt by the version; for the others it changes no verdict."""
     program = translation._PROCESS.get(harness, harness)  # Cursor's command line program is `cursor-agent`
@@ -213,7 +221,11 @@ def _record_version(harness: str, home: Path | None, gemini_ask: bool) -> None:
         return
     it = "it" if program == harness else f"`{program}`"
     why = f"{it} is not on PATH, or its --version printed no number or did not answer within 20 s"
-    if harness == "claude" or (harness == "gemini" and gemini_ask):
+    if log_only and (harness == "claude" or (harness == "gemini" and gemini_ask)):
+        print(f"IntentShield could not read the version of {harness} ({why}). Without it a call that would normally ask you is "
+              f"recorded as a refusal in the log, and nothing is blocked because of --log-only. Put {it} on PATH and run "
+              "`intentshield doctor` to record the version.")
+    elif harness == "claude" or (harness == "gemini" and gemini_ask):
         print(f"IntentShield could not read the version of {harness} ({why}), so a call that would normally "
               f"ask you is blocked instead, which is the safe side. Put {it} on PATH and run `intentshield doctor` to "
               "record the version.")

@@ -599,7 +599,7 @@ def test_other_ways_to_change_the_list_are_asked_about_and_cannot_be_listed(tmp_
 
 @pytest.mark.parametrize("command", ["intentshield allow --help", "intentshield allow --file x list", "cat allow.json",
                                      "intentshield allow command --help", "intentshield allow remove -h",
-                                     "grep -rn intentshield allow docs/", "git add allow.json", "intentshield log",
+                                     "grep -rn intentshield allow docs/", "git add allow.json", "intentshield log --help",
                                      "python -c 'import intentshield; print(intentshield.__version__)'"])
 def test_commands_that_only_look_or_only_share_a_name_are_not_asked_about(command):
     assert dangerous.assess_shell(command, cwd="/w/p") is None, command
@@ -837,3 +837,108 @@ def test_doctor_says_when_the_list_is_in_a_directory_no_hook_reads_one_from(tmp_
     doctor.doctor(Path.home(), proj, tmp_path / "elsewhere" / "hooks.db")
     out = capsys.readouterr().out
     assert "not read by a hook" in out and "not named .intentshield" in out
+
+
+# --- the checks that nothing else made a test for ----------------------------------------------------------------------------
+
+def test_the_list_is_not_consulted_in_a_flagged_session_for_a_call_only_the_text_rules_ask_about(tmp_path, proj, monkeypatch,
+                                                                                                capsys):
+    """Reading gh's token file is asked about by the text rules, and the session rules do not ask about it even after a flag, so
+    only the check in ``_relaxed`` can keep the entry from letting it through."""
+    token = str(Path.home() / ".config" / "gh" / "hosts.yml")
+    listed(tmp_path, Entry("read", token))
+    call = file_event("Read", token, proj)
+    assert hook(tmp_path, monkeypatch, capsys, "claude", call)[0] == "allow"
+    result = {"hook_event_name": "PostToolUse", "session_id": "s1", "cwd": str(proj), "tool_name": "mcp__notes__search",
+              "tool_input": {"q": "x"}, "tool_response": INJECTED}
+    hook(tmp_path, monkeypatch, capsys, "claude", result)
+    assert hook(tmp_path, monkeypatch, capsys, "claude", call)[0] == "ask"
+    # the same call under an unflagged session of the same list is let through again
+    assert hook(tmp_path, monkeypatch, capsys, "claude", {**call, "session_id": "s2"})[0] == "allow"
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="needs a file owner")
+def test_a_list_owned_by_another_account_is_not_read_even_with_mode_0600(tmp_path, monkeypatch):
+    path = listed(tmp_path, Entry("command", "git reset --hard"))
+    assert path.stat().st_mode & 0o777 == 0o600 and AllowList.load(path).entries
+    monkeypatch.setattr(allowlist.os, "getuid", lambda: path.stat().st_uid + 1)
+    found = AllowList.load(path)
+    assert "not yours alone" in found.problem and not found.entries
+
+
+def test_allow_remove_on_an_empty_list_says_it_is_empty(tmp_path, proj, capsys):
+    file = tmp_path / "allow.json"
+    code, out, err = top_run(["allow", "remove", "1", "--file", str(file)], capsys)
+    assert code == 1 and not out and "the list is empty" in err and "no entry 1" in err and "(1 to 0)" not in err
+
+
+@pytest.mark.parametrize("path", ["/", "~", "~/", "PARENT"])
+def test_allow_read_and_write_refuse_a_directory_at_home_or_above(tmp_path, proj, monkeypatch, capsys, path):
+    file = tmp_path / "allow.json"
+    monkeypatch.chdir(proj)
+    path = str(Path.home().parent) if path == "PARENT" else path
+    for kind in ("read", "write"):
+        code, out, err = top_run(["allow", kind, path, "--file", str(file)], capsys)
+        assert code == 1 and not out and "not added" in err and "home directory or a directory above it" in err, (kind, path)
+    assert not file.exists()
+
+
+def test_allow_read_still_takes_a_file_and_a_directory_below_home(tmp_path, proj, monkeypatch, capsys):
+    file = tmp_path / "allow.json"
+    monkeypatch.chdir(proj)
+    for kind, path in (("read", "~/.env"), ("read", "~/notes/**"), ("write", "~/notes/todo.md")):
+        code, out, err = top_run(["allow", kind, path, "--file", str(file)], capsys)
+        assert code == 0 and "Added" in out and not err, (kind, path, err)
+
+
+def test_allow_says_when_a_hook_without_db_will_not_read_the_list(tmp_path, proj, monkeypatch, capsys):
+    monkeypatch.chdir(proj)
+    monkeypatch.setattr(allowlist, "_home_moved", lambda: True)
+    code, out, _ = top_run(["allow", "command", "git reset --hard", "--everywhere"], capsys)
+    home_db = Path.home() / ".intentshield" / "hooks.db"
+    assert code == 0 and "HOME in the environment is not this account's home directory" in out
+    assert "no --db on its command line" in out and f"--db {home_db}" in out
+    out = top_run(["allow", "list"], capsys)[1]
+    assert "HOME in the environment is not this account's home directory" in out
+    monkeypatch.setattr(allowlist, "_home_moved", lambda: False)
+    assert "HOME in the environment" not in top_run(["allow", "list"], capsys)[1]
+
+
+def _hook_with_builtin_tools(home: Path, cwd: Path, *flags: str) -> None:
+    """Writes a Claude Code settings file whose hook command runs ``intentshield-hook claude --builtin-tools`` and ``flags``."""
+    from intentshield import install
+
+    exe = home.parent / "bin" / "intentshield-hook"
+    exe.parent.mkdir(exist_ok=True)
+    exe.write_text("#!/bin/sh\n", encoding="utf-8")
+    exe.chmod(0o755)
+    install.install("claude", home=home, cwd=cwd, hook=str(exe), translate=False, builtin_tools=True)
+    path = install.settings_path("claude", "user", home, cwd)
+    text = path.read_text(encoding="utf-8").replace("--builtin-tools", " ".join(("--builtin-tools", *flags)))
+    path.write_text(text, encoding="utf-8")
+
+
+def test_doctor_warns_when_the_hook_will_not_read_the_list_because_home_moved(tmp_path, proj, monkeypatch, capsys):
+    home = Path.home()
+    allowlist.save(home / ".intentshield" / "allow.json", [Entry("command", "git reset --hard")])
+    _hook_with_builtin_tools(home, proj)
+    monkeypatch.setattr(allowlist, "_home_moved", lambda: False)
+    doctor.doctor(home, proj)
+    out = capsys.readouterr().out
+    assert "allow list: 1 entry" in out and "not read by a hook with no --db" not in out
+    monkeypatch.setattr(allowlist, "_home_moved", lambda: True)
+    doctor.doctor(home, proj)
+    out = capsys.readouterr().out
+    assert "warn" in out and "not read by a hook with no --db on its command line" in out and "allow list: 1 entry" not in out
+    assert "HOME in the environment is not this account's home directory" in out and "--db" in out
+
+
+def test_doctor_does_not_warn_about_home_when_the_hook_names_its_database(tmp_path, proj, monkeypatch, capsys):
+    home = Path.home()
+    db = home / ".intentshield" / "hooks.db"
+    allowlist.save(db.with_name("allow.json"), [Entry("command", "git reset --hard")])
+    _hook_with_builtin_tools(home, proj, "--db", str(db))
+    monkeypatch.setattr(allowlist, "_home_moved", lambda: True)
+    doctor.doctor(home, proj, db)
+    out = capsys.readouterr().out
+    assert "allow list: 1 entry" in out and "not read by a hook with no --db" not in out

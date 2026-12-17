@@ -135,6 +135,35 @@ def test_project_uninstall_keeps_a_directory_that_holds_something_else(home, hoo
     assert (project / ".cursor" / "rules.md").exists()
 
 
+@pytest.mark.parametrize("harness", ["claude", "codex", "cursor", "gemini"])
+def test_uninstall_after_a_reinstall_with_other_options_removes_the_file_and_directory_install_made(home, hook, harness):
+    target = install.settings_path(harness, "user", home)
+    _install(harness, hook, home)
+    _install(harness, hook, home, builtin_tools=True)
+    _install(harness, hook, home, builtin_tools=True, log_only=True)
+    install.uninstall(harness, home=home)
+    assert not target.exists() and not target.parent.exists()
+
+
+@pytest.mark.parametrize("harness", ["claude", "codex", "cursor", "gemini"])
+def test_uninstall_after_a_reinstall_puts_back_a_file_that_was_there_before_install(home, hook, harness):
+    target = install.settings_path(harness, "user", home)
+    target.parent.mkdir(parents=True)
+    original = "# mine\n" if harness == "codex" else "{}\n"
+    target.write_text(original, encoding="utf-8")
+    _install(harness, hook, home)
+    _install(harness, hook, home, builtin_tools=True)
+    install.uninstall(harness, home=home)
+    assert target.read_text(encoding="utf-8") == original
+
+
+def test_a_reinstall_does_not_keep_our_own_hooks_as_the_original_of_a_file_install_made(home, hook):
+    target = install.settings_path("claude", "user", home)
+    _install("claude", hook, home)
+    _install("claude", hook, home, builtin_tools=True)
+    assert not install._backup_path(target, home).exists()
+
+
 # --- Codex config.toml with its own inline hooks ----------------------------------------------------------------------------
 
 @pytest.mark.parametrize(("text", "line", "what"), [

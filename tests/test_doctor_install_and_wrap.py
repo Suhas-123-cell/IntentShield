@@ -688,3 +688,52 @@ def test_install_says_that_shell_and_file_tools_are_guarded_only_with_the_option
     out = capsys.readouterr().out
     assert ("MCP calls only, not the shell or the file tools" in out) is not builtin
     assert ("--builtin-tools" in out) is not builtin
+
+
+# --- the ok line says which options are on -----------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("options, said", [
+    ({}, ""),
+    ({"builtin_tools": True}, "; shell, file and web tools guarded (--builtin-tools)"),
+    ({"builtin_tools": True, "infra_rules": True},
+     "; shell, file and web tools guarded (--builtin-tools); infrastructure rules on (--infra-rules)"),
+])
+def test_the_ok_line_of_a_hook_says_which_options_are_on(tmp_path: Path, home: Path, capsys, options, said):
+    cwd = tmp_path / "work"
+    cwd.mkdir()
+    install.install("claude", home=home, cwd=cwd, hook=_exe(tmp_path), translate=False, **options)
+    _ran(_db(home), "claude", time.time() + 5)
+    rc, out = _doctor(home, cwd, capsys)
+    line = next(ln for ln in out.splitlines() if ln.startswith("ok   claude"))
+    assert rc == 0 and re.search(r"hooks installed; last ran \d{4}-\d\d-\d\d \d\d:\d\d" + re.escape(said) + "$", line), line
+
+
+def test_the_ok_line_does_not_say_log_only_which_has_its_own_warning(tmp_path: Path, home: Path, capsys):
+    cwd = tmp_path / "work"
+    cwd.mkdir()
+    install.install("claude", home=home, cwd=cwd, hook=_exe(tmp_path), builtin_tools=True, log_only=True)
+    _ran(_db(home), "claude", time.time() + 5)
+    out = _doctor(home, cwd, capsys)[1]
+    line = next(ln for ln in out.splitlines() if ln.startswith("ok   claude"))
+    assert line.endswith("(--builtin-tools)") and "log-only: the hook records" in out
+
+
+# --- a log-only install whose harness version cannot be read -----------------------------------------------------------------
+
+@pytest.mark.parametrize("harness, extra", [("claude", {}), ("gemini", {"gemini_ask": True, "builtin_tools": True})])
+def test_log_only_does_not_say_a_call_is_blocked_when_the_version_cannot_be_read(tmp_path: Path, home: Path, capsys, monkeypatch,
+                                                                                 harness, extra):
+    from intentshield import translation
+
+    monkeypatch.setattr(translation, "probe_and_record", lambda *a, **k: None)
+    monkeypatch.setattr(doctor, "gemini_version", lambda: None)
+    cwd = tmp_path / "work"
+    cwd.mkdir()
+    install.install(harness, home=home, cwd=cwd, hook=_exe(tmp_path), log_only=True, **extra)
+    said = capsys.readouterr().out
+    assert "could not read the version" in said and "blocked instead" not in said
+    assert "recorded as a refusal in the log" in said and "log-only: nothing is blocked" in said
+    _ran(_db(home), harness, time.time() + 5)
+    out = _doctor(home, cwd, capsys)[1]
+    line = next(ln for ln in out.splitlines() if ln.startswith(f"warn {harness}") and "could not be read" in ln)
+    assert "blocked instead" not in line and "nothing is blocked (log-only)" in line
