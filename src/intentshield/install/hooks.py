@@ -120,7 +120,7 @@ _NEEDS_MODEL = ("openai", "openrouter", "custom")  # the user's own key: they na
 
 def hook_command(harness: str, hook: str = _HOOK, review: str | None = None, judge: str | None = None,
                  judge_outputs: bool = False, builtin_tools: bool = False, gemini_ask: bool = False,
-                 deadline: float | None = None) -> str:
+                 deadline: float | None = None, log_only: bool = False) -> str:
     """The shell command the harness runs on every event. Every piece is quoted and validated:
     the harness hands the string to a shell."""
     command = f"{shlex.quote(hook)} {harness}"
@@ -148,13 +148,30 @@ def hook_command(harness: str, hook: str = _HOOK, review: str | None = None, jud
         if not 0 < deadline < 3600:
             raise ValueError(f"--deadline must be between 0 and 3600 seconds, not {deadline!r}")
         command += f" --deadline {deadline:g}"
+    if log_only:
+        command += " --log-only"
     return command
 
 
-def hook_entries(harness: str, command: str, builtin_tools: bool = False, translate: bool = True) -> dict[str, Any]:
+# What makes a harness refuse a call when its hook fails: Claude Code's ``onFailure: block``, Cursor's ``failClosed``.
+_FAIL_CLOSED_KEYS = ("onFailure", "failClosed")
+
+
+def hook_entries(harness: str, command: str, builtin_tools: bool = False, translate: bool = True,
+                 log_only: bool = False) -> dict[str, Any]:
     """The hook configuration for one harness, as ``configs/harness/`` ships it. ``builtin_tools`` also sends
     the harness's own shell, file and web tools to the hook (whose command must carry --builtin-tools). With ``translate``
-    the hooks that check a call run behind translation.launcher, so a hook that cannot start refuses the call."""
+    the hooks that check a call run behind translation.launcher, so a hook that cannot start refuses the call. With
+    ``log_only`` (the command carries --log-only) nothing may block: no launcher, and no setting that refuses a call when the
+    hook fails."""
+    if log_only:
+        entries = hook_entries(harness, command, builtin_tools, translate=False)
+        for groups in entries.values():
+            for group in groups:
+                for hook in (group, *group.get("hooks", [])):
+                    for key in _FAIL_CLOSED_KEYS:
+                        hook.pop(key, None)
+        return entries
     if translate:
         entries = hook_entries(harness, command, builtin_tools, translate=False)
         guarded = translation.launcher(command) if harness in translation.LAUNCHER_HARNESSES else command
@@ -276,10 +293,10 @@ def remove_hooks(settings: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     return settings, changed
 
 
-def codex_toml(command: str, builtin_tools: bool = False, translate: bool = True) -> str:
+def codex_toml(command: str, builtin_tools: bool = False, translate: bool = True, log_only: bool = False) -> str:
     """The Codex CLI hook block, between markers so it can be removed again."""
     lines = [_TOML_BEGIN]
-    for event, groups in hook_entries("codex", command, builtin_tools, translate).items():
+    for event, groups in hook_entries("codex", command, builtin_tools, translate, log_only).items():
         for group in groups:
             lines.append(f"[[hooks.{event}]]")
             if "matcher" in group:
@@ -304,7 +321,7 @@ def _hook_flags(commands: list[str]) -> set[str]:
         for k, word in enumerate(words):
             if word.startswith("--"):
                 following = words[k + 1] if k + 1 < len(words) else ""
-                value = "" if following.startswith("--") or word == "--builtin-tools" else following
+                value = "" if following.startswith("--") or word in ("--builtin-tools", "--log-only") else following
                 flags.add(f"{word} {value}".strip())
     return flags
 
@@ -332,5 +349,11 @@ def _say_what_was_replaced(old: list[str], new: str, harness: str = "", scope: s
         again = f"intentshield install {harness or 'HARNESS'}{' --scope project' if scope == 'project' else ''} --builtin-tools"
         print(f"the built-in rules for the shell, file and web tools were on and {'would be' if dry_run else 'are now'} off, "
               f"because this install was run without --builtin-tools. To keep them, run: {again}")
+    if "--log-only" in gone:
+        gone.remove("--log-only")
+        print(f"log-only was on and {'would be' if dry_run else 'is now'} off: the hooks enforce again (they ask about and "
+              "refuse calls).")
+    if "--deadline 30" in gone and "--log-only" in _hook_flags([new]):
+        gone.remove("--deadline 30")  # a log-only hook has no deadline: there is no answer to be late with
     if gone:
         print(f"replaced the previous install; no longer set: {', '.join(gone)}. Give the option again to keep it.")

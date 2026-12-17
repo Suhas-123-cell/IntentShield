@@ -85,6 +85,7 @@ class HarnessGuard(SessionStore):
         # What the harness in use is measured to do with a reply (translation.Semantics); None sends every verdict as the
         # guard made it, with only the hand-written mapping each harness had before the translation (``_ask_as``).
         self.translation: translation.Semantics | None = None
+        self.last_result: Verdict | None = None  # of the last result scanned that was not local (for the decision log)
         # The working directory of the event being handled (one per hook process), to read relative paths.
         self.cwd = ""
         # The home directories the event names (its environment, the place of its transcript), besides this process's own.
@@ -568,6 +569,8 @@ class HarnessGuard(SessionStore):
         try:
             output, cut = _windowed(output)
             verdict = self._result(session, tool, output, _server_of(tool) if source is None else source, local)
+            if not local:  # for the decision log: a hit in the user's own files or a local command's output is not an event
+                self.last_result = verdict
             if cut:  # a part nobody read: later state-changing calls ask, and the model is told
                 with self._tx():
                     self.db.execute("UPDATE sessions SET soft = soft | ? WHERE id = ?", (SOFT_UNREAD, session))

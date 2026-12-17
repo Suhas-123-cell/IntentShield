@@ -356,6 +356,14 @@ def _check_command(report: Report, subject: str, harness: str, command: str, hoo
                                          "--gemini-ask")
 
 
+def _argv_of(command: str) -> list[str]:
+    """The words of a hook command; none when a shell could not split it."""
+    try:
+        return shlex.split(command)
+    except ValueError:
+        return []
+
+
 def _check_runs(report: Report, subject: str, harness: str, path: Path, home: Path, runs: Runs | None, project: Path | None,
                 problems_before: int) -> None:
     """Whether the harness has run the hooks since install changed them."""
@@ -435,7 +443,13 @@ def _check_harness(report: Report, harness: str, path: Path, runs: Runs | None, 
         report.line("FAIL", subject, f"the hooks are installed but switched off: {why}")
     for note in _loosening_settings(harness, path, home, cwd):
         report.line("warn", subject, note)
-    if harness in translation.LAUNCHER_HARNESSES:
+    log_only = sorted(c for c in commands if "--log-only" in _argv_of(c))
+    if log_only:
+        kept = " ".join(a for a in ("--builtin-tools", "--gemini-ask") if a in _argv_of(log_only[0]))
+        report.line("warn", subject, "log-only: the hook records what it would ask about or refuse and blocks nothing. "
+                                     "`intentshield log` prints the record; to enforce, run `intentshield install "
+                                     f"{harness}{' ' + kept if kept else ''}` (without --log-only)")
+    if harness in translation.LAUNCHER_HARNESSES and not log_only:
         plain = [h for event in translation.CALL_EVENTS for h in hooks.get(event, []) if translation.LAUNCHER not in h["command"]]
         if plain:
             report.line("warn", subject, "the hook that checks calls was installed without the verdict translation (no launcher, "

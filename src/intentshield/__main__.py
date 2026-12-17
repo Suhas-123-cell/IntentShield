@@ -28,6 +28,7 @@ import os
 import sys
 
 from . import __version__, _launch, doctor, install, scan
+from .harness import decisions
 
 
 def _port_problem(port: int) -> str:
@@ -103,6 +104,7 @@ def _main(argv: list[str] | None = None) -> None:
     scan.add_subcommand(sub)
     doctor.add_subcommand(sub)
     doctor.add_demo_subcommand(sub)
+    decisions.add_subcommand(sub)
     sub.add_parser("wrap-hook", help="run any third-party hook under the fail-closed launcher and verdict translation "
                                      "(see intentshield wrap-hook --help)", add_help=False)
     for name, subparser in sub.choices.items():  # `intentshield doctor --version` answers, instead of a usage error
@@ -116,7 +118,7 @@ def _main(argv: list[str] | None = None) -> None:
         return
     if args.command == "demo":
         sys.exit(doctor.demo())
-    runner = {"scan": scan.run, "doctor": doctor.run}.get(args.command, install.run)
+    runner = {"scan": scan.run, "doctor": doctor.run, "log": decisions.run}.get(args.command, install.run)
     sys.exit(runner(args))
 
 

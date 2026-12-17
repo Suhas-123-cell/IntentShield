@@ -16,6 +16,7 @@ from typing import Any
 
 from intentshield import translation
 
+from . import decisions
 from .events import _session_key, handle
 from .guard import HarnessGuard
 from .text import _no_surrogates
@@ -171,6 +172,10 @@ def main(argv: list[str] | None = None) -> None:
                              "command (needs --builtin-tools; an ask about an MCP call is always a refusal). A headless "
                              "run (gemini -p) then waits for an answer that never comes, and Gemini CLI 0.37 in yolo "
                              "mode runs the call")
+    parser.add_argument("--log-only", action="store_true",
+                        help="check every call and record what the hook would have answered (read it with `intentshield "
+                             "log`), but answer nothing: no call is asked about, refused or rewritten, and a hook that "
+                             "fails lets the call through. There is no environment variable for it")
     parser.add_argument("--no-translate", action="store_true",
                         default=os.getenv("INTENTSHIELD_HOOK_TRANSLATE", "").lower() in ("0", "off", "false", "no"),
                         help="send each verdict as the guard made it: no choice of ask or deny by the harness's measured "
@@ -183,32 +188,25 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--judge-outputs", action="store_true",
                         help="the judge also reads each tool result the rules pass, for plain-language injections "
                              "(one request per result: latency, and free-tier quota)")
-    args = parser.parse_args(argv)
-    # argparse does not check ``choices`` against a default taken from the environment, and an
-    # unknown mode would skip every review branch; a typo must fail closed instead.
-    if args.review not in ("tainted", "always", "never"):
-        parser.error(f"--review/INTENTSHIELD_HOOK_REVIEW must be tainted, always or never, not {args.review!r}")
-    if args.outputs not in ("warn", "block"):
-        parser.error(f"--outputs/INTENTSHIELD_HOOK_OUTPUTS must be warn or block, not {args.outputs!r}")
-    if not args.judge_outputs:
-        raw = os.getenv("INTENTSHIELD_HOOK_JUDGE_OUTPUTS", "").strip().lower()
-        if raw in ("1", "true", "yes", "on"):
-            args.judge_outputs = True
-        elif raw not in ("", "0", "false", "no", "off"):  # a typo must not silently turn the judge off
-            parser.error(f"INTENTSHIELD_HOOK_JUDGE_OUTPUTS must be on or off, not {raw!r}")
-    event: dict[str, Any] = {}
-    if _typed_at_a_terminal():
-        print("intentshield-hook: waiting for a hook event on stdin. A harness runs this command (`intentshield install "
-              f"{args.harness}` writes the entry that does); press Ctrl-C to quit.", file=sys.stderr)
+    given = sys.argv[1:] if argv is None else argv
     try:
-        event = _no_surrogates(json.loads(sys.stdin.read()))
-        if not isinstance(event, dict):
-            raise ValueError("event is not a JSON object")
-    except Exception as exc:  # empty, malformed or too deeply nested: it may be a call, so fail closed
-        print(f"IntentShield hook could not read its event: {exc}", file=sys.stderr)
-        sys.exit(2)
+        args = parser.parse_args(argv)
+        _check_settings(parser, args)
+    except SystemExit as exc:
+        if not exc.code or "--log-only" not in given:
+            raise
+        # A log-only hook blocks nothing, a setting it cannot read included (argparse has said which on stderr): exit 2 is
+        # a refusal to Claude Code.
+        _say_silent(given[0] if given else "", {})
+        return
+    found = _read_event(args.harness, args.log_only)
+    if found is None:
+        return
+    event: dict[str, Any] = found
     guard = None
-    if args.deadline > 0 and not args.no_translate and event.get("hook_event_name") in translation.CALL_EVENTS:
+    log = decisions.log_path(args.db)
+    if (args.deadline > 0 and not args.no_translate and not args.log_only
+            and event.get("hook_event_name") in translation.CALL_EVENTS):
         _arm_deadline(args.harness, args.deadline)
     try:
         threats = None if args.no_threat_memory else args.threats or str(Path(args.db).with_name("threats.db"))
@@ -228,10 +226,21 @@ def main(argv: list[str] | None = None) -> None:
             for note in loosened:
                 print(f"IntentShield: {note}", file=sys.stderr)
         guard.from_harness = translation.harness_running(args.harness)
-        reply = _with_loosening_notes(args.harness, handle(args.harness, event, guard), loosened)
+        reply = handle(args.harness, event, guard)
+        decisions.record(log, args.harness, event, reply, enforced=not args.log_only, flagged=guard.last_result,
+                         builtin_tools=args.builtin_tools)
+        if args.log_only:  # nothing is answered, so nothing is said about settings that loosen an answer either
+            reply = decisions.silent(args.harness, event)
+        else:
+            reply = _with_loosening_notes(args.harness, reply, loosened)
     except Exception as exc:  # fail closed on calls, open on everything else
         name = event.get("hook_event_name")
         print(f"IntentShield hook failed: {exc}", file=sys.stderr)
+        decisions.record(log, args.harness, event, enforced=not args.log_only,
+                         failure=f"the IntentShield hook failed before it could check this call ({type(exc).__name__}: {exc})")
+        if args.log_only:  # this mode blocks nothing, and a result it could not read flags nothing
+            _say_silent(args.harness, event)
+            return
         if isinstance(exc, sqlite3.Error) and "locked" not in str(exc).lower():
             print(f"IntentShield: its session database {args.db} could not be used. The file holds session state only (the "
                   f"flags and prompts of earlier sessions): move it aside (mv {shlex.quote(str(args.db))} "
@@ -258,6 +267,47 @@ def main(argv: list[str] | None = None) -> None:
 
 
 _REPLY = threading.Lock()  # whoever answers first (the deadline or the main thread) holds it for good
+
+
+def _check_settings(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Ends the hook (exit 2) on a setting taken from the environment that it cannot read: argparse does not check ``choices``
+    against a default taken from the environment, and an unknown mode would skip every review branch; a typo must fail closed
+    instead."""
+    if args.review not in ("tainted", "always", "never"):
+        parser.error(f"--review/INTENTSHIELD_HOOK_REVIEW must be tainted, always or never, not {args.review!r}")
+    if args.outputs not in ("warn", "block"):
+        parser.error(f"--outputs/INTENTSHIELD_HOOK_OUTPUTS must be warn or block, not {args.outputs!r}")
+    if not args.judge_outputs:
+        raw = os.getenv("INTENTSHIELD_HOOK_JUDGE_OUTPUTS", "").strip().lower()
+        if raw in ("1", "true", "yes", "on"):
+            args.judge_outputs = True
+        elif raw not in ("", "0", "false", "no", "off"):  # a typo must not silently turn the judge off
+            parser.error(f"INTENTSHIELD_HOOK_JUDGE_OUTPUTS must be on or off, not {raw!r}")
+
+
+def _read_event(harness: str, log_only: bool) -> dict[str, Any] | None:
+    """The hook event on stdin. One that cannot be read may be a call, so the hook fails closed (exit 2); with ``--log-only``,
+    which blocks nothing, it answers as for any other event and None is returned."""
+    if _typed_at_a_terminal():
+        print("intentshield-hook: waiting for a hook event on stdin. A harness runs this command (`intentshield install "
+              f"{harness}` writes the entry that does); press Ctrl-C to quit.", file=sys.stderr)
+    try:
+        event = _no_surrogates(json.loads(sys.stdin.read()))
+        if not isinstance(event, dict):
+            raise ValueError("event is not a JSON object")
+        return event
+    except Exception as exc:  # empty, malformed or too deeply nested
+        print(f"IntentShield hook could not read its event: {exc}", file=sys.stderr)
+        if not log_only:
+            sys.exit(2)
+        _say_silent(harness, {})
+        return None
+
+
+def _say_silent(harness: str, event: dict[str, Any]) -> None:
+    """Prints the reply of ``--log-only`` (nothing, except for Cursor, which reads no reply as a failure)."""
+    if (reply := decisions.silent(harness, event)) is not None:
+        print(json.dumps(reply))
 
 
 def _deadline_reply(harness: str, seconds: float) -> dict[str, Any]:

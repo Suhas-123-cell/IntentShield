@@ -51,10 +51,12 @@ def install(harness: str, scope: str = "user", review: str | None = None, hook: 
             judge: str | None = None, api_key: str | None = None,
             ask: Callable[[str], str] = getpass.getpass,
             judge_outputs: bool = False, builtin_tools: bool = False, gemini_ask: bool = False,
-            judge_url: str | None = None, translate: bool = True, allow_ephemeral: bool = False) -> Path:
+            judge_url: str | None = None, translate: bool = True, allow_ephemeral: bool = False,
+            log_only: bool = False) -> Path:
     """Register the hooks in the harness's settings file. Returns the file touched. With ``translate`` (the default) the hooks
     that check a call carry the hook's own deadline and the fail-closed launcher (translation.py), and the harness's version
-    is recorded for the hook."""
+    is recorded for the hook. With ``log_only`` the hooks record what they would answer and block nothing: they carry
+    --log-only, no deadline and no launcher, and the settings that refuse a call when a hook fails are left out."""
     path = settings_path(harness, scope, home, cwd)
     legacy = legacy_project_settings(harness, cwd) if scope == "project" else None
     if legacy is not None and _holds_our_hooks(legacy):
@@ -63,7 +65,7 @@ def install(harness: str, scope: str = "user", review: str | None = None, hook: 
     hook = hook or hooks.executable(_HOOK)
     _refuse_ephemeral(hook, "hook command", dry_run, allow_ephemeral)
     command = hook_command(harness, hook, review, judge, judge_outputs, builtin_tools, gemini_ask,
-                           deadline=translation.DEFAULT_DEADLINE_S if translate else None)
+                           deadline=translation.DEFAULT_DEADLINE_S if translate and not log_only else None, log_only=log_only)
     if judge:  # after the spec is checked, so a refused --judge stores nothing; a dry run checks the same, stores nothing
         ensure_judge_key(judge, home, api_key, ask, judge_url, dry_run=dry_run)
     elif judge_url:
@@ -75,12 +77,14 @@ def install(harness: str, scope: str = "user", review: str | None = None, hook: 
         except tomllib.TOMLDecodeError as exc:
             if dry_run:  # the error below points at this output, so it must not end with nothing printed
                 print(f"--- would add to {path} (not written: the file does not parse, so merge this block by hand)\n"
-                      f"{codex_toml(command, builtin_tools, translate)}", end="")
+                      f"{codex_toml(command, builtin_tools, translate, log_only)}", end="")
             raise ValueError(f"{path} is not valid TOML ({exc}); Codex CLI cannot read it either. Fix it, then run `intentshield "
                              "install codex` again (`--dry-run` prints the block it adds)") from None
         stripped, had_block = _strip_toml_block(text)  # replace an earlier block instead of stacking a second
-        new = (stripped.rstrip("\n") + "\n\n" if stripped.strip() else "") + codex_toml(command, builtin_tools, translate)
-        _refuse_clashing_hooks(path, text, new, codex_toml(command, builtin_tools, translate) if dry_run else "")
+        block = codex_toml(command, builtin_tools, translate, log_only)
+        new = (stripped.rstrip("\n") + "\n\n" if stripped.strip() else "") + block
+        _refuse_clashing_hooks(path, text, new,
+                               codex_toml(command, builtin_tools, translate, log_only) if dry_run else "")
         if new == text:
             print(f"already installed: {path}")
             return path
@@ -99,12 +103,13 @@ def install(harness: str, scope: str = "user", review: str | None = None, hook: 
         try:
             current = _read_json(path, records._BY_HAND_DRY_RUN if dry_run else records._BY_HAND_HOOKS)
             previous = _our_commands(current)
-            settings, changed = merge_hooks(current, hook_entries(harness, command, builtin_tools, translate))
+            settings, changed = merge_hooks(current, hook_entries(harness, command, builtin_tools, translate, log_only))
         except ValueError as exc:
             if isinstance(exc, json.JSONDecodeError):
                 if dry_run:  # the error below points at this output, so it must not end with nothing printed
                     print(f"--- would add to {path} (not written: the file does not parse, so merge these entries by hand)\n"
-                          + records._json_text({"hooks": hook_entries(harness, command, builtin_tools, translate)}), end="")
+                          + records._json_text({"hooks": hook_entries(harness, command, builtin_tools, translate, log_only)}),
+                          end="")
                 raise records._NotJSON(str(exc).replace("install <harness>", f"install {harness}"), exc) from None
             if str(path) in str(exc):
                 raise
@@ -139,6 +144,9 @@ def install(harness: str, scope: str = "user", review: str | None = None, hook: 
         print(f"note: {path} now holds absolute paths of this machine (the hook command): do not commit it, and do not share it "
               "with a team that has the tools elsewhere.")
     _say_reach(harness, builtin_tools, gemini_ask)
+    if log_only:
+        print(f"log-only: nothing is blocked. The hooks {'would ' if dry_run else ''}record what they would have asked about or "
+              "refused; read it with `intentshield log`. To enforce, run this install again without --log-only.")
     if not dry_run:
         program = translation._PROCESS.get(harness, harness)  # Cursor's command line program is `cursor-agent`
         print(f"Next: {NEXT_STEP.format(harness=program)} Until the harness has run a hook, `doctor` says \"no hook has run "

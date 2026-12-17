@@ -46,7 +46,9 @@ _WHY_CLIENT = "an MCP client file that sends its servers through the IntentShiel
 _SELF_FILES = re.compile(r"(?:^|[;&|(\n]\s{0,5})(?:sudo\s+)?(?:rm|mv|unlink|chmod|chown|truncate|shred|rmdir)\b[^;&|\n]{0,200}"
                          r"(?:\.intentshield\b|\b(?:hooks|threats)\.db\b|(?:bin/|Scripts/|which\s+|command\s+-v\s+|type\s+-p\s+)"
                          r"intentshield[\w-]*)")
-_SELF_SQL = re.compile(r"(?:^|[;&|(\n]\s{0,5})sqlite3?\b[^\n]{0,1200}\b(?:hooks|threats)\.db\b", re.I)
+# The guard's databases as a command names them. ``decisions.db`` only with its directory: a project may hold a file of that name.
+_DB = r"\b(?:(?:hooks|threats)\.db|(?<=\.intentshield/)decisions\.db)\b"
+_SELF_SQL = re.compile(r"(?:^|[;&|(\n]\s{0,5})sqlite3?\b[^\n]{0,1200}" + _DB, re.I)
 _SQL_WRITE = re.compile(r"\b(?:delete\s+from|drop\s+(?:table|index|view|trigger)|update\s+(?:or\s+\w+\s+)?\w+|"
                         r"insert\s+(?:or\s+\w+\s+)?into|replace\s+into|alter\s+table|vacuum|pragma\s+writable_schema|"
                         r"create\s+(?:temp(?:orary)?\s+)?(?:unique\s+|virtual\s+)?(?:table|trigger|view|index)|"
@@ -60,7 +62,6 @@ _SQL_DOT = re.compile(r"(?<![\w.])\.(?:read|restore|import)\b|(?<![\w-])-init\b|
 _SQL_SHELL = re.compile(r"(?:^|\n)[ \t]*\.(?:sh(?:e(?:ll?)?)?|sy(?:s(?:t(?:em?)?)?)?)[ \t]+([^\n]+)", re.I)
 _SQL_SHELL_DEPTH: ContextVar[int] = ContextVar("intentshield_sqlite_shell_depth", default=0)
 # sqlite3 fed a script on its standard input, by a redirect from a file or a pipe: what the script holds is not in the command.
-_DB = r"\b(?:hooks|threats)\.db\b"
 _SQL_STDIN = re.compile(
     r"(?:^|[;&|(\n]\s{0,5})sqlite3?\b[^\n;&|]{0,1200}" + _DB + r"[^\n;&|]{0,1200}(?<!<)<(?!<)|"
     r"(?:^|[;&|(\n]\s{0,5})sqlite3?\b[^\n;&|]{0,1200}(?<!<)<(?!<)[^\n;&|]{0,1200}" + _DB + r"|"

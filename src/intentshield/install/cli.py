@@ -50,6 +50,10 @@ def add_subcommands(sub: Any) -> None:
                            help="Gemini CLI 0.66 or later, interactive sessions only: ask instead of refusing a shell command. "
                                 "Needs --builtin-tools: without it no shell command is checked, so the flag changes nothing. "
                                 "Headless runs (gemini -p) then hang on an ask; check with `intentshield doctor`")
+            p.add_argument("--log-only", action="store_true",
+                           help="record what the hooks would ask about or refuse and block nothing: a way to see what "
+                                "IntentShield would do in your own work before it can interrupt it. `intentshield log` prints "
+                                "the record; install again without the flag to enforce")
             p.add_argument("--no-translate", action="store_true",
                            help="send the guard's verdicts as they are, with no deadline and no fail-closed launcher "
                                 "(the hook as it was before the verdict translation)")
@@ -100,7 +104,8 @@ def run(args: argparse.Namespace) -> int:
             install(args.harness, args.scope, args.review, dry_run=args.dry_run, judge=args.judge,
                     api_key=args.api_key, judge_url=args.judge_url, judge_outputs=args.judge_outputs,
                     builtin_tools=args.builtin_tools, gemini_ask=args.gemini_ask,
-                    translate=not args.no_translate, allow_ephemeral=args.allow_ephemeral)
+                    translate=not args.no_translate, allow_ephemeral=args.allow_ephemeral,
+                    log_only=getattr(args, "log_only", False))
         elif args.command == "uninstall":
             uninstall(args.harness, args.scope, dry_run=args.dry_run)
         elif args.command == "wrap":

@@ -126,7 +126,7 @@ def test_a_closed_pipe_is_survived_quietly_and_the_command_goes_on(monkeypatch):
 
 
 @pytest.mark.parametrize("argv", [["doctor"], ["install", "claude", "--dry-run"], ["uninstall", "claude", "--dry-run"],
-                                  ["demo"]])
+                                  ["demo"], ["log"]])
 def test_piping_into_a_reader_that_has_gone_leaves_no_python_noise(argv, tmp_path):
     env = {**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path), "INTENTSHIELD_PROXY_CONFIG": "",
            "INTENTSHIELD_CONTROL_TOKEN": "", "PYTHONPATH": str(Path(cli.__file__).parents[1])}
