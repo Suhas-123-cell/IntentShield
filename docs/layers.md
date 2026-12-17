@@ -24,6 +24,16 @@ The one glossary for the project's documents; the README and the other pages lin
   tool, and it holds a call that changes something until a person approves it. Most people use hooks and the proxy instead.
 - **Allow, ask, deny:** the three answers a hook gives to a proposed tool call. An ask holds the call for you to confirm; a deny
   blocks it. The gateway and the benchmarks call the same three answers ALLOW, REVIEW and BLOCK, and a call in the review queue has not run.
+- **Decision log:** `~/.intentshield/decisions.db`, where the hooks write a row for every call they check: the time, harness, tool,
+  answer and reason. `intentshield log` prints it. The command or path is kept only for a call that was held or that your allow list
+  let through. It cannot be switched off.
+- **Log-only mode:** `intentshield install <harness> --log-only` makes the hooks check each call and record what they would have
+  answered, but answer nothing, so the harness goes on as if no hook were installed. It protects nothing; it shows what the guard
+  would do in your own work.
+- **Allow list:** `~/.intentshield/allow.json`, which you edit with `intentshield allow`. A command or file named in it runs without
+  the ask of a `--builtin-tools` rule. It never lets a refused call run, and the hooks read it only from a directory named `.intentshield`.
+- **Grave ask:** an ask of the `--infra-rules` rules for a command that wipes a whole store or environment (`terraform destroy -auto-approve`,
+  `kubectl delete namespace`). The allow list does not relax it, and `--review never` refuses it instead of dropping it.
 - **State-changing call:** a tool call that writes, sends or deletes, as opposed to a read.
 - **Taint:** a session is tainted once a tool result in it tried to instruct the agent. Values that appeared
   only in such a result are then not trusted.

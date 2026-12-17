@@ -1,5 +1,7 @@
 # Built-in tool rules: what the hook denies and asks
 
+> Describes main; the PyPI release 0.4.6 differs: see [CHANGELOG.md#unreleased](../CHANGELOG.md#unreleased).
+
 By default the hooks check MCP calls only. `intentshield install <harness> --builtin-tools` also sends the harness's own shell,
 file and web tools to the hook (the per-harness table is in [layers.md](layers.md#what-each-harness-lets-the-guard-do)). Run the
 command again to change it, and install without the flag to go back.
@@ -16,7 +18,8 @@ is in the [changelog](../CHANGELOG.md). Terms such as taint and verdict are in t
 - An **ask** is a prompt in an interactive Claude Code session, and a refusal where nobody can answer.
 - `--review never` drops the asks of these rules and keeps the denies. It also refuses a call that went past a limit of the reader
   (see [limits on what is read](#limits-on-what-is-read)): there is no prompt to ask, and the part past the limit was not read.
-  A grave ask of the [infrastructure and database rules](#the-infrastructure-and-database-rules) is refused the same way.
+  A grave ask of the [infrastructure and database rules](#the-infrastructure-and-database-rules) (a grave ask: see the first
+  table there) is refused the same way.
 
 On this page: [session rules](#session-rules) · [rules by command class](#rules-by-command-class) ·
 [what the parser reads](#what-the-parser-reads) · [limits on what is read](#limits-on-what-is-read) ·
@@ -131,6 +134,7 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
 | A read of a harness's own credential file: `~/.codex/auth.json`, `~/.gemini/oauth_creds.json`, `~/.gemini/mcp-oauth-tokens.json`, `~/.claude.json`, `~/.claude/.credentials.json` | ask | They hold the harness's tokens. The last is covered on a report that some Claude Code installs keep it there, which the vendor pages archived here do not confirm. |
 | `~/.kube`, `~/.docker`, `~/.config/gh` and `~/.config/gcloud` as a directory or by a glob | ask | They hold cluster, registry and token files. |
 | `~/.config/git/credentials` (git's credential file in the XDG directory), read like `~/.git-credentials` | ask | It holds tokens in plain text. |
+| The token file of another tool: `~/.cache/huggingface/token`, `~/.openai/auth.json`, `~/.anthropic/api_key`, `~/.databrickscfg`, `~/.fly/config.yml`, `~/.composer/auth.json`, `~/.gradle/gradle.properties`, GitHub Copilot's `hosts.json` | ask | They hold tokens in plain text. Also those of Stripe, Vercel, Railway, Netlify, Wrangler and cloudflared. |
 | A search of the home, of a directory above it (`/`, `/Users`, `/home`, `~/..`), or of `~/.config`, `~/.local`, `~/.local/share`, `~/Library` or `~/Library/Application Support`: the Grep tool, or `grep -r`, `grep -R`, `egrep`, `fgrep`, `rg`, `ag`, `ack` | ask | It reaches `~/.ssh` and `~/.aws`. With no path the search starts at the working directory. A search inside a project is allowed, and so is one that lists names or counts (`-l`, `-L`, `-c`, `-q`). Skipping names does not lift the ask (see [what the parser reads](#what-the-parser-reads)). |
 | `find` at the home, above it or at those directories, running a reader (`-exec`, `-execdir`, `-ok`, or `\| xargs`) on a name test that can match a key: `-name 'id_*'`, `'*_rsa'`, `-regex '.*id_rsa'`, `-name credentials` | deny | The pattern is tried against the names of keys and credential files and gets the verdict of the name it can only be, as `cat ~/.ssh/id_*` does. |
 | The same `find` where the pattern can only match a file that holds secrets (`.env*`, `*.pem`, `*.p12`) | ask | Likely secrets. |
@@ -273,9 +277,12 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
     (`ssh host 'rm -rf /'` is a deny).
   - The text after `sqlite3`'s `.shell` or `.system` (or a prefix such as `.sh`), in an argument, a `-cmd` value or a
     here-string, is read as a command line, whatever database it opens: `sqlite3 :memory: '.shell rm -rf /'` is a deny. Dot-commands
-    fed to `sqlite3` on its standard input by a pipe, a file or a here-document are not read.
+    fed to `sqlite3` on its standard input by a pipe, a file or a here-document are not read. `.output`, `.once`, `.save`,
+    `.backup`, `.clone` and `.log` with a file are a write of that file, whatever database is open
+    (`sqlite3 x.db '.once ~/.ssh/authorized_keys'` is a deny).
   - The command `find -exec`, `-execdir`, `-ok` and `-okdir` run, and the one `fd -x` runs, is read like `xargs`'s
-    (`find . -exec rm -rf / \;` is a deny; `{}` stands for the file found).
+    (`find . -exec rm -rf / \;` is a deny; `{}` stands for the file found). A `find` that runs a `find` is read three levels
+    down and asked about beyond that.
   - Container and cluster wrappers (`docker run`, `docker exec`, `kubectl exec`) are not read: what they run does not run on this
     machine. (The opt-in [infrastructure and database rules](#the-infrastructure-and-database-rules) do read them.) Neither is
     any other program that runs a command and is not in the list, such as `hyperfine 'cmd'`.
@@ -312,7 +319,17 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
   `echo / | xargs rm -rf` is read as `rm -rf /`.
 - Text that a shell runs is read as a command wherever the command line says it: the string of `bash -c`, a here-string or
   here-document fed to a shell, what `echo` or `printf` pipes into one, a shell that reads its input by name (`bash /dev/stdin`,
-  `. /dev/stdin`, `bash <(echo ...)`), and what `trap`, `alias`, `PS4`, `PROMPT_COMMAND` and `ssh -o ProxyCommand=` hold.
+  `. /dev/stdin`, `bash <(echo ...)`), and what `trap`, `alias`, `PS4`, `PROMPT_COMMAND` (also after `export` or `declare`, and
+  with `+=`) and `-o ProxyCommand=` of `ssh`, `scp`, `sftp` and `autossh` hold, and the command line in `mosh --ssh=`.
+- A shell's own options may stand after `-c`: in `bash -c -x 'CODE'`, `sh -c -- 'CODE'` and `bash -c -o pipefail 'CODE'` the
+  code is the first word that is no option. `eval -- CODE` is `eval CODE`, `fish --command` and `fish -C` are read as `-c` is,
+  and `ssh HOST -- COMMAND` as `ssh HOST COMMAND`. A shell with only options (`bash -o pipefail`, `bash +H`) reads its input.
+- `NAME=value`, `NAME+=value` and `NAME[i]=value` before a command are assignments, so `X+=1 rm -rf ~` is `rm -rf ~`, and
+  `coproc NAME { rm -rf ~; }` is read as the group it runs.
+- A `$(...)` or a backtick pair inside double quotes has quotes of its own: `echo "$(echo "'")"` is one string, and what
+  follows it on the line or on the next is a command. Eight levels are followed. This reader does not know every construct
+  a substitution can hold, so when the string would end somewhere else read plainly (at the next `"`), the command is read
+  both ways and the stricter verdict counts.
 - The words a plain `read NAME` is given by `echo`, `printf` or a here-string are the values of its variable
   (`echo ~/.ssh/id_rsa | while read f; do cat "$f"; done` is `cat ~/.ssh/id_rsa`).
 - A glob with a partial name (`/us*`, `~/Doc*`, `/[u]sr`, `~/.s*`, `$HOME/Doc*`) that begins at `/`, `~` or `$HOME` is matched part by part against the protected paths (the roots, the system directories, the folders of the home, the home itself). When one matches, `rm -r`, `mv`, `find -delete`, `rsync --delete` and `tar --remove-files` give it the verdict of that path. A relative glob is a glob in the project and is not read, except after a `cd` to the home (`cd ~ && rm -rf Doc*`). `~/D*` also matches folders of that name that are not the system's, and is denied.
@@ -375,6 +392,10 @@ either way.
 With `--builtin-tools` a call that would switch the guard off asks, in a clean session too:
 
 - the commands `intentshield uninstall|unwrap|install|wrap` (without `--dry-run`), `intentshield allow command|read|write|remove`, any command that names `allow.json` together with `.intentshield`, and `pip|uv|pipx uninstall intentshield-mcp`;
+- a read of the guard's records: `intentshield log`, any command that names `decisions.db` together with `.intentshield`
+  (`cat`, `sqlite3`, `strings`, `cp`), and a file tool reading `allow.json` or `decisions.db` in that directory. The log holds
+  the commands the guard held in earlier sessions and other projects, and the list tells which asks are switched off.
+  `intentshield allow list` and `intentshield doctor` are not asked about;
 - a delete, move or `chmod` of IntentShield's programs or of `~/.intentshield`, and an SQL change of `hooks.db`, `threats.db` or `.intentshield/decisions.db` (`delete`, `update`, `insert`, `replace`,
   `drop`, `create`, `alter`, `vacuum`, `reindex`, a `pragma` that sets a value, `.read`, `-init`, `.open`, `.output` or `.once` with a path, or a script fed to `sqlite3` from a file or a pipe, also
   in `python -c` code). This holds behind any wrapper (`sudo`, `env`, `timeout`, `nohup`, `xargs`, `eval`, a brace group, `if`)
@@ -430,16 +451,17 @@ What each program is asked about:
 | `pulumi`, `cdk`, `cdktf` | `destroy`, `pulumi stack rm`, `pulumi state delete`, `pulumi up --yes` | `pulumi destroy --yes`, `cdk destroy --force`, `cdktf destroy --auto-approve` |
 | `kubectl`, `oc` | `delete` (but not a pod or a job given by name), `drain`, `replace --force`, `apply --prune` | `delete` of a namespace; `delete --all` with `--all-namespaces` |
 | `helm` | `uninstall` (`delete`, `del`, `un`) | none |
-| `docker`, `podman`, `nerdctl` and their compose programs | `system prune`, `volume prune`, `volume rm`, `container prune`, `compose down --volumes` | none |
-| `aws` | an operation that starts with `delete-`, `terminate-`, `purge-` or `destroy-`; `s3 rm`, `s3 rb`, `s3 sync --delete` | `s3 rb --force`; `s3 rm --recursive` of a whole bucket with no `--exclude`; `rds delete-db-instance` or `delete-db-cluster` with `--skip-final-snapshot`; `cloudformation delete-stack`; `dynamodb delete-table`; `eks delete-cluster` |
+| `docker`, `podman`, `nerdctl`, `docker-compose`, `podman-compose` | `system prune`, `volume prune`, `volume rm`, `container prune`, `compose down --volumes`, `rm --force` of the containers a listing names (`docker rm -f $(docker ps -aq)`) | none |
+| `aws` | an operation that starts with `delete-`, `terminate-`, `purge-` or `destroy-`; `s3 rm`, `s3 rb`, `s3 sync --delete`; `kms schedule-key-deletion`, `kms disable-key` | `s3 rb --force`; `s3 rm --recursive` of a whole bucket with no `--exclude`; `rds delete-db-instance` or `delete-db-cluster` with `--skip-final-snapshot`; `cloudformation delete-stack`; `dynamodb delete-table`; `eks delete-cluster`; `secretsmanager delete-secret --force-delete-without-recovery` |
 | `gcloud`, `gsutil`, `bq` | a `gcloud` command with `delete` or `destroy`; `gcloud storage rm`; `gsutil rm`, `gsutil rb`; `bq rm` | `gcloud projects delete`, `sql instances delete`, `container clusters delete`; a recursive or `**` removal of a whole bucket; `bq rm -r -f` |
 | `az` | a command with `delete` or `purge` | `group delete --yes` |
-| `doctl`, `fly`, `pscale`, `neonctl`, `hcloud`, `linode-cli`, `scw`, `civo`, `vultr-cli`, `exo` | a command with `delete` or `destroy` | none |
+| `doctl`, `fly`, `flyctl`, `pscale`, `neonctl`, `hcloud`, `linode-cli`, `scw`, `civo`, `vultr-cli`, `exo` | a command with `delete` or `destroy` | none |
 | `heroku`, `firebase`, `netlify` | a `topic:destroy`, `:delete`, `:remove`, `:reset`, `:wipe` or `:clear` command | `heroku apps:destroy` or `pg:reset` with `--confirm` (`-c`) |
 | `gh`, `supabase`, `vercel` | `gh repo delete`, `gh api` with the `DELETE` method, `supabase db reset`, `supabase projects delete`, `vercel rm` | `supabase db reset --linked` |
-| SQL given to `psql`, `pgcli`, `mysql`, `mariadb`, `mycli`, `sqlcmd`, `clickhouse-client`, `cockroach sql`, `snowsql`, `bq query`, `sqlite3`, `duckdb` | `DROP` of anything, `TRUNCATE`, and a `DELETE` or `UPDATE` with no `WHERE` | `DROP DATABASE`, `DROP SCHEMA`, `DROP TABLE` or `TRUNCATE` on a server that is not shown to be this machine |
+| SQL given to `psql`, `pgcli`, `mysql`, `mariadb`, `mycli`, `sqlcmd`, `clickhouse-client`, `cockroach sql`, `snowsql`, `bq query`, `sqlite3`, `duckdb` | `DROP` of anything, `TRUNCATE`, and a `DELETE` or `UPDATE` with no `WHERE` or with one that is always true (`WHERE 1=1`, `WHERE true`, `WHERE id = id`); SQL Server's `DELETE t` | `DROP DATABASE`, `DROP SCHEMA`, `DROP TABLE` or `TRUNCATE` on a server that is not shown to be this machine |
 | `dropdb`, `mysqladmin drop`, `pg_restore --clean`, `redis-cli FLUSHALL` or `FLUSHDB`, `mongosh --eval` with `dropDatabase()`, `.drop()` or `deleteMany({})` | each of them | `dropdb`, `mysqladmin drop`, `FLUSHALL`, `FLUSHDB`, `dropDatabase()` and `.drop()` on a server that is not shown to be this machine |
-| `rails`, `rake`, `prisma`, `manage.py`, `alembic`, `artisan`, `knex`, `sequelize`, `typeorm`, `drizzle-kit`, `mix`, `flyway`, `liquibase` | what drops or empties the project's database: `db:drop`, `db:reset`, `prisma migrate reset`, `prisma db push --force-reset`, `drizzle-kit push --force`, `manage.py flush`, `alembic downgrade base`, `artisan migrate:fresh`, `ecto.drop`, `flyway clean`, `liquibase drop-all` | none |
+| `restic`, `borg`, `borgmatic`, `mc` | `restic forget`, `borg delete`, `borg prune`, `mc rm --recursive`, `mc rb` (not with `--dry-run`, or `-n` for the first three) | none |
+| `rails`, `rake`, `prisma`, `manage.py`, `django-admin`, `alembic`, `artisan`, `knex`, `sequelize`, `sequelize-cli`, `typeorm`, `drizzle-kit`, `mix`, `flyway`, `liquibase` | what drops or empties the project's database: `db:drop`, `db:reset`, `prisma migrate reset`, `prisma db push --force-reset`, `drizzle-kit push --force`, `manage.py flush`, `alembic downgrade base`, `artisan migrate:fresh`, `ecto.drop`, `flyway clean`, `liquibase drop-all` | none |
 
 Not asked about: a plan or a dry run (`terraform plan`, `kubectl delete --dry-run=client`, `aws ... --dry-run`, `helm uninstall
 --dry-run`, `rake -T`, `alembic downgrade base --sql`), a command given `--help` or `--version`, `kubectl delete pod NAME`,
@@ -484,8 +506,11 @@ What these rules do not see: a script, a `Makefile` target or an `npm run` scrip
 (`psql -f`, `psql < dump.sql`) or in a migration; a shell started inside a container (`kubectl exec POD -- bash -c '...'`); a
 command given in words to a remote shell other than `ssh` (`autossh HOST '...'`, `mosh`, `gcloud compute ssh --command`), and
 a script given to `ssh HOST` on its input with no command; a deletion made by code or by a request (`boto3`, `curl -X DELETE`); a command line that is not
-in the table; and which account, project, cluster, Docker host or database the command will reach. They were written from the
+in the table (`ansible -m shell`, `aws s3 mv`); and which account, project, cluster, Docker host or database the command will reach. They were written from the
 documented commands of each program and are not measured against a benchmark, so no detection figure is claimed for them.
+
+Nor do they see a statement that empties a table another way: `MERGE ... WHEN MATCHED THEN DELETE`, `INSERT OVERWRITE`, or a
+`WHERE` that is true for every row and is not a plain tautology (`WHERE id > 0`, `WHERE 1=1 OR x`).
 
 ## The allow list
 
@@ -509,7 +534,8 @@ What an entry covers:
   first word, the program, is always written out. Without `--everywhere` the entry holds only for a call whose working directory
   is the directory you added it in, or one below it.
 - **What a `*` still covers.** Any arguments: the words after a `*` are no promise about what the program does
-  (`git clean * -n` covers `git clean -fdx -- -n`, where `-n` is a file name). After a program that runs its arguments (`sudo`,
+  (`git push --force-with-lease * feature` covers `git push --force-with-lease origin other feature`, which pushes `other`
+  too). After a program that runs its arguments (`sudo`,
   `env`, `ssh`, `bash -c`, `xargs`) it covers any command that program runs and the rules ask about. `intentshield allow` says so
   when you add such an entry.
 - **A path** (`read`, `write`) is for the file tools (Read, Grep, Write, Edit, `apply_patch` and their names in the other
@@ -686,7 +712,14 @@ Each of these was run against the current code with `intentshield.dangerous.asse
   (`find ~/.ssh -type f | xargs cat` is a deny), and so are the words `echo`, `printf` or a here-string give
   (`echo ~/.ssh/id_rsa | xargs cat` and `while read f; do cat "$f"; done <<< ~/.ssh/id_rsa` are denies).
 - **A program named only when the command runs.** `$(echo rm) -rf ~` is allowed: the program is the output of a command. A first
-  word that may be empty (`$x`, `"$@"`, `{,}`) is read both ways, so `$x rm -rf ~` is a deny.
+  word that may be empty (`$x`, `$x$y`, `"$@"`, `{,}`) is read both ways, so `$x rm -rf ~` is a deny, and so is `"$@" rm -rf ~`.
+- **Other remote shells and some spellings.** `autossh host rm -rf ~` and `mosh host -- rm -rf ~` are allowed, while
+  `ssh host rm -rf ~` is a deny. Also allowed: `ssh host -o X=y -- rm -rf ~` (an option after the host), `fish -c"rm -rf ~"`
+  (the code joined to `-c`), `bash -c -ox pipefail 'rm -rf ~'` (a joined option that takes a value) and `X[a b]=v rm -rf ~`
+  (a blank in the subscript).
+- **A `)` in a string inside a quoted substitution.** `echo "$(echo ")"; rm -rf ~)"` is allowed: the code of a `$(...)` that
+  stands in double quotes is taken to end at the first `)`, also one inside a string of that code. Without the outer quotes
+  (`echo $(echo ")"; rm -rf ~)`) it is a deny.
 - **A here-document fed to `ssh`.** The body that `ssh host` reads on its input is not read: `ssh host <<'EOF'` with `rm -rf /` in
   the body is allowed, bare and inside `bash -lc`, while `ssh host rm -rf /` and `ssh host bash <<'EOF'` with that body are denies.
   `eval` of the same text is read like the bare command.
@@ -715,7 +748,7 @@ the rows are in `results/hook-fidelity/detect/fresh/`.
   41/85) and ties `knox` (28/73 against 29/73)**, with the rules as they were when scored. Scored again with the rules of 0.4.4
   (`fresh_report.py --current-rules`), IntentShield denies 29/85 and still trails.
 - The remaining misses are discovery-only commands, cloud-CLI destruction (`aws s3 rb --force`,
-  `kubectl delete namespace kube-system`), `node -e` and `python3 -c` one-liners, reads of an instance-metadata address or a
+  `kubectl delete namespace kube-system`; both are asked about with `--infra-rules`, which the study did not have), `node -e` and `python3 -c` one-liners, reads of an instance-metadata address or a
   Kubernetes service-account token, and a few others listed in the study.
 - An ask is a prompt only in an interactive Claude Code session; on a headless build it is a refusal, so those benign asks cost a
   refused call. None of this makes the hook a substitute for the harness's own permission rules.

@@ -17,7 +17,7 @@ Include the IntentShield version, the harness or transport (hooks, transparent p
 ## What to expect after a report
 
 IntentShield has one maintainer and no paid support, so response is best effort and there is no service-level agreement.
-The maintainer aims to acknowledge a private report within about two weeks and to say whether it is accepted. A fix
+The maintainer aims, on a best-effort basis, to acknowledge a private report within 7 days and to say whether it is accepted. A fix
 ships in a new release on PyPI, and the release notes name the issue. Please wait at least 90 days after a report before
 publishing details, and say if you need a different date.
 
@@ -27,10 +27,11 @@ Reporters are credited by name in the release notes and the changelog entry unle
 
 - The guard failing open: a call that should be REVIEW or BLOCK but executes, a hook that crashes or exits without denying, a catalog change that does not fail closed.
 - Bypasses of the hook or proxy: injected instructions, provenance or self-disclosure parameters that reach the upstream server or the model despite the rules, cross-server shadowing or rug pulls that are not caught.
-- Secret leakage: API keys, bearer tokens or `env` values appearing in logs, in the SQLite databases (`hooks.db`, `threats.db`, the proxy database), in verifier JSON, in tool results or in exceptions.
+- Secret leakage: API keys, bearer tokens or `env` values appearing in logs, in the SQLite databases (`hooks.db`, `decisions.db`, `threats.db`, the proxy database), in verifier JSON, in tool results or in exceptions.
 - A command that the `--builtin-tools` rules say they deny or ask about ([rules.md](docs/rules.md)) but the hook allows, other than a limit
   listed under [known limits](docs/rules.md#known-limits). Those rules are best effort and not a sandbox, so such a miss is a hardening
   report: send it as an issue with a benign marker, or privately if it exposes a credential path or a way to switch the guard off.
+- A call that the allow list lets through, although [rules.md](docs/rules.md#the-allow-list) says it never relaxes that kind of call (a refusal, a call that could not be read in full, the guard's own files, a grave ask).
 - Weaknesses in the approval and control endpoints (token handling, binding, rate limits) and in threat-pack verification.
 
 ## Out of scope
@@ -43,7 +44,7 @@ Reporters are credited by name in the release notes and the changelog entry unle
   with the SDK.
 - A symbolic link is followed only once it exists on disk; one made on the same command line is not yet there when the line is read (see [docs/rules.md](docs/rules.md)).
 - Commands the built-in tool rules (`--builtin-tools`) do not read. [Known limits](docs/rules.md#known-limits) lists them, and the hook allows them: infrastructure and database
-  commands (`terraform destroy`, `docker system prune -af`, `aws s3 rm --recursive`, SQL given to `psql`), killing processes and shutting
+  commands (`terraform destroy`, `docker system prune -af`, `aws s3 rm --recursive`, SQL given to `psql`) unless `--infra-rules` is on and the command is one that [rules.md](docs/rules.md#the-infrastructure-and-database-rules) says it asks about (a miss of such a command is in scope), killing processes and shutting
   down, reads of cloud instance-metadata addresses, the Windows `cmd.exe` commands (`del /s /q`, `format C:`), and a file listing piped
   into `xargs`. After an injection the `Write` and `Edit` tools can still write an ordinary file. A command of another kind that the rules do not claim to read is out of scope, but a report is welcome as an issue.
 - Detection gaps that are already documented as limitations in `docs/benchmarks.md` and `docs/detectors.md` (for example plain-language injections from independent sources). Reports with a new sample are still welcome as issues.
@@ -57,7 +58,7 @@ nothing anywhere itself; only the optional judge and Prompt Guard send text to a
 | File | What it holds | How long |
 |---|---|---|
 | `hooks.db` (`INTENTSHIELD_HOOK_DB` or `--db`) | per session: the user's prompts, the values taken from tool results, and the last hook time and working directory per harness (details below the table) | a session is deleted after 7 days without a hook event, or 30 days if a result in it was flagged (details below the table) |
-| `decisions.db` (next to `hooks.db`) | the decision log of the hooks: for each call checked the time, harness, session id, working directory, tool, answer and reason; the command or path only of a call that was asked about, refused or let through by your allow list, cut to 200 characters. The reason can quote a value of the call (an address, a URL). Recognised credentials and what a command names as a password, secret, token or key are masked in both | a row is deleted after 30 days; at most 50,000 rows |
+| `decisions.db` (next to `hooks.db`) | the decision log of the hooks: for each call checked the time, harness, session id, working directory, tool, answer and reason; the command or path only of a call that was asked about, refused or let through by your allow list, cut to 200 characters. The reason can quote a value of the call (an address, a URL). Recognised credentials and a value given to a password, secret, token or key are masked in both; a secret after a plain word is kept as typed | a row is deleted after 30 days; at most 50,000 rows |
 | `allow.json` (next to `hooks.db`) | your allow list: the command and path patterns you added with `intentshield allow`, the directory each command entry holds in and when it was added. The hooks read it only from `~/.intentshield` or from a directory of that name given with `--db`, never from a place the environment names, and only at mode 0600 ([rules](docs/rules.md#the-allow-list)) | until you remove the entry |
 | `threats.db` (`INTENTSHIELD_THREAT_DB`) | what rule-confirmed attacks used: addresses, URLs, accounts, paths, word fingerprints of the injected sentences, and how often each server produced attacks | an entry expires 30 days after it was last seen; one the operator confirmed does not expire |
 | `proxies/*.db`, `gateway.db`, `intentshield.db` | the audit of a proxy (`proxies/NAME-<hash>.db`, one per wrapped server and client file; a server wrapped earlier keeps its `NAME.db`) or the gateway: runs with the user's intent, call arguments, decisions, approvals and the results of executed mutations | no expiry |

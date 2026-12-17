@@ -105,6 +105,10 @@ Where a rule goes:
 | tool descriptions, tool outputs, arguments (injected instructions, poisoning) | `src/intentshield/mcp_inspect/` (`scan_description`, `scan_output`) | `tests/test_rules_detection.py`, `tests/test_output_rule_evasions.py` |
 | credential formats | `src/intentshield/credentials.py` | `tests/test_credential_masking.py` |
 | a built-in tool call: a shell command, a file read or write (`--builtin-tools`) | `src/intentshield/dangerous/` (`rules.py`, `paths.py`), with `shell/` for parsing | `tests/test_dangerous_rules.py` |
+| a command that deletes infrastructure or data (`--infra-rules`) | `src/intentshield/dangerous/infra.py` | `tests/test_infra_rules.py` |
+
+The allow list (`src/intentshield/harness/allowlist.py`) is tested in `tests/test_allow_list.py` and the decision log
+(`src/intentshield/harness/decisions.py`) in `tests/test_decision_log.py`; extend those when you change them.
 
 A rule that should ship as data, without a release, is a threat pack instead (`src/intentshield/rule_packs.py`, [guide](docs/guide.md#adaptive-threat-memory-and-threat-packs)).
 

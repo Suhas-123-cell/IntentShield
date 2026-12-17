@@ -29,7 +29,8 @@ uv tool install intentshield-mcp   # or: pipx install intentshield-mcp
 intentshield demo                  # sample calls through the real hook: an allow, an ask, a deny; no settings change, nothing runs
 intentshield install claude        # the hook; or codex, cursor, gemini. MCP calls only: add --builtin-tools for shell, file and web tools (best effort)
                                    # --scope project: this directory only (not Codex)
-                                   # --log-only: record what it would block, blocking nothing (`intentshield log`)
+                                   # --log-only (main only): record what it would block, blocking nothing (`intentshield log`)
+                                   # --infra-rules (main only, with --builtin-tools): also ask before terraform destroy, kubectl delete, DROP TABLE
 intentshield wrap .mcp.json        # the proxy, on the file that lists your MCP servers; `intentshield doctor` names it for each client
 intentshield-mcp-verify --demo --stdio --summary   # optional: the proxy's own check against a bundled demo server
 ```
@@ -126,10 +127,8 @@ These figures come from this repository's own runs on small sets written for it,
   denied (`benchmarks/shell_replay.py`). On a 214-call set, 5 of 110 benign calls asked and none was denied ([appendix][appendix]).
 - **Asks on MCP calls:** a call asks when its address, path or recipient came only from a tool result, until you name it in your prompt.
   On the benchmark tasks the gateway held 0.69 to 2.00 benign calls per case ([Results](#results)).
-- **What an ask looks like.** Only some harnesses show it as a prompt: Claude Code 2.1.85 or later in an interactive session, Cursor
-  for shell commands (with `--builtin-tools`) and Gemini CLI for shell commands (with `install gemini --builtin-tools --gemini-ask`).
-  Everywhere else it is a refusal with the reason: Codex CLI, MCP calls on Cursor and Gemini CLI, and any headless run
-  ([what each harness shows][asks]).
+- **What an ask looks like.** A prompt on Claude Code 2.1.85 or later in an interactive session; a refusal on Codex CLI and in any
+  headless run; on Cursor and Gemini CLI a prompt only for shell commands, with options ([what each harness shows][asks]).
 - **An ask you keep getting:** `intentshield allow` lets a command or file you name pass; never a refused one ([allow list][allow]).
 - **Records:** the hooks keep a decision log (`intentshield log`). A proxy and the gateway keep an audit database
   ([stored locally](#what-is-stored-locally)).
@@ -172,7 +171,7 @@ intentshield uninstall claude; intentshield unwrap .mcp.json      # undo your fi
 uv tool uninstall intentshield-mcp; rm -r ~/.intentshield         # last
 ```
 
-Give `install` the options you used before: running it again without `--builtin-tools` turns those rules off.
+Give `install` the options you used before: running it again without `--builtin-tools`, `--infra-rules` or `--log-only` turns that off.
 
 Coming from an earlier 0.4.x: the changelog has an Upgrading section for [0.4.5][upgrade-045], [0.4.4][upgrade-044] and
 [0.4.3][upgrade-043]. Full steps: [Upgrading and removing][upgrading].

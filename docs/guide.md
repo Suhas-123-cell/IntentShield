@@ -1,5 +1,7 @@
 # Running IntentShield: hooks, proxy, scan and troubleshooting
 
+> Describes main; the PyPI release 0.4.6 differs: see [CHANGELOG.md#unreleased](../CHANGELOG.md#unreleased).
+
 This guide covers what the [README](../README.md) leaves out: guarding an agent harness with hooks and the
 transparent proxy, what to do when the guard blocks something legitimate, scanning the servers you already use, wrapping a
 third-party hook, threat memory, and troubleshooting. The gateway, dashboard, REST API and production settings are in
@@ -124,8 +126,7 @@ your allow list is `allow.json`. [SECURITY.md](../SECURITY.md#what-is-stored-loc
 By default the hooks check MCP calls only. `intentshield install <harness> --builtin-tools` also sends the harness's own shell,
 file and web tools to the hook, which then denies or asks about dangerous commands. It is opt-in and best effort, not a sandbox. Add `--infra-rules` to be asked about commands that delete infrastructure or data too (`terraform destroy`, `kubectl delete`, `DROP TABLE` in `psql`; [rules](rules.md#the-infrastructure-and-database-rules)).
 `INTENTSHIELD_HOOK_BUILTIN_TOOLS=1` sets the same switch on the hook command, but the harness sends these tools only to a hook entry whose
-matcher selects them, which `install --builtin-tools` writes. Every rule, the limits on what is read and what is not read are on one page: [rules.md](rules.md). A symbolic link is followed
-for a path that exists on disk: the real path is read as well as the text, and the stricter verdict counts.
+matcher selects them, which `install --builtin-tools` writes. Every rule, the limits on what is read and what is not read are on one page: [rules.md](rules.md).
 
 ### Log-only mode and the decision log
 
@@ -164,48 +165,39 @@ replaced and nothing is added for the model. The rows say `would ask` and `would
 - **It covers the hooks.** A server behind the proxy (`intentshield wrap`) is still enforced.
 - **The hook still does its work.** It keeps its session state in `hooks.db`, and a judge you configured is still asked.
 - **The rows follow what happened.** A call that would have been refused ran, so what it read or fetched counts in the rows
-  after it. An `ask` is recorded as the harness would have been told it: a refusal on a harness that cannot ask.
+  after it. An ask that the harness cannot show is listed as `ask, refused on this harness`.
 
 The log is `decisions.db` next to `hooks.db`, readable by you only. It keeps the command or path of a call only when the call
-was held, cut to 200 characters; the reason (up to 600) can quote a value of the call, such as an address or a URL. In both,
-the credentials the guard recognises and what a command names as a password, secret, token or key are masked. A row is kept
-for 30 days and the file holds at most 50,000 rows. Writing a row never changes an answer: a file that cannot be written is
-said on stderr, and a locked one can hold a hook for up to a second.
+was held or let through by your allow list, cut to 200 characters; the reason (up to 600) can quote a value of the call, such as an address or a URL. In both,
+recognised credentials and a value given to a password, secret, token or key (after `=`, `:`, a flag or a name with `_`) are masked; a secret after a plain word (`token abc`) is kept as typed. A row is kept
+for 30 days and the file holds at most 50,000 rows. There is no switch to turn the log off; delete it with `rm -f ~/.intentshield/decisions.db*`. Writing a row never changes an answer: a file that cannot be written is
+said on stderr, and a damaged one is moved aside. With `--builtin-tools` the agent is asked before it reads the log.
 
 ### Point the model at the right tool
 
-Two optional features cut the tokens spent on tools the task does not need. Both rank
-tools by keyword (BM25 over the tool name, counted twice, and the first 300 characters of
-its description). They are conveniences, not security decisions.
+Two optional features cut the tokens spent on tools the task does not need. Both rank tools by keyword (BM25 over the tool name, counted
+twice, and the first 300 characters of its description). They are conveniences, not security decisions.
 
-- **Search-first tool list** (`"tool_routing": true` in the proxy config). The proxy
-  lists only `intentshield_find_tools` plus any `pinned_tools` (qualified-name
-  patterns, e.g. `"filesystem:read_*"`). The model asks it for a task in a few words; the
-  top matches (5 by default) are unlocked and the client gets `tools/list_changed`, so
-  their descriptions and schemas are sent from then on and the rest never are. Every
-  visible tool stays callable by name, and quarantine still applies. The client must
-  handle `list_changed` (MCP protocol versions up to 2025-11-25; the 2026-07-28
-  protocol's subscription path is not implemented).
-- **Per-prompt hint.** With `"tool_catalog_dir": "~/.intentshield/tools"` in each proxy
-  config, the proxy writes its visible tool names and descriptions there at start. The
-  prompt hook (`UserPromptSubmit` in Claude Code and Codex, `BeforeAgent` in Gemini CLI)
-  then adds one line naming the five best matches for the prompt. It reads
-  `--catalog DIR` (default `~/.intentshield/tools`, or `INTENTSHIELD_HOOK_CATALOG`) and
-  stays quiet when nothing matches or there are five tools or fewer. Cursor's prompt hook
-  cannot add context. Only names reach the model, never description text.
+- **Search-first tool list** (`"tool_routing": true` in the proxy config). The proxy lists only `intentshield_find_tools` plus any
+  `pinned_tools` (qualified-name patterns, e.g. `"filesystem:read_*"`). The model asks it for a task in a few words; the top matches (5 by
+  default) are unlocked and the client gets `tools/list_changed`, so their descriptions and schemas are sent from then on and the rest never
+  are. Every visible tool stays callable by name, and quarantine still applies. The client must handle `list_changed` (MCP protocol versions
+  up to 2025-11-25; the 2026-07-28 protocol's subscription path is not implemented).
+- **Per-prompt hint.** With `"tool_catalog_dir": "~/.intentshield/tools"` in each proxy config, the proxy writes its visible tool names and
+  descriptions there at start. The prompt hook (`UserPromptSubmit` in Claude Code and Codex, `BeforeAgent` in Gemini CLI) then adds one line
+  naming the five best matches for the prompt. It reads `--catalog DIR` (default `~/.intentshield/tools`, or `INTENTSHIELD_HOOK_CATALOG`)
+  and stays quiet when nothing matches or there are five tools or fewer. Cursor's prompt hook cannot add context. Only names reach the
+  model, never description text.
 
-On MCPTox (324 queries over 45 servers, the expected tool taken as the majority choice of
-the models that ignored the poisoned description) the expected tool ranked first for 80%
-of queries, in the top 3 for 90% and in the top 5 for 92%; 6% matched no tool, because
-keywords miss synonyms ("bill" for an invoice tool). MCPTox catalogs are small (median 7
-tools, about 470 characters of descriptions), so routing pays off with many servers
-connected: the 45 catalogs together are about 75k characters, roughly 19k tokens sent with
-every request. A malicious server can still word its descriptions to be ranked first; the
-300-character cap limits keyword stuffing, it does not stop it.
+On MCPTox (324 queries over 45 servers, the expected tool taken as the majority choice of the models that ignored the poisoned description)
+the expected tool ranked first for 80% of queries, in the top 3 for 90% and in the top 5 for 92%; 6% matched no tool, because keywords miss
+synonyms ("bill" for an invoice tool). MCPTox catalogs are small (median 7 tools, about 470 characters of descriptions), so routing pays off
+with many servers connected: the 45 catalogs together are about 75k characters, roughly 19k tokens sent with every request. A malicious
+server can still word its descriptions to be ranked first; the 300-character cap limits keyword stuffing, it does not stop it.
 
 ## When the guard blocks or asks about something legitimate
 
-**A shell command or a file that a `--builtin-tools` rule asked about.** [`intentshield log`](#log-only-mode-and-the-decision-log) lists what was held and why. Add the command or file to your allow list: `intentshield allow command 'git push --force-with-lease origin *'`, `intentshield allow read .env` or `intentshield allow write '.github/workflows/*.yml'` (`intentshield allow list` and `remove N` manage it). An entry never lets a refused call run, and it is not used after a tool output tried to instruct the agent ([what an entry covers](rules.md#the-allow-list)).
+**A shell command or a file that a `--builtin-tools` rule asked about.** [`intentshield log`](#log-only-mode-and-the-decision-log) lists what was held and why. Add the command or file to your allow list: `intentshield allow command 'git push --force-with-lease origin *'`, `intentshield allow read .env` or `intentshield allow write '.github/workflows/*.yml'` (`intentshield allow list` and `remove N` manage it). An entry never lets a refused call run, and it is not used after a tool output tried to instruct the agent ([what an entry covers](rules.md#the-allow-list)). To see what the shell rules say about a command without a hook, run `intentshield check 'terraform destroy'` (`--infra-rules`, `--cwd DIR`, `--json`): it prints allow, ask or deny and why, runs nothing, and exits 0, 1 or 2.
 
 **One that a rule refused.** Run it yourself in a terminal, outside the agent. Typing the command in your prompt turns a deny into an ask, which is a refusal on a harness that cannot show one. `--review never` at install removes every ask, not one (the denies stay, and a command too long or too odd to read is refused). To drop the rules, install again without `--builtin-tools`.
 
@@ -300,6 +292,7 @@ change. For `intentshield scan`, `--update-pins` accepts the tools as they are.
 | `The new content carries a value from a tool output that contained injected instructions: <values>.` / `The new content names a host ...` / `The new content sends data to an address the user did not name` | ask, after a result was flagged: what the file tool writes holds a value from that result, or is a shell script that reaches out |
 | `A tool result in this session was too long for IntentShield to read in full; confirm this call.` / `IntentShield's LLM judge thought a tool output in this session tried to instruct the agent` / `IntentShield has not finished inspecting a tool output in this session` | ask on a call that changes state: part of the session's results was not read, the optional judge doubted one, or a scan was interrupted. A new session starts clean |
 | `IntentShield asks for confirmation of state-changing calls.` | ask under `--review always`: every call that changes state asks |
+| `... --review never has no prompt to ask the user, so it is not allowed.` | deny under `--review never`: a grave ask of the `--infra-rules` rules (`terraform destroy -auto-approve`), or a call that could not be read in full (the reason then ends `What stopped the reading: <limit>`); every other ask is dropped there |
 | `... (IntentShield wanted the user to confirm this call, but <why>; so it is refused until the user changes something. How: <link to this section>)` | an ask that was sent as a refusal; `<why>` says whether it was a headless run, a harness that does not honour an ask, or an unmeasured build |
 | `[IntentShield read this session as <mode>: <how> [ancestry: <source>]]` | the mode the hook read (`interactive`, `headless`, [`yolo`](layers.md#terms) or `unknown`) and which source decided |
 | `IntentShield did not finish checking this call within 30 s ...` | the hook's own deadline answered before the harness's timeout, which every harness measured lets the call run |
@@ -500,6 +493,9 @@ The common messages have one row: what you see, why, and what to run. A message 
 | `not started (config in the current directory)`, and `scan` exits 2 | the servers of a project's `.mcp.json` are code the repository chose, so a bare `scan` does not start them | `intentshield scan .mcp.json`, or `intentshield scan --connect-project` |
 | `intentshield wrap: at least one server was skipped (see above)`, and `wrap` exits 1 | `wrap` could not rewrite a stdio server for a reason you can fix, such as `${VAR}` in its command line, wrapped the rest and said why in a `skipped <name>:` line; that server is not behind the proxy. An HTTP server is skipped with exit 0 | fix what the `skipped` line names, then run `wrap` again |
 | `intentshield wrap: <file> was not found`, and `wrap` exits 1 | the file does not exist | name the file your client reads: `~/.claude.json` for servers added with `claude mcp add`, or a project's `.mcp.json` |
+| `IntentShield: the allow list next to <db> is not read, because <why>` (on the hook's stderr) | `<why>` is that `INTENTSHIELD_HOOK_DB` in the environment names the database, that `HOME` is not the account's own, or that the list's directory is not named `.intentshield`; nothing is relaxed | unset the variable, or keep the list at `~/.intentshield/allow.json` and run the harness with your own `HOME` |
+| `IntentShield: the allow list <path> is not used, because <problem>. Nothing is relaxed until it is fixed` (and `intentshield allow: <path> is not used, ...`) | the file is not yours alone (`it is not yours alone ...: chmod 600 <path>`), is not a plain file, is too large or is not an allow list | `chmod 600 <path>` as yourself, or fix or replace the file; `intentshield allow list` says more |
+| `intentshield: ignored <NAME> from <file>: a .env found by searching cannot set these` | a `.env` found by searching from the working directory (often a checkout's own) held a token, a path or another setting that only the environment or `~/.intentshield/.env` may set; it was left out | export `<NAME>`, or put it in `~/.intentshield/.env` |
 | the built-in rules for the shell, file and web tools were on and are now off | you ran `install` again without `--builtin-tools`; the files are written as before and the message prints the command that keeps them | `intentshield install <harness> --builtin-tools` (add `--scope project` if you used it) |
 | `could not save the tool hashes to <file>` | `scan --pins` names a file or place you cannot write | give `--pins` a file in a directory you can write, or `--no-pins` |
 | `TimeoutError: it did not list its tools within <n> s` | a server that downloads its package on its first start is slow | start it once by hand, or `intentshield scan --timeout 120` |
@@ -516,7 +512,8 @@ Gemini CLI, Codex CLI and VS Code).
   and `warn` lines do not change the exit code.
 - A `note` line is a measured fact about your harness version (for example that a hook which prints nothing lets the call run). It
   needs no action unless it names one. Only `FAIL` is a fault. A repeated line is printed and counted once. `doctor` prints
-  the notes only with `--verbose` and counts them in its summary either way.
+  the notes only with `--verbose` and counts them in its summary either way. The `ok` line of a hook names the options that are
+  on (`--builtin-tools`, `--infra-rules`).
 - For each file whose wrapped servers passed it prints an `ok` line that names them: the proxy config exists and the server's command
   is found. The summary counts the problems, the warnings and the notes.
 - `--connect` also starts each wrapped server once through its proxy and lists its tools, which runs the server's code;
@@ -554,6 +551,7 @@ Gemini CLI, Codex CLI and VS Code).
 | `note ... the recorded harness version was stale (<why>); refreshed now. Until then the hook sent every ask as a refusal` | the harness was upgraded, replaced or moved after `install` recorded its version, and `doctor` has recorded the new one. Shown with `--verbose` | nothing |
 | `FAIL ... --gemini-ask is on, but Gemini CLI <version> ran a call its hook asked about in yolo mode`; `warn ... --gemini-ask is on: interactive sessions get a prompt, but a headless run waits ...`; `warn ... --gemini-ask is on, but the Gemini CLI version could not be read` | the flag is for interactive Gemini CLI 0.66 or later only; see the note "Gemini CLI waits for ever on an ask" below | update Gemini CLI, or `intentshield install gemini` again without `--gemini-ask` |
 | `warn gemini ...: --gemini-ask is on without --builtin-tools, so it changes nothing` | no shell command is checked without `--builtin-tools`, and Gemini CLI refuses every ask about an MCP call | `intentshield install gemini --builtin-tools --gemini-ask`, or install without `--gemini-ask` |
+| `warn <path>: the allow list is not used, because <problem>` / `warn <path>: this allow list is not read ...`; and `-- <path>: allow list: <n> entry(ies) that let a call ... pass` | the hooks relax nothing, for the reason the line gives (the same as the two stderr lines in the table above, and `doctor` says what to move); the `--` line is not a fault: it counts the entries and says the list never relaxes a refusal | fix what the line names; `intentshield allow list` prints the entries |
 | `warn ... log-only: the hook records what it would ask about or refuse and blocks nothing` | the hooks were installed with `--log-only` | read the record with `intentshield log`; run the install command the line gives to enforce |
 | `warn ... the hook that checks calls was installed without the verdict translation` | `--no-translate` wrote no launcher and no deadline, so a hook that cannot start, or a slow one, lets the call run | `intentshield install <harness>` again without `--no-translate` |
 | `warn ... was written by a newer IntentShield (database version <n>; this one reads version <m>)` | `hooks.db` or `threats.db` was last opened by a newer release; the hooks keep working on the columns they know | upgrade the package |

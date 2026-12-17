@@ -231,11 +231,13 @@ def test_the_readme_opens_with_what_the_tool_does_and_for_whom_and_reaches_the_f
 def test_the_readme_says_where_an_ask_is_a_prompt_and_where_it_is_a_refusal_and_the_measured_builds():
     flat = " ".join(READ("README.md").split())
     daily = flat.split("## In daily use")[1].split("## Documentation")[0]
-    assert "Only some harnesses show it as a prompt" in daily
-    for named in ("Claude Code 2.1.85 or later in an interactive session", "Cursor for shell commands",
-                  "`install gemini --builtin-tools --gemini-ask`",
-                  "Codex CLI, MCP calls on Cursor and Gemini CLI, and any headless run"):
+    for named in ("A prompt on Claude Code 2.1.85 or later in an interactive session",
+                  "a refusal on Codex CLI and in any headless run", "on Cursor and Gemini CLI a prompt only for shell commands"):
         assert named in daily, named
+    guide = " ".join(READ("docs/guide.md").split())   # the table of what each harness shows has the rest, which the README links
+    for named in ("| Gemini CLI | by default a refusal; a prompt only with `install gemini --builtin-tools --gemini-ask`",
+                  "Claude Code 2.1.85"):
+        assert named in guide, named
     assert "`install gemini --gemini-ask`" not in flat, "--gemini-ask guards no shell command without --builtin-tools"
     assert "--builtin-tools for shell, file and web tools" in flat.split("## Quick start")[1].split("What you should see")[0]
     assert "Claude Code 2.0.41 to 2.1.316, Codex CLI 0.131.0 to 0.166.0 and Gemini CLI 0.24.5 to 0.66.0" in flat

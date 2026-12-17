@@ -132,3 +132,62 @@ def test_with_unreleased_empty_the_note_and_every_inline_mark_are_errors():
     assert _readme_problems("# T\n\nText.\n", "\n") == []
     assert len(_readme_problems("# T\n\n" + note, "\n")) == 1
     assert len(_readme_problems("# T\n\nA feature (on main, after 0.4.3).\n", "\n")) == 1
+
+
+# One example for each weaker verdict that the Upgrading list shows as a command: the text the changelog prints, and a command
+# that 0.4.6 asked about or denied and the tree allows (checked once against `git archive v0.4.6 src`).
+WEAKER_THAN_0_4_6 = (
+    ("cat > deploy.sh <<'EOF'", "cat > deploy.sh <<'EOF'\nrm -rf /\nEOF"),
+    ('echo "\\$(...)"', 'echo "\\$(rm -rf /)"'),
+    ("`ls ~/.ssh/id_rsa | xargs cat`", "`ls ~/.ssh/id_rsa | xargs cat`"),
+    ("echo build | while read d; do rm -rf $d; done", "echo build | while read d; do rm -rf $d; done"),
+)
+
+
+def test_each_weaker_verdict_the_upgrading_list_shows_as_a_command_is_allowed_by_the_tree():
+    from intentshield.dangerous import assess_shell
+
+    upgrading = _unreleased().split("\n### Upgrading from 0.4.6\n")[1].split("\n### ")[0]
+    for shown, command in WEAKER_THAN_0_4_6:
+        assert shown in upgrading, shown
+        assert assess_shell(command, cwd=str(ROOT)) is None, command
+
+
+# One line at the top of each page that describes main, for a reader whose package is the release on PyPI. It is there while the
+# README still has its note, and a release removes the note and these lines together.
+BANNER_PAGES = ("docs/guide.md", "docs/rules.md", "docs/gateway.md")
+BANNER = re.compile(
+    r"^> Describes main; the PyPI release (\d+\.\d+\.\d+) differs: "
+    r"see \[CHANGELOG\.md#unreleased\]\(\.\./CHANGELOG\.md#unreleased\)\.$", re.M)
+
+
+def _banner_versions(name: str) -> list[str]:
+    return BANNER.findall((ROOT / name).read_text(encoding="utf-8"))
+
+
+def test_the_pages_that_describe_main_carry_the_banner_while_the_readme_has_its_note():
+    note = PYPI_NOTE.search((ROOT / "README.md").read_text(encoding="utf-8"))
+    for name in BANNER_PAGES:
+        found = _banner_versions(name)
+        if note:
+            assert found == [note.group(0).removeprefix("PyPI has ")], f"{name} needs one banner naming the README's version"
+        else:
+            assert not found, f"{name} still has the banner, but the README note is gone"
+
+
+def test_the_banner_is_the_first_text_after_the_title_and_the_bug_template_asks_how_it_was_installed():
+    for name in BANNER_PAGES:
+        lines = (ROOT / name).read_text(encoding="utf-8").splitlines()
+        if _banner_versions(name):
+            assert lines[0].startswith("# ") and lines[1] == "" and BANNER.match(lines[2]), name
+    template = (ROOT / ".github" / "ISSUE_TEMPLATE" / "bug_report.md").read_text(encoding="utf-8")
+    assert "how you installed it (PyPI, or git" in template
+
+
+def test_dependabot_watches_the_actions_monthly_with_a_small_limit():
+    """PyYAML is not a dependency, so the file is read by lines. The Python dependencies are left out: an update that does not
+    also rewrite ``uv.lock`` fails the ``--frozen`` install of every job."""
+    text = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+    assert re.findall(r"package-ecosystem: (\S+)", text) == ["github-actions"]
+    assert re.findall(r"interval: (\S+)", text) == ["monthly"]
+    assert all(int(n) <= 5 for n in re.findall(r"open-pull-requests-limit: (\d+)", text))
