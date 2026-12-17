@@ -233,7 +233,7 @@ def main(argv: list[str] | None = None) -> None:
         guard.from_harness = translation.harness_running(args.harness)
         reply = handle(args.harness, event, guard)
         decisions.record(log, args.harness, event, reply, enforced=not args.log_only, flagged=guard.last_result,
-                         builtin_tools=args.builtin_tools, relaxed=guard.last_relaxed)
+                         builtin_tools=args.builtin_tools, relaxed=guard.last_relaxed, ask_refused=guard.last_ask_refused)
         if args.log_only:  # nothing is answered, so nothing is said about settings that loosen an answer either
             reply = decisions.silent(args.harness, event)
         else:

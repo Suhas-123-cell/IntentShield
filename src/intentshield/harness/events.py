@@ -340,7 +340,7 @@ def _claude_reply(harness: str, session: str, tool: str, event: dict[str, Any], 
     decision, refused_ask, note = v.decision, False, ""
     if decision == "ask":
         decision, why = _ask_as(guard, harness, _kind_of(tool))
-        refused_ask = decision == "deny"
+        refused_ask = guard.last_ask_refused = decision == "deny"
         if refused_ask and why:  # the translation turned the ask into a refusal: say what was wanted and why
             v.reason = translation.ask_refusal(v.reason, why)
         note = _mode_note(guard, harness, why, not refused_ask)
@@ -514,6 +514,7 @@ def _gemini_decision(session: str, v: Verdict, guard: HarnessGuard, kind: str = 
     so by default an ask is a refusal; with --gemini-ask it is sent as an ask, and the user sees why."""
     asked, why = ("ask", "") if v.decision != "ask" else _ask_as(guard, "gemini", kind)
     note = _mode_note(guard, "gemini", why, asked == "ask") if v.decision == "ask" else ""
+    guard.last_ask_refused = v.decision == "ask" and asked == "deny"
     if v.decision == "ask" and asked == "deny" and why:
         v.reason = translation.ask_refusal(v.reason, why)
     v.reason += note

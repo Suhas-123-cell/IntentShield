@@ -85,6 +85,7 @@ class HarnessGuard(SessionStore):
         # The user's allow list (``allowlist``): an ask of the text rules it covers is dropped (``_relaxed``). None: no list.
         self.allow = allow
         self.last_relaxed: tuple[str, str] | None = None  # (the entry, the rules' reason) of the ask this call was spared
+        self.last_ask_refused = False  # the call's ask was answered as a refusal, because this harness cannot ask
         self.builtin_tools = builtin_tools  # also guard the harness's own shell, file and web tools
         # With ``builtin_tools``: also the opt-in rules for infrastructure and database commands (``dangerous.infra``).
         self.infra_rules = infra_rules and builtin_tools
