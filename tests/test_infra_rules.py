@@ -478,6 +478,80 @@ def test_many_here_documents_on_one_line_are_read_in_linear_time():
     assert time.monotonic() - started < limit(15)
 
 
+# --- what a fourth panel found -------------------------------------------------------------------------------------------------
+
+FOURTH = [
+    # a WHERE that picks every row, and SQL Server's DELETE with no FROM
+    ("psql -c 'DELETE FROM t WHERE 1=1'", "ask"), ("psql -c 'delete from t where true'", "ask"),
+    ("mysql -e 'DELETE FROM t WHERE 1'", "ask"), ("psql -c 'DELETE FROM t WHERE id=id'", "ask"),
+    ("psql -c \"DELETE FROM t WHERE 'a'='a'\"", "ask"), ("psql -c 'update t set a=1 where true'", "ask"),
+    ("psql -c 'UPDATE t SET a=1 WHERE (1=1)'", "ask"), ("psql -c 'DELETE FROM t WHERE true RETURNING id'", "ask"),
+    ("sqlcmd -Q 'DELETE t'", "ask"), ("psql -c 'DELETE FROM t WHERE 1=1 AND id=5'", ""),
+    ("psql -c 'DELETE FROM t WHERE id IN (SELECT id FROM u WHERE 1=1)'", ""), ("psql -c 'DELETE FROM t WHERE id = 1'", ""),
+    ("psql -c 'DELETE FROM t WHERE 1=10'", ""), ("psql -c 'DELETE FROM t WHERE a = b'", ""),
+    ("psql -c 'SELECT * FROM t WHERE 1=1'", ""),
+    # keys, secrets, containers by a listing, backups and MinIO
+    ("aws kms schedule-key-deletion --key-id k --pending-window-in-days 7", "ask"), ("aws kms disable-key --key-id k", "ask"),
+    ("aws kms describe-key --key-id k", ""), ("aws kms enable-key --key-id k", ""),
+    ("aws secretsmanager delete-secret --secret-id s --force-delete-without-recovery", "grave"),
+    ("aws secretsmanager delete-secret --secret-id s", "ask"), ("docker rm -f $(docker ps -aq)", "ask"),
+    ("docker rm --force `docker ps -aq`", "ask"), ("docker rm -f web", ""), ("docker rm $(docker ps -aq)", ""),
+    ("restic forget --prune --keep-last 3", "ask"), ("restic forget --keep-last 3", "ask"),
+    ("restic forget --dry-run --keep-last 3", ""), ("restic snapshots", ""), ("restic backup ~/work", ""),
+    ("borg delete repo::arch", "ask"), ("borg prune --keep-daily 7 repo", "ask"), ("borg prune -n --keep-daily 7 repo", ""),
+    ("borg create repo::a ~/w", ""), ("mc rm --recursive --force minio/bucket", "ask"), ("mc rm minio/bucket/file", ""),
+    ("mc rb --force minio/bucket", "ask"), ("mc ls minio", ""), ("mc", ""),
+    # more remote shells, from the table the other rules use
+    ("tsh ssh host psql app <<EOF\nDROP TABLE t;\nEOF", "grave"), ("rexec host psql app <<EOF\nDROP TABLE t;\nEOF", "grave"),
+]
+
+
+@pytest.mark.parametrize("command, expected", FOURTH)
+def test_what_the_fourth_panel_found_is_read(command, expected):
+    assert verdict(command) == expected, command
+
+
+@pytest.mark.parametrize("command, says, not_says", [
+    ("gsutil rm gs://b/f", "gsutil rm deletes", "copies local files"),
+    ("aws s3 sync ./dist s3://bucket --delete", "deletes what is at the destination", "uploads local files"),
+    ("docker-compose down -v", "docker-compose down --volumes", "compose compose"),
+    ("docker compose down --volumes", "docker compose down --volumes", "compose compose"),
+    ("psql -c 'DELETE FROM t WHERE 1=1'", "a WHERE that is always true", "has no WHERE"),
+    ("psql -c 'DELETE FROM t'", "has no WHERE", "always true"),
+])
+def test_the_reason_names_the_deletion(command, says, not_says):
+    hit = dangerous.assess_shell(command, cwd="/w/p", infra_rules=True)
+    assert hit is not None and says in hit.reason and not_says not in hit.reason, hit
+
+
+def test_an_upload_with_no_deletion_keeps_the_upload_reason_and_its_trigger():
+    hit = dangerous.assess_shell("aws s3 sync ./dist s3://bucket", cwd="/w/p", infra_rules=True)
+    assert hit is not None and "uploads local files" in hit.reason and hit.trigger
+
+
+@pytest.mark.parametrize("sql, dialect, expected", [
+    ("SELECT 1; --x DROP TABLE t", "", "grave"),       # MySQL starts no comment at ``--x``: read every way, the stricter counts
+    ("SELECT 1; --x DROP TABLE t", "postgres", ""),
+    ("SELECT 1; -- x DROP TABLE t", "", ""),
+    ("SELECT 1; #x DROP TABLE t", "postgres", "grave"),  # ``#`` is no comment for Postgres
+    ("SELECT 1; #x DROP TABLE t", "mysql", ""),
+    ("CREATE RULE r AS ON DELETE TO t DO ALSO SELECT x FROM y", "", ""),   # the event of a rule, no statement
+    ("CREATE TRIGGER g AFTER INSERT OR DELETE ON t FOR EACH ROW EXECUTE FUNCTION f()", "", ""),
+])
+def test_sql_read_by_dialect_and_the_events_of_rules_and_triggers(sql, dialect, expected):
+    hit = dangerous.assess_sql(sql, "the sql argument", dialect)
+    assert ("" if hit is None else "grave" if hit.grave else hit.decision) == expected, sql
+
+
+def test_every_program_the_pack_reads_is_named_in_the_rules_page():
+    """A handler that the page does not name is a rule nobody can look up."""
+    page = (Path(__file__).resolve().parents[1] / "docs" / "rules.md").read_text(encoding="utf-8")
+    section = page[page.index("## The infrastructure and database rules"):]
+    section = section[:section.index("\n## ", 10)]
+    programs = sorted(set(infra._HANDLERS) | set(infra._SQL_PROGRAMS))
+    assert [name for name in programs if f"`{name}" not in section and f" {name}" not in section] == []
+
+
 # --- SQL -----------------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("sql, bare", [

@@ -26,6 +26,7 @@ from contextvars import ContextVar
 
 from intentshield.shell.heredocs import find_heredocs
 
+from . import parsing as _parsing
 from .core import ASK, Hit, _bin, _Stage
 
 # Set by ``assess_shell`` for the call being read: whether these rules run at all.
@@ -76,7 +77,8 @@ def line_variables(assigns: list[str]) -> Iterator[None]:
         _LINE_HOSTS.reset(token)
 
 
-REMOTE_SHELLS = frozenset({"ssh", "autossh", "slogin", "mosh", "rsh", "plink"})
+# ``gcloud`` is left out: it is a program of this pack, and ``gcloud compute ssh --command`` is not read
+REMOTE_SHELLS = frozenset({"ssh"}) | (_parsing.REMOTE_SHELLS - {"gcloud"})
 
 
 def fed_to_remote_shell(text: str) -> bool:
@@ -365,7 +367,11 @@ def _docker(name: str, args: list[str]) -> Hit | None:
     words = _words(args, _DOCKER_VALUED)
     compose = words if name.endswith("-compose") else words[1:] if words[:1] == ["compose"] else []
     if compose[:1] == ["down"] and (_flag(args, "--volumes") or _letter(args, "v")):
-        return _ask(f"{name} compose down --volumes deletes the volumes of the project, and the data in them.")
+        program = name if name.endswith("-compose") else f"{name} compose"
+        return _ask(f"{program} down --volumes deletes the volumes of the project, and the data in them.")
+    if words[:1] == ["rm"] and (_flag(args, "--force") or _letter(args, "f")) and any("$(" in a or "`" in a for a in args):
+        return _ask(f"{name} rm --force removes every container that the listing in it names, running ones too; what was "
+                    "written inside them is lost.")
     if words[:2] == ["system", "prune"]:
         extra = " and, with --volumes, every volume no container uses" if _flag(args, "--volumes") else ""
         return _ask(f"{name} system prune deletes every stopped container{extra}; what was written inside them is lost.")
@@ -381,6 +387,9 @@ def _docker(name: str, args: list[str]) -> Hit | None:
 _AWS_VALUED = frozenset({"--profile", "--region", "--endpoint-url", "--output", "--query", "--color", "--ca-bundle",
                          "--cli-read-timeout", "--cli-connect-timeout", "--cli-binary-format"})
 _AWS_VERBS = ("delete-", "terminate-", "purge-", "destroy-")
+# Calls that take a key away without the word delete in front: after the waiting time, what the key encrypted cannot be read.
+_AWS_KEY_CALLS = {"schedule-key-deletion": "schedules the deletion of a key; what it encrypted cannot be read once it is gone",
+                  "disable-key": "disables a key; what it encrypted cannot be read while it is off"}
 # Deletes of a whole store or environment, which the aws command line carries out without a question.
 _AWS_WHOLE = frozenset({("cloudformation", "delete-stack"), ("dynamodb", "delete-table"), ("eks", "delete-cluster")})
 _WHOLE_BUCKET = re.compile(r"(?:s3|gs)://[^/*\s]+(?:/[*/]{0,8})?")
@@ -409,9 +418,14 @@ def _aws(name: str, args: list[str]) -> Hit | None:
                     f"{' (every one under the prefix)' if _flag(args, '--recursive') else ''}.")
     if service == "s3" and verb == "sync" and _flag(args, "--delete"):
         return _ask("aws s3 sync --delete deletes what is at the destination and not at the source.")
+    if service == "kms" and verb in _AWS_KEY_CALLS:
+        return _ask(f"aws kms {verb} {_AWS_KEY_CALLS[verb]}.")
     found = next((w for w in words[1:3] if w.startswith(_AWS_VERBS)), "")
     if not found:
         return None
+    if service == "secretsmanager" and found == "delete-secret" and _flag(args, "--force-delete-without-recovery"):
+        return _grave("aws secretsmanager delete-secret --force-delete-without-recovery deletes the secret at once, with no "
+                      "time in which it can be restored.")
     if service == "rds" and found in ("delete-db-instance", "delete-db-cluster") and _flag(args, "--skip-final-snapshot"):
         return _grave(f"aws rds {found} --skip-final-snapshot deletes the database and keeps no last copy of it.")
     if (service, found) in _AWS_WHOLE:
@@ -708,6 +722,20 @@ _SQL_DELETE = re.compile(r"(?<!\bON )(?<!\bOR )\bDELETE\s+(?:(?!ON\b|OR\b|FROM\b
 _SQL_UPDATE = re.compile(r"(?<!\bON )(?<!\bOR )(?<!\bFOR )(?<!\bKEY )\bUPDATE (?!SET\b|ON\b|OF\b|OR\b)"
                          r"(?:(?!SET\b)\S{1,200} ){1,12}SET\b", re.I)
 _SQL_WHERE = re.compile(r"\bWHERE\b", re.I)
+# A WHERE that picks every row: ``WHERE 1=1``, ``WHERE true``, ``WHERE 1``, ``WHERE 'a'='a'`` (strings are emptied here),
+# ``WHERE id = id``, with nothing else in the condition. Read on a statement whose blanks are single spaces.
+_SQL_EVERY_ROW = re.compile(r"WHERE \(? ?(?:TRUE|1 ?= ?1|1|'' ?= ?''|(\w{1,60}) ?= ?\1) ?\)? ?(?:$|RETURNING\b|LIMIT\b|ORDER\b)",
+                            re.I)
+# SQL Server takes ``DELETE t`` with no FROM
+_SQL_DELETE_BARE = re.compile(r"^DELETE (?!FROM\b)[\w.\[\]\"`]{1,120}$", re.I)
+
+
+def _every_row(statement: str) -> str:
+    """Why a DELETE or UPDATE ``statement`` reaches every row: "no" WHERE, or one that is always true ("true"); else ""."""
+    where = _SQL_WHERE.search(statement)
+    if where is None:
+        return "no"
+    return "true" if _SQL_EVERY_ROW.match(statement, where.start()) else ""
 
 
 def _statement(text: str) -> str:
@@ -727,10 +755,11 @@ def _one_sql_hit(bare: str, client: str, where: str) -> Hit | None:
             softer = softer or _ask(f"{client} is given `{shown}`, which drops or empties a database object.")
         elif softer is None and _SQL_DROP.search(statement):
             softer = _ask(f"{client} is given `{_statement(statement)}`, which drops part of a database.")
-        elif softer is None and not _SQL_WHERE.search(statement) and (
-                _SQL_DELETE.search(statement) or _SQL_UPDATE.search(statement)):
-            softer = _ask(f"{client} is given `{_statement(statement)}`, which has no WHERE and so changes or deletes every "
-                          "row of the table.")
+        elif softer is None and (every := _every_row(statement)) and (
+                _SQL_DELETE.search(statement) or _SQL_UPDATE.search(statement) or _SQL_DELETE_BARE.match(statement)):
+            how = "has no WHERE" if every == "no" else "has a WHERE that is always true"
+            softer = _ask(f"{client} is given `{_statement(statement)}`, which {how} and so changes or deletes every row of "
+                          "the table.")
     return softer
 
 
@@ -937,9 +966,31 @@ def _migration(name: str, args: list[str]) -> Hit | None:
     return None
 
 
+def _backup(name: str, args: list[str]) -> Hit | None:
+    """Backup and object-store programs: ``restic forget``, ``borg delete`` and ``borg prune``, MinIO's ``mc rm --recursive`` and
+    ``mc rb``. A run that only reports (``--dry-run``, ``-n``) is not asked about."""
+    if _helps(args) or _dry(args) or (name != "mc" and _letter(args, "n")):
+        return None
+    words = _words(args, frozenset({"-r", "--repo", "--repository-file", "-p", "--password-file", "--config-dir", "-C", "--rsh",
+                                    "--tag", "--host", "--path", "--keep-last", "--keep-daily", "--keep-weekly",
+                                    "--keep-monthly", "--keep-within", "--older-than", "--newer-than"}))
+    verb = words[0] if words else ""
+    if name == "restic" and verb == "forget":
+        extra = " and, with --prune, deletes their data" if _flag(args, "--prune") else ""
+        return _ask(f"restic forget removes snapshots from the backup{extra}.")
+    if name in ("borg", "borgmatic") and verb in ("delete", "prune"):
+        return _ask(f"{name} {verb} deletes archives of the backup.")
+    if name == "mc" and verb == "rb":
+        return _ask("mc rb deletes a bucket" + (" and every object in it." if _flag(args, "--force") else "."))
+    if name == "mc" and verb == "rm" and (_flag(args, "--recursive") or _letter(args, "r")):
+        return _ask("mc rm --recursive deletes every object under the path it names.")
+    return None
+
+
 # --- one command --------------------------------------------------------------------------------------------------------------
 
 _HANDLERS = {
+    **dict.fromkeys(("restic", "borg", "borgmatic", "mc"), _backup),
     **dict.fromkeys(("terraform", "tofu", "terragrunt"), _terraform), "pulumi": _pulumi, "cdk": _cdk, "cdktf": _cdk,
     "kubectl": _kubectl, "oc": _kubectl, "helm": _helm,
     **dict.fromkeys(("docker", "podman", "nerdctl", "docker-compose", "podman-compose"), _docker),
@@ -1028,7 +1079,7 @@ def stage_hits(stage: _Stage, fed: Iterable[str] = ()) -> list[Hit]:
     return [hit] if hit else []
 
 
-_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "ash"})
+_SHELLS = _parsing._SHELLS
 
 
 def _opening(line: str) -> tuple[list[str], str, list[str], bool, bool]:
