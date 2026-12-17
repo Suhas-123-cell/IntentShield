@@ -378,14 +378,14 @@ give; CI uses `uv sync --group dev --frozen` and has none of those variables set
 Expect every test to pass. Measured on 2026-12-17 on the working tree after release 0.4.6, on macOS with Python 3.14.8, in a run
 detached from the terminal.
 
-`pytest --collect-only` lists 20518 test cases in that tree, which on macOS is the 20513 that passed and the 5
-that skipped. The cases come from 2538 test functions: a parametrised function is collected once for each set of arguments, so the
+`pytest --collect-only` lists 20519 test cases in that tree, which on macOS is the 20514 that passed and the 5
+that skipped. The cases come from 2539 test functions: a parametrised function is collected once for each set of arguments, so the
 larger figure counts cases. Count the functions with `pytest --collect-only -q | grep '::' | sed 's/\[.*//' | sort -u | wc -l`.
 
 | platform | result |
 |---|---|
-| macOS, Python 3.14.8 (2026-12-17) | 20513 passed, 5 skipped |
-| Linux container (Debian bookworm), Python 3.14 (2026-12-17) | 20506 passed, 11 skipped |
+| macOS, Python 3.14.8 (2026-12-17) | 20514 passed, 5 skipped |
+| Linux container (Debian bookworm), Python 3.14 (2026-12-17) | 20507 passed, 11 skipped |
 | Linux container, Python 3.11, with `--cov` (93.3% covered; the floor is 85%) (the 0.4.6 tree, 2026-11-19) | 19102 passed, 11 skipped |
 
 The Python 3.11 row is from the run of 2026-11-19 on the tree of release 0.4.6, which had 19113 test cases.
@@ -451,7 +451,7 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_mcp_guardrail.py`, `test_lenient_reads.py` | description and output scanners, quarantine, rug pull, output taint, argument provenance, self-disclosure redaction, lenient reads |
 | `test_mcp_proxy_schema_quarantine.py`, `test_mcp_proxy_regressions.py` | proxy regressions: washed values, unscanned schema text, taint that matched only exact strings, error and transparent-mode results, cache TTL, limits |
 | `test_mcp_proxy_trusted_tools.py` | a tool whose description only names a secret file can be trusted by name and is not taught to the threat memory as an attack |
-| `test_api_models_route.py` | `GET /api/models` needs the agent or control token when an agent token is set and stays open without one; the API reports the package version and answers only a Host header that names this machine, with nothing after the name but a numeric port |
+| `test_api_models_route.py` | `GET /api/models` needs the agent or control token when an agent token is set and stays open without one; the API reports the package version and answers only a Host header that names this machine (a numeric port may follow); a Host that cannot be parsed is refused, not an error |
 | `test_provenance.py` | a recipient, URL, account or path the user never gave needs review on any side-effecting call, flagged output or not |
 | `test_api_env_file_loading.py`, `test_proxy_runtime_control_plane.py`, `test_proxy_unread_tool_view_and_pins.py` | which `.env` files may configure the app; the runtime and control plane; pins and unread tools |
 | `test_dos_limits.py` | inputs a hostile server or page controls that made a rule or a parser slow, and the caps that bound a session's state |
