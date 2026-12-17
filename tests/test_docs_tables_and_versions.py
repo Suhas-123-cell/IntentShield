@@ -228,9 +228,9 @@ def test_the_page_on_other_tools_is_linked_from_both_front_pages():
 def test_the_page_on_other_tools_is_dated_short_and_makes_no_ranking_or_count_claims():
     flat = " ".join(ALTERNATIVES.split())
     assert "as read on the projects' public pages on 2026-12-16" in flat
-    assert "and on 2026-12-17 for Doberman, ai-guardian and Prempti" in flat
+    assert "and on 2026-12-17 for Doberman, ai-guardian and Prempti, for Belay and for how dcg allows a command and fails" in flat
     assert "their own pages are the authority" in flat
-    assert len(ALTERNATIVES.split()) <= 1200, len(ALTERNATIVES.split())
+    assert len(ALTERNATIVES.split()) <= 1350, len(ALTERNATIVES.split())   # 1200 before Belay was added
     assert not re.search(r"\bstars?\b|\bforks\b|\bcommits\b|\u2605", flat, re.I)
     assert not re.search(r"\b(best|fastest|leading|number one|#1)\b", flat.replace("It does not pick an overall best.", ""), re.I)
 
@@ -238,7 +238,7 @@ def test_the_page_on_other_tools_is_dated_short_and_makes_no_ranking_or_count_cl
 def test_the_page_on_other_tools_names_each_project_by_its_address_and_marks_each_capability_ahead_level_or_behind():
     for address in ("kenryu42/cc-safety-net", "Dicklesworthstone/destructive_command_guard", "snyk/agent-scan",
                     "IBM/mcp-context-forge", "lasso-security/mcp-gateway", "cisco-ai-defense/mcp-scanner",
-                    "invariantlabs-ai/invariant-gateway", "TracineHQ/guard", "fu351/doberman-core"):
+                    "invariantlabs-ai/invariant-gateway", "TracineHQ/guard", "fu351/doberman-core", "SECBLOK/belay"):
         assert f"https://github.com/{address})" in ALTERNATIVES, address
     for address in ("https://pypi.org/project/ai-guardian/)", "https://prempti.falco.org/)"):
         assert address in ALTERNATIVES, address
