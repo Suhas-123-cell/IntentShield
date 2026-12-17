@@ -26,7 +26,7 @@ Something not working? See [Troubleshooting](#troubleshooting). Every rule for s
 | check a harness's own shell, file and web tools too | [Built-in tools](#built-in-tools-and-the-dangerous-command-rules), with every rule in [rules.md](rules.md) |
 | see what the guard would block in your own work before it blocks anything, or read what it decided | [Log-only mode and the decision log](#log-only-mode-and-the-decision-log) |
 | cut the tokens spent on tool descriptions | [Point the model at the right tool](#point-the-model-at-the-right-tool) |
-| understand a refusal or a prompt, or stop a false positive | [When the guard blocks or asks about something legitimate](#when-the-guard-blocks-or-asks-about-something-legitimate) |
+| understand a refusal or a prompt, stop a false positive, or allow a command the rules ask about | [When the guard blocks or asks about something legitimate](#when-the-guard-blocks-or-asks-about-something-legitimate) |
 | run another guard's hook with a deadline and a fail-closed launcher | [Wrapping a third-party hook](#wrapping-a-third-party-hook) |
 | check the MCP servers you already use | [Scan the servers you use](#scan-the-servers-you-use) |
 | see what `install` changes in a harness's settings | [What `install` writes](#what-install-writes) |
@@ -116,8 +116,8 @@ those files out of git, or run `install` and `wrap` on each machine. `install` p
 
 **What is stored on your machine.** The hooks keep a session's prompts and the addresses, URLs, accounts and paths
 seen in tool results in `~/.intentshield/hooks.db`, for 7 days after the session's last event (30 days if a
-result was flagged). The hooks keep no log of what they decided: a verdict shows in the harness, as a prompt or as a refusal with the
-reason, so an earlier one is in the harness's own transcript. [SECURITY.md](../SECURITY.md#what-is-stored-locally) lists every file and how to delete it.
+result was flagged). What they decided is in `decisions.db` ([the decision log](#log-only-mode-and-the-decision-log)) for 30 days, and
+your allow list is `allow.json`. [SECURITY.md](../SECURITY.md#what-is-stored-locally) lists every file and how to delete it.
 
 ### Built-in tools and the dangerous-command rules
 
@@ -141,11 +141,13 @@ IntentShield decisions, last 7 days (/home/you/.intentshield/decisions.db): 3 ca
     recursive delete of ~, a root, home or system directory.
 2026-12-17 11:27  claude  would ask      Bash  cat .env
     cat reads .env, an environment file.
+
+To let a command or a file that is asked about pass from now on: `intentshield allow --help`.
 ```
 
 `--since 30m|12h|7d` sets how far back it reads (7 days by default), `--harness` keeps one harness, `--all` also lists the
 calls that were allowed, `-n` sets how many rows are listed (the newest 50 by default) and `--json` prints one JSON object a
-line. A tool result that tried to instruct the agent is listed too (`warn`, or `replace` when the hook replaced it). To see
+line. A tool result that tried to instruct the agent is listed too (`warn`, or `replace` when the hook replaced it), and so is a call your allow list let through (`allow-listed`). To see
 what IntentShield would do in your own work before it can interrupt it, install with `--log-only`:
 
 ```sh
@@ -203,11 +205,9 @@ every request. A malicious server can still word its descriptions to be ranked f
 
 ## When the guard blocks or asks about something legitimate
 
-**A shell, file or web command that a `--builtin-tools` rule refused.** [`intentshield log`](#log-only-mode-and-the-decision-log) lists what was held and why. There is no allow list for single commands. Run the command
-yourself in a terminal, outside the agent. To let the agent run commands that the rules only ask about, install again with
-`--review never` (it removes every ask, not one; the denies stay, and a command too long or too odd to read is refused). To
-drop the rules, install again without `--builtin-tools`. Typing the command in your prompt turns a deny into an ask, which is
-a refusal on a harness that cannot show one.
+**A shell command or a file that a `--builtin-tools` rule asked about.** [`intentshield log`](#log-only-mode-and-the-decision-log) lists what was held and why. Add the command or file to your allow list: `intentshield allow command 'git push --force-with-lease origin *'`, `intentshield allow read .env` or `intentshield allow write '.github/workflows/*.yml'` (`intentshield allow list` and `remove N` manage it). An entry never lets a refused call run, and it is not used after a tool output tried to instruct the agent ([what an entry covers](rules.md#the-allow-list)).
+
+**One that a rule refused.** Run it yourself in a terminal, outside the agent. Typing the command in your prompt turns a deny into an ask, which is a refusal on a harness that cannot show one. `--review never` at install removes every ask, not one (the denies stay, and a command too long or too odd to read is refused). To drop the rules, install again without `--builtin-tools`.
 
 A false positive costs a refused call or a prompt, and a guard that is turned off for that reason protects
 nothing, so this section says what each harness shows, how to approve, which settings exist and how to read the

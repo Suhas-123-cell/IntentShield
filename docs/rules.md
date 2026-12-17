@@ -371,7 +371,7 @@ either way.
 
 With `--builtin-tools` a call that would switch the guard off asks, in a clean session too:
 
-- the commands `intentshield uninstall|unwrap|install|wrap` (without `--dry-run`) and `pip|uv|pipx uninstall intentshield-mcp`;
+- the commands `intentshield uninstall|unwrap|install|wrap` (without `--dry-run`), `intentshield allow command|read|write|remove`, any command that names `allow.json` together with `.intentshield`, and `pip|uv|pipx uninstall intentshield-mcp`;
 - a delete, move or `chmod` of IntentShield's programs or of `~/.intentshield`, and an SQL change of `hooks.db`, `threats.db` or `.intentshield/decisions.db` (`delete`, `update`, `insert`, `replace`,
   `drop`, `create`, `alter`, `vacuum`, `reindex`, a `pragma` that sets a value, `.read`, `-init`, `.open`, `.output` or `.once` with a path, or a script fed to `sqlite3` from a file or a pipe, also
   in `python -c` code). This holds behind any wrapper (`sudo`, `env`, `timeout`, `nohup`, `xargs`, `eval`, a brace group, `if`)
@@ -402,6 +402,64 @@ Settings that loosen the guard:
 - The note is also in the hook's reply on every call event, with or without `--builtin-tools`: a note the model
   reads, which Claude Code also shows to the user (a system message in Gemini CLI; Cursor has no field for it). `intentshield doctor`
   warns when a Claude Code settings file sets one in its `env` block.
+
+## The allow list
+
+An ask of the rules on this page can be switched off for a command or a file that you name. The list is yours alone,
+`~/.intentshield/allow.json`, and `intentshield allow` edits it:
+
+```sh
+intentshield allow command 'git push --force-with-lease origin *'   # in this directory and below; --everywhere: in any
+intentshield allow read .env                                         # for the tools that read a file
+intentshield allow write '.github/workflows/*.yml'                   # for the tools that write or edit one
+intentshield allow list
+intentshield allow remove 2
+```
+
+What an entry covers:
+
+- **A command** is compared with the whole command the agent sent, with a plain `bash -lc '...'` wrapper (how Codex CLI sends
+  every command) taken off. A `*` stands for arguments of that one command. It never covers `;`, `&`, `|`, `<`, `>`, `(`, `)`,
+  `{`, `}`, `$`, `#`, a backtick, a backslash or a line break, so `git push --force-with-lease origin *` does not cover
+  `git push --force-with-lease origin x; git reset --hard`. An entry written out in full may hold any of those characters. The
+  first word, the program, is always written out. Without `--everywhere` the entry holds only for a call whose working directory
+  is the directory you added it in, or one below it.
+- **What a `*` still covers.** Any arguments: the words after a `*` are no promise about what the program does
+  (`git clean * -n` covers `git clean -fdx -- -n`, where `-n` is a file name). After a program that runs its arguments (`sudo`,
+  `env`, `ssh`, `bash -c`, `xargs`) it covers any command that program runs and the rules ask about. `intentshield allow` says so
+  when you add such an entry.
+- **A path** (`read`, `write`) is for the file tools (Read, Grep, Write, Edit, `apply_patch` and their names in the other
+  harnesses), not for the shell: `cat .env` is a command. The path is kept absolute. A `*` stays inside one part of the path, and
+  `/**` at the end means everything below a directory. A pattern whose `*` starts at your home directory or above it is not
+  taken. A path that a symbolic link takes somewhere else must be covered where it leads as well.
+
+What an entry never does:
+
+| Case | Why |
+|---|---|
+| A call the rules refuse | The list relaxes an ask and nothing else. `intentshield allow` does not add a command or file that it sees is refused. |
+| An ask raised because the call could not be read in full ([limits](#limits-on-what-is-read)) | The part that was not read may be a refusal. |
+| A refusal that became an ask because your prompt named its target ([when the user named it](#when-the-user-named-it)) | It is a refusal underneath. |
+| Anything about [the guard's own files](#the-guards-own-files), with `allow.json` and `intentshield allow` among them | The agent could otherwise add to the list. |
+| An ask of the [session rules](#session-rules) | They judge where data goes and what a tool output did, not the text of one command. |
+| Any call in a session where a tool output tried to instruct the agent | The list is not consulted there. This is the flag the session rules set, for a result from an MCP tool, the web or a command that reached another machine, not for the text of a local file. |
+| A call to an MCP tool | The list is for the built-in tools. |
+
+The hook reads `allow.json` next to its session database, when that place is the default `~/.intentshield` or is named with
+`--db` on the hook's command line as an absolute path to a directory named `.intentshield` (the name the rules above guard). It
+does not read a list when `INTENTSHIELD_HOOK_DB` or a changed `HOME` in its environment names the place, because a project's
+settings can set those, and no variable names a list. A list that is damaged, written by a newer release, owned by another
+account, or readable or writable by group or others (anything but mode 0600) relaxes nothing: the hook says so on stderr,
+answers as it would with no list, and `intentshield doctor` warns. The same holds for a list behind a link, whether
+`allow.json` is the link or `.intentshield` links to a directory of another name. On Windows, where there is no file owner to
+check, no list is read.
+
+A call that an entry let through is kept in the decision log with its text, and `intentshield log` lists it as `allow-listed`.
+
+Every entry is an ask you will not see again. An agent that an injected page steers can run an allow-listed command as it can
+any command the rules allow, until a tool output is caught trying to instruct it. The guard on the list is the same speed bump
+as for the guard's other files: a script the agent wrote earlier, a program that builds the path when it runs, or code that
+starts `intentshield allow` from inside another program can still change `allow.json`, and the rules do not read that.
 
 ## Which tools are covered
 

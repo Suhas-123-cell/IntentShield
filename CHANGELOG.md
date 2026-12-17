@@ -9,7 +9,11 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
 ### Upgrading from 0.4.6
 
 Nothing to run: installed hooks and wrapped servers keep working. The hooks now also write a decision log,
-`~/.intentshield/decisions.db` (what it keeps is under Added). Verdicts that are weaker than 0.4.6:
+`~/.intentshield/decisions.db` (what it keeps is under Added). With `--builtin-tools`, these are now asked about: a command that
+changes the allow list (`intentshield allow command|read|write|remove`, or one that names `allow.json` together with
+`.intentshield`), `intentshield` with an option or `--` before `uninstall`, `unwrap`, `install` or `wrap`, the same commands run
+through `uvx --from` or `pipx run --spec`, and one whose subcommand is built when the line runs (`intentshield $(...)`).
+Verdicts that are weaker than 0.4.6:
 
 - **Only with `--builtin-tools`:** a here-document body inside `bash -c`, `bash -lc`, `sh -c` or `eval` (how Codex CLI sends a
   command) gets the bare verdict: a commit message naming `rm -rf /` is allowed ([rules](docs/rules.md#what-the-parser-reads)).
@@ -44,6 +48,14 @@ Nothing to run: installed hooks and wrapped servers keep working. The hooks now 
 - `intentshield install <harness> --log-only`: the hooks record what they would ask about or refuse and block nothing, so you
   can see what IntentShield would do in your own work first. `doctor` warns about such an install, and there is no environment
   variable for it ([guide](docs/guide.md#log-only-mode-and-the-decision-log)).
+- An allow list for the `--builtin-tools` rules. `intentshield allow command 'git push --force-with-lease origin *'`,
+  `intentshield allow read .env` and `intentshield allow write '.github/workflows/*.yml'` add an entry to
+  `~/.intentshield/allow.json`, and a call it covers runs without the ask (`list` and `remove N` manage it). An entry never lets a
+  refused call run, and it does not relax an ask about a call that could not be read in full, a refusal your prompt softened, the
+  guard's own files or the session rules; in a session where a tool output tried to instruct the agent the list is not used. A
+  `*` in a command never covers a second command. The hooks read the list only from a directory named `.intentshield`, never
+  from a place the environment names, and only when the file is yours alone (mode 0600). `intentshield log` lists what the
+  list let through, and `doctor` names the list ([rules](docs/rules.md#the-allow-list)).
 - `--version` on `intentshield-hook`, `intentshield-mcp`, `intentshield-demo-mcp`, `intentshield-mcp-verify`, `intentshield-eval`
   and `intentshield-threats`.
 - `intentshield <command> --version` and `intentshield-wrap-hook --version` print the version

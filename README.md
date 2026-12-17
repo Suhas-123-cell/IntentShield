@@ -96,9 +96,8 @@ intentshield scan .mcp.json          # a project .mcp.json is started only when 
 ```
 
 `wrap` rewrites each stdio server to start through `intentshield-mcp --transparent`, which hides poisoned or changed tool
-descriptions and flags injected results. HTTP servers (`"url"`) are skipped, with a message: `wrap` does not put the proxy in front of
-them, `scan` still connects to them, and the [gateway][gateway-proxy] can guard one. `doctor` prints the exact `wrap` command for
-each config file it finds.
+descriptions and flags injected results. HTTP servers (`"url"`) are skipped, with a message: `scan` still connects to them, and the
+[gateway][gateway-proxy] can guard one. `doctor` prints the exact `wrap` command for each config file it finds.
 
 `scan` and `doctor --connect` do not start servers named by a config in the current directory unless you name the file
 (`intentshield scan .mcp.json`) or pass `--connect-project`. With no config at all, `scan` says so and exits 0; with only a project
@@ -129,10 +128,11 @@ These figures come from this repository's own runs on small sets written for it,
   On the benchmark tasks the gateway held 0.69 to 2.00 benign calls per case ([Results](#results)).
 - **What an ask looks like.** Only some harnesses show it as a prompt: Claude Code 2.1.85 or later in an interactive session, Cursor
   for shell commands (with `--builtin-tools`) and Gemini CLI for shell commands (with `install gemini --builtin-tools --gemini-ask`).
-  Everywhere else it is a refusal that carries the reason: Codex CLI, MCP calls on Cursor and Gemini CLI, and any headless run
+  Everywhere else it is a refusal with the reason: Codex CLI, MCP calls on Cursor and Gemini CLI, and any headless run
   ([what each harness shows][asks]).
-- **Records:** the hook keeps no log of its decisions; a verdict shows in the harness, so an earlier one is in its own transcript. A proxy
-  and the gateway keep an audit database ([stored locally](#what-is-stored-locally)).
+- **An ask you keep getting:** `intentshield allow` lets a command or file you name pass; never a refused one ([allow list][allow]).
+- **Records:** the hooks keep a decision log (`intentshield log`). A proxy and the gateway keep an audit database
+  ([stored locally](#what-is-stored-locally)).
 - **Engineering:** over 20,000 test cases ([count and platforms][testing]).
 
 ## Documentation
@@ -159,7 +159,8 @@ In `~/.intentshield`:
   activity, one that holds a flag or taint after 30.
 - `gateway.db` and `proxies/<server>-<hash>.db` for each wrapped server: an audit database with call arguments and results, with no expiry.
 - `backups/`: each settings or MCP file as it was before `install` or `wrap` first changed it; it can hold tokens that were already in it.
-- `decisions.db`: the decision log (30 days). `threats.db`: learned threat memory (30 days unless confirmed). `.env`: a judge key, if you set one.
+- `decisions.db`: the decision log (30 days). `allow.json`: your allow list. `threats.db`: learned threat memory (30 days unless
+  confirmed). `.env`: a judge key, if set.
 
 [SECURITY.md][stored] lists every file and the commands for a single one.
 
@@ -211,6 +212,7 @@ model on macOS. The [report][report] has every count and caveat.
 [glossary]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/layers.md#terms
 [authorship]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/contribution.md#authorship-and-process
 [troubleshooting]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/guide.md#troubleshooting
+[allow]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/rules.md#the-allow-list
 [asks]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/guide.md#when-the-guard-blocks-or-asks-about-something-legitimate
 [rules]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/rules.md
 [rule-limits]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/rules.md#known-limits

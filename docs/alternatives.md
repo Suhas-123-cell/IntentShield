@@ -83,7 +83,7 @@ tool when** you need rules for infrastructure and database commands, Windows, cu
 | Policy file | Doberman | behind |
 | Log-only mode for the proxy too (ours: the hooks only), hash-chained audit log, number of harnesses | Belay | behind |
 | Description pinning and argument provenance (its page names response scanning only) | Belay | ahead |
-| Allow once and a user allowlist | dcg | behind |
+| Allow once, and a list that allows a blocked command (ours relaxes an ask, never a refusal) | dcg | behind |
 | Refusing what it cannot read by default (its default is fail-open) | dcg | ahead |
 | Injection and poisoning checks with no key and no service | Snyk agent-scan, Lasso | ahead |
 | Checks of tool text with no key (its YARA rules) | Cisco mcp-scanner | level |
