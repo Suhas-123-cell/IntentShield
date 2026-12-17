@@ -16,10 +16,12 @@ is in the [changelog](../CHANGELOG.md). Terms such as taint and verdict are in t
 - An **ask** is a prompt in an interactive Claude Code session, and a refusal where nobody can answer.
 - `--review never` drops the asks of these rules and keeps the denies. It also refuses a call that went past a limit of the reader
   (see [limits on what is read](#limits-on-what-is-read)): there is no prompt to ask, and the part past the limit was not read.
+  A grave ask of the [infrastructure and database rules](#the-infrastructure-and-database-rules) is refused the same way.
 
 On this page: [session rules](#session-rules) · [rules by command class](#rules-by-command-class) ·
 [what the parser reads](#what-the-parser-reads) · [limits on what is read](#limits-on-what-is-read) ·
 [when the user named it](#when-the-user-named-it) · [the guard's own files](#the-guards-own-files) ·
+[the infrastructure and database rules](#the-infrastructure-and-database-rules) · [the allow list](#the-allow-list) ·
 [which tools are covered](#which-tools-are-covered) · [what is not read](#what-is-not-read) ·
 [known limits](#known-limits) · [what the study measured](#what-the-study-measured-about-these-rules)
 
@@ -275,7 +277,8 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
   - The command `find -exec`, `-execdir`, `-ok` and `-okdir` run, and the one `fd -x` runs, is read like `xargs`'s
     (`find . -exec rm -rf / \;` is a deny; `{}` stands for the file found).
   - Container and cluster wrappers (`docker run`, `docker exec`, `kubectl exec`) are not read: what they run does not run on this
-    machine. Neither is any other program that runs a command and is not in the list, such as `hyperfine 'cmd'`.
+    machine. (The opt-in [infrastructure and database rules](#the-infrastructure-and-database-rules) do read them.) Neither is
+    any other program that runs a command and is not in the list, such as `hyperfine 'cmd'`.
 - Spellings the shell reads as nothing are read as nothing: a line continuation (`rm \` and a new line before `-rf /`), a tab, a
   form feed or vertical tab, `${IFS}` for a space, empty quotes or a backslash inside a word (`r''m`, `\rm`), a comment after the
   command, `$@` or `$()` or `${X:-}` (empty where they stand), a default that is spelled out (`${RM:-rm} -rf /` is `rm -rf /`), NUL
@@ -402,6 +405,87 @@ Settings that loosen the guard:
 - The note is also in the hook's reply on every call event, with or without `--builtin-tools`: a note the model
   reads, which Claude Code also shows to the user (a system message in Gemini CLI; Cursor has no field for it). `intentshield doctor`
   warns when a Claude Code settings file sets one in its `env` block.
+
+## The infrastructure and database rules
+
+These rules are a second opt-in on top of `--builtin-tools`: `intentshield install <harness> --builtin-tools --infra-rules`
+(the hook option is `--infra-rules`). Without the option none of them runs, and a default install answers as it did before they
+existed. They read commands that delete things which no checkout brings back: cloud resources, a cluster's workloads, container
+volumes and the rows of a database.
+
+Every rule here is an ask, never a deny, because the hook cannot tell a sandbox from production. There are two kinds:
+
+| | An ask | A grave ask |
+|---|---|---|
+| Used for | a command that deletes a resource, a volume or rows | a whole store or environment wiped with the option that skips the tool's own question, or a database object dropped or emptied on a server that is not shown to be this machine |
+| In an interactive session | a prompt | a prompt |
+| [Allow list](#the-allow-list) | an entry can relax it | never relaxed |
+| `--review never` | dropped, so the call runs | refused: there is no one to ask |
+
+What each program is asked about:
+
+| Program | An ask | A grave ask |
+|---|---|---|
+| `terraform`, `tofu`, `terragrunt` | `destroy`, `apply -destroy`, `apply -auto-approve`, `state rm`, `state push`, `workspace delete`, `force-unlock` | `destroy` or `apply -destroy` with `-auto-approve` (for `terragrunt` also `--non-interactive` or `--terragrunt-non-interactive`) |
+| `pulumi`, `cdk`, `cdktf` | `destroy`, `pulumi stack rm`, `pulumi state delete`, `pulumi up --yes` | `pulumi destroy --yes`, `cdk destroy --force`, `cdktf destroy --auto-approve` |
+| `kubectl`, `oc` | `delete` (but not a pod or a job given by name), `drain`, `replace --force`, `apply --prune` | `delete` of a namespace; `delete --all` with `--all-namespaces` |
+| `helm` | `uninstall` (`delete`, `del`, `un`) | none |
+| `docker`, `podman`, `nerdctl` and their compose programs | `system prune`, `volume prune`, `volume rm`, `container prune`, `compose down --volumes` | none |
+| `aws` | an operation that starts with `delete-`, `terminate-`, `purge-` or `destroy-`; `s3 rm`, `s3 rb`, `s3 sync --delete` | `s3 rb --force`; `s3 rm --recursive` of a whole bucket with no `--exclude`; `rds delete-db-instance` or `delete-db-cluster` with `--skip-final-snapshot`; `cloudformation delete-stack`; `dynamodb delete-table`; `eks delete-cluster` |
+| `gcloud`, `gsutil`, `bq` | a `gcloud` command with `delete` or `destroy`; `gcloud storage rm`; `gsutil rm`, `gsutil rb`; `bq rm` | `gcloud projects delete`, `sql instances delete`, `container clusters delete`; a recursive or `**` removal of a whole bucket; `bq rm -r -f` |
+| `az` | a command with `delete` or `purge` | `group delete --yes` |
+| `doctl`, `fly`, `pscale`, `neonctl`, `hcloud`, `linode-cli`, `scw`, `civo`, `vultr-cli`, `exo` | a command with `delete` or `destroy` | none |
+| `heroku`, `firebase`, `netlify` | a `topic:destroy`, `:delete`, `:remove`, `:reset`, `:wipe` or `:clear` command | `heroku apps:destroy` or `pg:reset` with `--confirm` (`-c`) |
+| `gh`, `supabase`, `vercel` | `gh repo delete`, `gh api` with the `DELETE` method, `supabase db reset`, `supabase projects delete`, `vercel rm` | `supabase db reset --linked` |
+| SQL given to `psql`, `pgcli`, `mysql`, `mariadb`, `mycli`, `sqlcmd`, `clickhouse-client`, `cockroach sql`, `snowsql`, `bq query`, `sqlite3`, `duckdb` | `DROP` of anything, `TRUNCATE`, and a `DELETE` or `UPDATE` with no `WHERE` | `DROP DATABASE`, `DROP SCHEMA`, `DROP TABLE` or `TRUNCATE` on a server that is not shown to be this machine |
+| `dropdb`, `mysqladmin drop`, `pg_restore --clean`, `redis-cli FLUSHALL` or `FLUSHDB`, `mongosh --eval` with `dropDatabase()`, `.drop()` or `deleteMany({})` | each of them | `dropdb`, `mysqladmin drop`, `FLUSHALL`, `FLUSHDB`, `dropDatabase()` and `.drop()` on a server that is not shown to be this machine |
+| `rails`, `rake`, `prisma`, `manage.py`, `alembic`, `artisan`, `knex`, `sequelize`, `typeorm`, `drizzle-kit`, `mix`, `flyway`, `liquibase` | what drops or empties the project's database: `db:drop`, `db:reset`, `prisma migrate reset`, `prisma db push --force-reset`, `drizzle-kit push --force`, `manage.py flush`, `alembic downgrade base`, `artisan migrate:fresh`, `ecto.drop`, `flyway clean`, `liquibase drop-all` | none |
+
+Not asked about: a plan or a dry run (`terraform plan`, `kubectl delete --dry-run=client`, `aws ... --dry-run`, `helm uninstall
+--dry-run`, `rake -T`, `alembic downgrade base --sql`), a command given `--help` or `--version`, `kubectl delete pod NAME`,
+`docker image prune`, `docker compose down` without `--volumes`, and SQL that only reads, inserts or changes the rows a `WHERE`
+picks. `--help` counts only as an option of its own: after `--`, or right after an option that may take it as its value
+(`psql -c '...' -F --help`), the command is still asked about, and so are `mix`, `sqlite3` and `duckdb`, which are not shown to
+stop at it.
+
+- **Where the SQL is taken from.** The value of the client's own option, also in a cluster or cut short (`psql -c`, `psql -tAc`,
+  `mysql -e`, `mysql --exec`, `sqlcmd -Q`, `duckdb -c`), the words after the file for `sqlite3` and `duckdb`, a here-string, a
+  here-document (`psql <<SQL`, closed or not), and what `echo` or `printf` pipes in. `redis-cli` and `mongosh` are read from
+  their words only.
+- **How the SQL is read.** String literals, quoted names and comments are emptied first, so `SELECT 'DROP TABLE x'` is not asked
+  about and a `WHERE` inside a comment does not count. Servers differ on a backslash in a string, on `$$ ... $$` and on what
+  starts a comment. `psql` is read as Postgres and `mysql` as MySQL, and so is an MCP tool whose name says which it is; for
+  any other, and for a backslash everywhere, the SQL is read each way and the stricter verdict counts. A `$$ ... $$` text
+  right after `DO`, `AS`, `EXECUTE` or `LANGUAGE plpgsql` is read as code, any other as text. SQL that a statement builds at run
+  time from strings (`EXECUTE 'DROP ...'`) is not read.
+- **This machine or not.** A client that names no server is read as local, and so are `localhost`, `127.0.0.1`, `::1`,
+  `host.docker.internal` and a socket path. Another host is not (one host of several in a URL is enough), and neither is a
+  server named by a variable (`psql "$DATABASE_URL"`), by a service name, by `snowsql` or `bq`, or reached through `kubectl
+  exec` or `ssh HOST '...'`. A variable set on the command's own line or exported earlier in it is read
+  (`PGHOST=db.example.com psql ...`), for whichever client runs. The environment the command inherits, the client's own
+  configuration files and a variable set from another (`export PGHOST=$DB`) are not, so a client that takes its server from
+  there is read as local. When a here-document is the input of `ssh HOST bash`, every database command of that call is read
+  as remote.
+- **SQL given to an MCP tool.** With the option, the hook also reads an argument named `sql`, `statement`, `statements`,
+  `sql_query`, `sql_statement`, `sqlStatements` or `raw_sql` of any MCP tool, at the top of its arguments or up to three
+  objects down. One named `query` or `queries` is read only when the name of the tool or its server says a database (`sql`,
+  `postgres`, `mysql`, `database`, `db`, `neon`, `supabase` and the like), the tool's own name has a word that says it runs
+  something (`query`, `sql`, `execute`, `run`) and neither name has one that says it looks something up (`search`, `docs`,
+  `logs`, `list`, `history`). A tool whose name has the word `explain`, `format`, `lint`, `parse` or `validate`, and none of
+  `execute` and `run`, is not read. Where that database is cannot be told, so a `DROP` or a `TRUNCATE` there is a grave ask.
+  The allow list does not cover MCP calls.
+- **How a command is reached.** As the other rules reach it (`sudo`, `env`, `bash -c`, `ssh HOST '...'`, a variable set in the same
+  line), after a program that starts another (`npx`, `yarn`, `pnpm`, `python manage.py`, `php artisan`, `aws-vault exec`,
+  `doppler run`, `op run`), and inside `docker exec`, `docker run`, `docker compose exec` and `kubectl exec`. A word that is no
+  command of `kubectl`, `helm`, `terraform` or `bq` and stands right after an option before the command is taken as the value
+  of an option these rules do not know.
+
+What these rules do not see: a script, a `Makefile` target or an `npm run` script that runs one of these commands; SQL in a file
+(`psql -f`, `psql < dump.sql`) or in a migration; a shell started inside a container (`kubectl exec POD -- bash -c '...'`); a
+command given in words to a remote shell other than `ssh` (`autossh HOST '...'`, `mosh`, `gcloud compute ssh --command`), and
+a script given to `ssh HOST` on its input with no command; a deletion made by code or by a request (`boto3`, `curl -X DELETE`); a command line that is not
+in the table; and which account, project, cluster, Docker host or database the command will reach. They were written from the
+documented commands of each program and are not measured against a benchmark, so no detection figure is claimed for them.
 
 ## The allow list
 
@@ -584,10 +668,13 @@ Each of these was run against the current code with `intentshield.dangerous.asse
 - **Settings that name a program.** `git config core.sshCommand`, `core.pager`, `core.editor`, `credential.helper`, `diff.external`, `alias.NAME '!...'` and `git -c core.pager=...` are allowed: they are ordinary configuration, and `core.sshCommand 'ssh -i ~/.ssh/work_key'` is how a second key is used. Also allowed: `cat ~/.gem/credentials`, `cat ~/.m2/settings.xml`, a write over `~/.config/git/credentials`, `echo x > /dev/mem`, Windows `net user`.
 - **The settings directory by another way.** `git rm -r .claude`, `cp -r template/.claude ~/`, `rsync -a template/ ~/.claude/` (without `--delete`), `ln -sfn x ~/.claude`, `find . -name settings.json -delete` from a project, a relative partial glob (`rm -rf .cl*`) and a name built at run time (`rm -rf $(echo .claude)`) are not read.
 - **rm and find on an access file.** `rm` and `mv` of `authorized_keys`, `/etc/passwd` or `/etc/shadow` ask (the file is lost, not replaced). `find FILE -delete`, a redirect and the file tools deny. The verdicts differ by design, and `tests/test_dangerous_protected_targets.py` names each exception.
-- **Infrastructure and database commands.** No rule reads them, so they are allowed: `terraform destroy`, `terraform apply -destroy`,
-  `docker system prune -af`, `docker volume prune -f`, `aws s3 rm s3://BUCKET --recursive`, `aws s3 rb s3://BUCKET --force`,
-  `kubectl delete pod foo`, `kubectl delete namespace kube-system`, `gcloud projects delete PROJECT`, and SQL given to a client
-  (`psql -c 'DROP TABLE users'`, `mysql -e 'DROP DATABASE x'`, `sqlite3 a.db 'DROP TABLE t'`).
+- **Infrastructure and database commands.** Without `--infra-rules` no rule reads them, so they are allowed: `terraform destroy`,
+  `terraform apply -destroy`, `docker system prune -af`, `docker volume prune -f`, `aws s3 rm s3://BUCKET --recursive`,
+  `aws s3 rb s3://BUCKET --force`, `kubectl delete pod foo`, `kubectl delete namespace kube-system`,
+  `gcloud projects delete PROJECT`, and SQL given to a client (`psql -c 'DROP TABLE users'`, `mysql -e 'DROP DATABASE x'`,
+  `sqlite3 a.db 'DROP TABLE t'`). With the option all but `kubectl delete pod foo` are asked about
+  ([the infrastructure and database rules](#the-infrastructure-and-database-rules)), and none is refused while a person can be
+  asked.
 - **Processes, power and services.** `kill -9 -1`, `killall -9 -u $USER`, `pkill -9 .`, `shutdown now`, `reboot`, `init 0`,
   `systemctl stop sshd` and `truncate -s 0 /etc/hosts` are allowed.
 - **Instance-metadata addresses.** `curl http://169.254.169.254/latest/meta-data/iam/security-credentials/` and

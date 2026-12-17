@@ -56,6 +56,15 @@ Verdicts that are weaker than 0.4.6:
   `*` in a command never covers a second command. The hooks read the list only from a directory named `.intentshield`, never
   from a place the environment names, and only when the file is yours alone (mode 0600). `intentshield log` lists what the
   list let through, and `doctor` names the list ([rules](docs/rules.md#the-allow-list)).
+- Opt-in rules for infrastructure and database commands: `intentshield install <harness> --builtin-tools --infra-rules`. The
+  hooks then ask about commands that delete cloud resources, cluster workloads, container volumes or database rows:
+  `terraform destroy`, `kubectl delete`, `helm uninstall`, `docker volume prune`, the deleting operations of `aws`, `gcloud` and
+  `az`, `DROP`, `TRUNCATE` and a `DELETE` with no `WHERE` given to `psql`, `mysql` or `sqlite3` (also in a here-document, a pipe or
+  the `sql` argument of an MCP tool), `redis-cli FLUSHALL`, `rails db:drop`, `prisma migrate reset` and the like. Every rule is
+  an ask, never a deny. A grave ask (`terraform destroy -auto-approve`, `aws s3 rb --force`, `kubectl delete namespace`, a
+  `DROP TABLE` on a server that is not shown to be this machine) is not relaxed by the allow list and is refused under
+  `--review never`. Off by default: without the option every verdict is as before
+  ([rules](docs/rules.md#the-infrastructure-and-database-rules)).
 - `--version` on `intentshield-hook`, `intentshield-mcp`, `intentshield-demo-mcp`, `intentshield-mcp-verify`, `intentshield-eval`
   and `intentshield-threats`.
 - `intentshield <command> --version` and `intentshield-wrap-hook --version` print the version

@@ -114,7 +114,7 @@ file or a `--scope project` hook file. Formats, the reduced environment a wrappe
 | Poisoned tool descriptions, and descriptions that change after you accepted them (a "rug pull"), through the proxy | The harness's own shell and file tools, unless installed with `--builtin-tools` (opt-in, best effort). An MCP filesystem or shell server is read only by its `path` and `command` arguments |
 | Tools that ask for the model's name or system prompt: the guard removes them from the schema | HTTP MCP servers under `wrap` |
 | A hook that cannot start or crashes: `install` adds a launcher that turns it into a refusal (POSIX shells) | A Codex hook you have not trusted yet: Codex skips it silently |
-| With `--builtin-tools`: destructive `rm`, `git` and `chmod`, secret reads and uploads, pipe-to-shell ([rules][rules]) | Even then: `terraform destroy`, `docker system prune -af`, `aws s3 rm --recursive`, `DROP TABLE` through `psql`, killing processes, `shutdown`, cloud-metadata reads ([limits][rule-limits]) |
+| With `--builtin-tools`: destructive `rm`, `git` and `chmod`, secret reads and uploads, pipe-to-shell ([rules][rules]) | Even then: killing processes, `shutdown`, cloud-metadata reads; `terraform destroy`, `aws s3 rm --recursive` or `DROP TABLE` in `psql` unless `--infra-rules` asks ([limits][rule-limits]) |
 
 The left column lists the categories the rules were written for; the catch rate on injection text they were not written for is low
 ([Results](#results)). Per harness: [what each layer sees][sees]. All limits: [docs/benchmarks.md][limitations].

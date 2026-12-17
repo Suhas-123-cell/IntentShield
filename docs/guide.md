@@ -122,7 +122,7 @@ your allow list is `allow.json`. [SECURITY.md](../SECURITY.md#what-is-stored-loc
 ### Built-in tools and the dangerous-command rules
 
 By default the hooks check MCP calls only. `intentshield install <harness> --builtin-tools` also sends the harness's own shell,
-file and web tools to the hook, which then denies or asks about dangerous commands. It is opt-in and best effort, not a sandbox.
+file and web tools to the hook, which then denies or asks about dangerous commands. It is opt-in and best effort, not a sandbox. Add `--infra-rules` to be asked about commands that delete infrastructure or data too (`terraform destroy`, `kubectl delete`, `DROP TABLE` in `psql`; [rules](rules.md#the-infrastructure-and-database-rules)).
 `INTENTSHIELD_HOOK_BUILTIN_TOOLS=1` sets the same switch on the hook command, but the harness sends these tools only to a hook entry whose
 matcher selects them, which `install --builtin-tools` writes. Every rule, the limits on what is read and what is not read are on one page: [rules.md](rules.md). A symbolic link is followed
 for a path that exists on disk: the real path is read as well as the text, and the stricter verdict counts.

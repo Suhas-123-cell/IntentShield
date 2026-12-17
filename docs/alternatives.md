@@ -65,7 +65,8 @@ at a time, on what the pages describe: it is not a measurement of how well any t
 
 **Pick IntentShield when** you use MCP servers whose tool descriptions and results you do not trust, and you want checks that run on
 your machine with no key and no service, plus one conservative layer for shell commands (`--builtin-tools`, opt-in). **Pick another
-tool when** you need rules for infrastructure and database commands, Windows, custom rules, or hooks for more than its four harnesses
+tool when** you need wider rules for infrastructure and database commands than our opt-in pack of asks, Windows, custom rules,
+or hooks for more than its four harnesses
 (Claude Code, Codex CLI, Cursor and Gemini CLI).
 
 | Capability | Compared with | IntentShield |
