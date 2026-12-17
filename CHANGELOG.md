@@ -104,6 +104,8 @@ Nothing to run: installed hooks and wrapped servers keep working. Verdicts that 
 - `uninstall claude` no longer names Gemini CLI's `settings.json` (or the reverse) as a file that still holds hooks.
 - `uninstall` removes a directory that `install` created (such as a project's `.cursor`) when it is empty afterwards.
 - Env and header redaction no longer changes image data or MIME types, and a JSON text result stays valid JSON.
+- A Host header that is no host name (`[::1].evil.example`) is refused like any other wrong Host on every supported Starlette;
+  the oldest ones answered 500.
 
 ### Internal
 

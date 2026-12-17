@@ -495,7 +495,7 @@ def _proxy_http_app(server: Any, *, host: str, streamable_http_path: str,
 
     if agent_token:
         async def require_agent_token(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
-            if is_control(request.url.path):  # a route that checks the control token itself, no other path
+            if is_control(request_path(request)):  # a route that checks the control token itself, no other path
                 return await call_next(request)
             supplied = request.headers.get("authorization", "")
             if not hmac.compare_digest(supplied.encode(), f"Bearer {agent_token}".encode()):
@@ -508,7 +508,7 @@ def _proxy_http_app(server: Any, *, host: str, streamable_http_path: str,
     if limiter is not None:
         async def rate_limit(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
             client = request.client.host if request.client else "unknown"
-            if is_control(request.url.path):
+            if is_control(request_path(request)):
                 # Every local process shares one client address: junk posted to /mcp must not lock the
                 # operator out of approvals, so an operator request that proves its token has a bucket of its own.
                 authorized = bool(control_token) and hmac.compare_digest(
@@ -564,6 +564,16 @@ def loopback_host(header: str) -> bool:
     """The Host header names this machine: one of :data:`LOOPBACK_HOSTS`, with or without a port (digits only), and with or
     without the dot of the root at the end of the name (``localhost.:8001``). Nothing else may follow the name."""
     return _LOOPBACK_HEADER.fullmatch(header.strip().lower()) is not None
+
+
+def request_path(request: Any) -> str:
+    """The path of ``request``. Starlette builds ``request.url`` from the Host header, and a header that is no host name
+    (``[::1].evil.example``) makes that raise on the versions that parse it, before the Host check can answer. The path the
+    server was given is read then, so such a request gets the same refusal as any other wrong Host and not an error."""
+    try:
+        return str(request.url.path)
+    except ValueError:
+        return str(request.scope.get("path", ""))
 
 
 def _add_control_routes(app: Any, runtime: MCPProxyRuntime, control_token: str, host: str = "127.0.0.1") -> list[str]:

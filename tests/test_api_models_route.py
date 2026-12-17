@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from intentshield import __version__
 from intentshield.api import create_app
+from intentshield.mcp_server import request_path
 
 LOCAL = "http://127.0.0.1:8000"   # the address the API listens on
 
@@ -40,3 +41,23 @@ def test_the_api_answers_only_a_host_header_that_names_this_machine(tmp_path: Pa
             refused = client.get("/api/security/status", headers={"host": host})
             assert refused.status_code == 400, host
             assert refused.headers["x-frame-options"] == "DENY"
+
+
+def test_the_path_is_read_when_the_host_header_cannot_be_parsed():
+    """Older Starlette raises ValueError from ``request.url`` for a Host such as ``[::1].evil.example``: the path the server was
+    given is used, so the request reaches the Host check and is refused there, not answered with an error."""
+    class Unparsed:
+        scope = {"path": "/api/approvals/a1"}
+
+        @property
+        def url(self):
+            raise ValueError("Invalid IPv6 URL")
+
+    class Parsed:
+        scope = {"path": "/ignored"}
+
+        class url:
+            path = "/api/models"
+
+    assert request_path(Unparsed()) == "/api/approvals/a1"
+    assert request_path(Parsed()) == "/api/models"

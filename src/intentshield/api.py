@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .envfile import load_environment, require_tokens
 from .mcp_proxy import MCPProxyConfig, MCPProxyRuntime, RunLimitError
-from .mcp_server import loopback_host
+from .mcp_server import loopback_host, request_path
 from .model_gateway import ModelGateway, ModelProviderError, ModelProviderStatus
 from .models import ApprovalDecisionRequest, GatewayResult, ModelRunRequest, RunCreateRequest, ToolCall
 from .ratelimit import RateLimiter
@@ -161,12 +161,12 @@ def _add_rate_limit(app: FastAPI, limiter: RateLimiter, approval_token: str) -> 
     @app.middleware("http")
     async def rate_limit(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
         client = request.client.host if request.client else "unknown"
-        if approval_token and request.url.path.startswith("/api/approvals") and hmac.compare_digest(
+        if approval_token and request_path(request).startswith("/api/approvals") and hmac.compare_digest(
                 request.headers.get("authorization", "").encode(), f"Bearer {approval_token}".encode()):
             # One client address covers every local process: junk posted to the run routes must not
             # lock the operator out of approvals, so a request proving the control token has its own bucket.
             client = f"operator:{client}"
-        if request.url.path not in ("/health", "/api/health") and not limiter.allow(client):
+        if request_path(request) not in ("/health", "/api/health") and not limiter.allow(client):
             return JSONResponse(
                 {"detail": "rate limit exceeded"}, status_code=429, headers={"Retry-After": "1"}
             )

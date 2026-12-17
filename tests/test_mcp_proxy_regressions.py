@@ -516,7 +516,7 @@ def test_the_control_routes_refuse_a_host_that_is_not_this_machine(monkeypatch, 
     operator = {"authorization": "Bearer ctl"}
     with TestClient(captured["app"], base_url=LOCAL) as client:
         for host in ("evil.example", "evil.example:8001", "localhost.evil.example", "127.0.0.1.evil.example:80", "testserver",
-                     "testserver:8001"):
+                     "testserver:8001", "localhost:abc", "[::1].evil.example", "[::1]x:8001"):
             refused = client.post("/control/approvals/none", json={"decision": "reject"}, headers={**operator, "host": host})
             assert refused.status_code == 421, host
         for host in ("127.0.0.1:8001", "localhost:8001", "[::1]:8001", "127.0.0.1", "localhost.:8001", "localhost.", "[::1]"):
