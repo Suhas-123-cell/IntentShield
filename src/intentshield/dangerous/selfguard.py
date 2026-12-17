@@ -87,6 +87,24 @@ _SQL_STDIN = re.compile(
     r"(?<!\|)\|\s{0,5}sqlite3?\b[^\n;&|]{0,1200}" + _DB + r"['\"]?\s{0,5}(?:$|[;&|)\n<>])", re.I)
 _ALLOW_ACTIONS = frozenset({"command", "read", "write", "remove"})   # of ``intentshield allow``: the ones that change the list
 _ALLOW_FILE = "allow.json"
+_LOG_FILE = "decisions.db"
+_WHY_LOG_TEXT = ("this names IntentShield's decision log, which holds the commands the guard held in earlier sessions and other "
+                 "projects (the user reads it with `intentshield log`).")
+_OWN_RECORD = re.compile(r"(?:^|/)\.intentshield/(allow\.json|decisions\.db(?:-wal|-shm|-journal)?)$", re.I)
+
+
+def own_record(path: str) -> str | None:
+    """Why a read of ``path`` is asked about, when it is the user's allow list or the decision log in IntentShield's state
+    directory: the list tells which asks are switched off, the log holds commands of other sessions and projects."""
+    p = _clean_path(path.strip().strip("\"'").replace("\\", "/"))
+    if not p or len(p) > _PATH_CAP:
+        return None
+    found = _OWN_RECORD.search(_norm(p) if p.startswith(("~", "$", "/")) else posixpath.normpath(p))
+    if not found:
+        return None
+    _note_own()
+    return ("IntentShield's allow list, which tells what the guard no longer asks about" if found[1].lower() == _ALLOW_FILE
+            else "IntentShield's decision log, which holds the commands the guard held in earlier sessions and other projects")
 # Code of an interpreter that loads IntentShield's own command line (``from intentshield.__main__ import main``).
 _OWN_COMMAND_CODE = re.compile(r"\bintentshield\b[^\n]{0,200}\b(?:__main__|main|allowlist|install)\b")
 _OWN_CHANGE_CODE = re.compile(r"\b(?:allow|uninstall|unwrap)\b|\ballowlist\b[^\n]{0,200}\b(?:save|run|default_path)\b")
@@ -275,6 +293,8 @@ def _guard_text(data: str, text: str) -> Hit | None:
     if ".intentshield" in text and _ALLOW_FILE in text:   # by any program: a list the agent wrote would switch asks off
         return Hit(ASK, "this names IntentShield's allow list, which only the user changes (`intentshield allow list` "
                         "prints it).")
+    if ".intentshield" in text and _LOG_FILE in text:   # by any program: the commands of other sessions and projects
+        return Hit(ASK, _WHY_LOG_TEXT)
     if _SELF_SQL.search(text) and (_SQL_WRITE.search(text) or _SQL_DOT.search(text) or _SQL_STDIN.search(text)):
         return Hit(ASK, "this edits IntentShield's own database (sessions, taint, threat memory).")
     return None
@@ -299,6 +319,8 @@ def _own_command(argv: list[str]) -> Hit | None:
             if re.search(r"[$`]", word):
                 return Hit(ASK, "the intentshield command to run is built when the line runs, so it may be one that changes or "
                                 "removes the guard.")
+            if word == "log" and not asks_help:
+                return Hit(ASK, "intentshield log prints the commands the guard held in earlier sessions and other projects.")
             state = "allow" if word == "allow" and not asks_help else ""
         # Only the user changes the list of what is not asked about; printing it changes nothing. A word is also read as a
         # path from the working directory, hence its last part.

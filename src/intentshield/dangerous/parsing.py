@@ -18,7 +18,8 @@ from .paths import _CRON, _PERSIST
 
 _PUNCT = frozenset("|&;()<>")
 _SPLIT_OPS = re.compile(r"<\(|>\(|&&|\|\||\|&|;;|<<<|<<|>>|>&|&>>|&>|<&|<>|>\||[<>|&;()]")
-_ASSIGN = re.compile(r"^[A-Za-z_]\w{0,60}=")
+# NAME=value, NAME+=value and NAME[index]=value: the words before a command that set a variable for it
+_ASSIGN = re.compile(r"^[A-Za-z_]\w{0,60}(?:\[[^\]=]{0,60}\])?\+?=")
 _FD_WORD = "/dev/fd/63"   # the word a process substitution is to its command (the name bash gives it)
 _OPS = frozenset({"|", "&&", "||", ";", "&", "|&", ";;", "(", ")", "<(", ">("})
 _REDIRECTS = frozenset({">", ">>", ">|", "&>", "&>>", "<", "<<<", ">&", "<&", "<>"})
@@ -35,6 +36,8 @@ _TIMEOUT_LONG = ("--signal", "--kill-after")
 _XARGS_VALUED = frozenset({"-n", "-I", "-L", "-P", "-s", "-d", "-E", "-a", "-J", "--max-args", "--replace", "--max-lines",
                            "--max-procs", "--max-chars", "--delimiter", "--eof", "--arg-file"})
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "ash", "csh", "tcsh"})
+# Programs that run their words, or their input, in a shell on another machine. ``ssh`` is read by its own rules.
+REMOTE_SHELLS = frozenset({"autossh", "rsh", "rexec", "remsh", "slogin", "plink", "mosh", "tsh", "gcloud"})
 _INTERPRETERS = frozenset({"python", "python3", "python2", "perl", "ruby", "node", "php", "deno", "bun", "lua", "pwsh"})
 _FETCHERS = frozenset({"curl", "wget", "fetch", "aria2c", "lwp-download", "http", "https", "xh"})
 
@@ -83,7 +86,9 @@ def _strip_keywords(argv: list[str]) -> list[str]:
     """``argv`` without the reserved words at its front (``then``, ``do``, ``{``, ``!``...) and without ``function NAME``."""
     i = 0
     while i < len(argv):
-        if argv[i] in _KEYWORDS:
+        if argv[i] == "coproc" and argv[i + 2:i + 3] == ["{"]:   # coproc NAME { list; }: the group runs
+            i += 2
+        elif argv[i] in _KEYWORDS:
             i += 1
         elif argv[i] == "function" and i + 1 < len(argv):
             i += 2
@@ -188,6 +193,84 @@ def _blank_heredocs(buf: list[str]) -> None:
                 buf[k] = " "
 
 
+# Where a double-quoted string ends is read in two ways. The shell's way: a ``$(...)`` or a backtick pair in the string has
+# quotes of its own. The plain way: the string ends at the next ``"``. The shell's way is right for text the shell accepts, and
+# this reader does not know every construct of the shell (a here-document or a ``case`` pattern inside the substitution), so
+# when the two ways give different ends ``assess_shell`` reads the command both ways and the stricter verdict counts.
+NESTED_QUOTES: ContextVar[bool] = ContextVar("intentshield_nested_quotes", default=True)
+# Set by ``assess_shell`` to a list that gets an entry when the two ways differ somewhere in the command.
+QUOTES_DIFFER: ContextVar[list[bool] | None] = ContextVar("intentshield_quotes_differ", default=None)
+
+
+def _quotes_differ() -> None:
+    seen = QUOTES_DIFFER.get()
+    if seen is not None and not seen:
+        seen.append(True)
+
+
+def _double_quote_end(text: str, i: int, depth: int = 0) -> int:
+    """The index of the ``"`` that closes the double quote opened before ``i`` (``len(text)`` when none does). A ``$(...)`` in
+    the string opens a new quoting context, so a ``"`` inside it does not close the string (``"$(echo "'")"`` is one string),
+    and neither does one between backticks. Eight levels are followed; deeper ones are read as the string itself. In the
+    plain reading (``NESTED_QUOTES`` off) the string ends at the next ``"``."""
+    n = len(text)
+    nested = NESTED_QUOTES.get()
+    while i < n:
+        c = text[i]
+        if c == "\\":
+            i += 2
+        elif c == '"':
+            return i
+        elif nested and c == "$" and text[i + 1:i + 2] == "(" and depth < 8:
+            j = _substitution_end(text, i + 2, depth + 1)
+            if '"' in text[i:j]:
+                _quotes_differ()
+            i = j + 1
+        elif nested and c == "`":
+            j = i + 1
+            while j < n and text[j] != "`":
+                j += 2 if text[j] == "\\" else 1
+            if '"' in text[i:j]:
+                _quotes_differ()
+            i = j + 1
+        else:
+            i += 1
+    return n
+
+
+def _substitution_end(text: str, i: int, depth: int) -> int:
+    """The index of the ``)`` that closes the ``$(`` opened before ``i`` (``len(text)`` when none does), past the quoted
+    strings and the parentheses inside it."""
+    n, level, start = len(text), 0, i
+    while i < n:
+        c = text[i]
+        if c == "\\":
+            i += 2
+        elif c == "'" and text[i - 1:i] == "$" and i > start:   # $'...': a backslash escapes in it
+            i += 1
+            while i < n and text[i] != "'":
+                i += 2 if text[i] == "\\" else 1
+            i += 1
+        elif c == "'":
+            j = text.find("'", i + 1)
+            i = (n if j < 0 else j) + 1
+        elif c == '"':
+            i = _double_quote_end(text, i + 1, depth) + 1
+        elif c == "#" and (i == start or text[i - 1] in _COMMENT_BEFORE) and (j := text.find("\n", i)) >= 0:
+            # a comment: its quotes and parentheses are text. Only when a line break ends it: the stages are also given text
+            # whose line breaks are already ``;``, where a ``#`` would take the rest of the command with it
+            i = j
+        elif c == ")" and not level:
+            return i
+        else:
+            level += (c == "(") - (c == ")")
+            i += 1
+    return n
+
+
+_COMMENT_BEFORE = frozenset(" \t\n;&|()")
+
+
 def _mask_data(text: str) -> str:
     """``text`` with the inside of single-quoted strings and of quoted here-documents blanked, same length. The shell
     reads those as data (a commit message, an ``echo``), so a command or a payload spelled in one is not a command
@@ -224,9 +307,7 @@ def _mask_data(text: str) -> str:
             cur += text[i:i + 2] if text[i + 1:i + 2] != "\n" else ""
             i += 2
         elif c == '"':
-            j = i + 1
-            while j < n and text[j] != '"':
-                j += 2 if text[j] == "\\" else 1
+            j = _double_quote_end(text, i + 1)
             cur += text[i + 1:j]
             i = j + 1
         elif c == "'" or c == "$" and text[i + 1:i + 2] == "'":
@@ -544,6 +625,31 @@ def _arithmetic_bodies(data: str, text: str) -> list[str]:
     return out
 
 
+def _plain_substitutions(inside: str) -> str:
+    """The inside of a double-quoted string with only plain characters kept in each ``$(...)`` and backtick pair of it."""
+    out: list[str] = []
+    i, n = 0, len(inside)
+    while i < n:
+        c = inside[i]
+        if c == "\\":
+            out.append(inside[i:i + 2])
+            i += 2
+        elif c == "$" and inside[i + 1:i + 2] == "(":
+            j = _substitution_end(inside, i + 2, 1)
+            out.append("$(" + _SUBST_SAFE.sub("_", inside[i + 2:j]) + ")")
+            i = j + 1
+        elif c == "`":
+            j = i + 1
+            while j < n and inside[j] != "`":
+                j += 2 if inside[j] == "\\" else 1
+            out.append("`" + _SUBST_SAFE.sub("_", inside[i + 1:j]) + "`")
+            i = j + 1
+        else:
+            out.append("_" if c == '"' else c)
+            i += 1
+    return "".join(out)
+
+
 def _wrap_substitutions(text: str) -> str:
     """``text`` with each ``$(...)`` and each backtick pair that stands in a word outside quotes put in double quotes, with only
     plain characters kept inside, so that the parentheses, and the quotes and newlines of the code inside, do not end the command:
@@ -564,6 +670,11 @@ def _wrap_substitutions(text: str) -> str:
                 quote = ""
             out.append(c)
             i += 1
+        elif c == '"' and '"' in text[i + 1:(j := _double_quote_end(text, i + 1))].replace('\\"', ""):
+            # "$(echo "x")": the quotes inside the substitution are its own, so only plain characters of it are kept, as for
+            # one that stands outside quotes
+            out.append('"' + _plain_substitutions(text[i + 1:j]) + '"')
+            i = j + 1
         elif c in "'\"":
             quote = c
             out.append(c)
@@ -581,6 +692,10 @@ def _wrap_substitutions(text: str) -> str:
             while j < n and depth:
                 depth += (text[j] == "(") - (text[j] == ")")
                 j += 1
+            if NESTED_QUOTES.get() and (end := _substitution_end(text, i + 2, 0) + 1) != (j if not depth else n + 1):
+                # $(echo ")"): a parenthesis in a string of the code does not close it; the plain reading counts it
+                _quotes_differ()
+                depth, j = int(end > n), min(end, n)
             if depth:  # never closed: left as it is
                 out.append(text[i:])
                 break
@@ -652,10 +767,8 @@ def _quoted_words(text: str) -> list[tuple[int, str]]:
             i += 2
             continue
         if c in "'\"":
-            j = i + 1
-            while j < n and text[j] != c:
-                j += 2 if c == '"' and text[j] == "\\" else 1
-            if j >= n:
+            j = _double_quote_end(text, i + 1) if c == '"' else text.find("'", i + 1)
+            if j < 0 or j >= n:
                 break
             quoted = True
             i = j + 1
@@ -765,10 +878,7 @@ def blank_read_payloads(text: str, data: str, read: list[tuple[int, str, str]]) 
                         buf[k] = " "
                 i = j + 1
             elif c == '"':
-                j = i + 1
-                while j < n and word[j] != '"':
-                    j += 2 if word[j] == "\\" else 1
-                i = j + 1
+                i = _double_quote_end(word, i + 1) + 1
             else:
                 i += 1
     return "".join(buf)

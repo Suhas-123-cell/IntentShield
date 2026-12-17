@@ -257,27 +257,32 @@ def _read_names(args: list[str]) -> list[str]:
     return names
 
 
+
+def _assign(env: dict[str, list[str]], word: str) -> None:
+    """Records ``NAME=value`` in ``env``; ``NAME+=value`` adds to each value the name has, and a value that is built when
+    the command runs leaves the name unknown."""
+    key, _, value = word.partition("=")
+    if _dynamic(value):
+        env.pop(key.rstrip("+"), None)
+    elif key.endswith("+"):
+        env[key[:-1]] = [old + value for old in env.get(key[:-1], [""])]
+    else:
+        env[key] = [value]
+
+
 def _track(st: _Stage, env: dict[str, list[str]], where: dict[str, Any], fed: list[str] | None = None) -> None:
     """What one stage changes for the stages after it: variables it sets (``X=v``, ``export X=v``, ``for x in a b``, a ``read``
     that is given the words ``fed``) and the directory a ``cd``, ``pushd`` or ``popd`` moves to."""
     bare, _ = _unwrap(st)
     if not bare.argv:
         for a in bare.assigns:
-            key, _, value = a.partition("=")
-            if _dynamic(value):
-                env.pop(key, None)
-            else:
-                env[key] = [value]
+            _assign(env, a)
         return
     name = _bin(bare.argv[0])
     if name in _DECLARERS:
         for a in bare.argv[1:]:
             if _ASSIGN.match(a):
-                key, _, value = a.partition("=")
-                if _dynamic(value):
-                    env.pop(key, None)
-                else:
-                    env[key] = [value]
+                _assign(env, a)
     elif name == "for" and len(bare.argv) >= 4 and bare.argv[2] == "in":
         words = bare.argv[3:]
         if any(_dynamic(w) for w in words):

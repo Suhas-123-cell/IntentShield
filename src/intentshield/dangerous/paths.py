@@ -267,7 +267,12 @@ _SOFT_FILES = re.compile(r"(?:^|/)(?:\.kube/config|\.docker/config\.json|\.npmrc
                          r"credentials|"
                          r"\.config/rclone/rclone\.conf|\.oci/config|\.git-credentials|\.config/git/credentials|"
                          r"\.codex/auth\.json|\.gemini/(?:oauth_creds|mcp-oauth-tokens)\.json|\.claude/\.credentials\.json|"
-                         r"\.claude\.json$)")
+                         r"\.claude\.json$|"
+                         r"\.cache/huggingface/token|\.huggingface/token|\.openai/auth\.json|\.anthropic/api_key|"
+                         r"\.config/github-copilot/(?:hosts|apps)\.json|\.config/stripe/config\.toml|\.vercel/auth\.json|"
+                         r"com\.vercel\.cli/auth\.json|\.fly/config\.yml|\.railway/config\.json|"
+                         r"\.config/netlify/config\.json|\.wrangler/config/default\.toml|\.databrickscfg|"
+                         r"\.cloudflared/cert\.pem|\.gradle/gradle\.properties|\.composer/auth\.json)")
 # The directory of a credential store, or a glob over it (``~/.aws/*``, ``~/.aws/c*``): everything in it is read.
 _SECRET_DIR = re.compile(r"(?:^|/)\.(?:aws|gnupg)(?:/[^/]*[*?\[][^/]*)?$")
 _SOFT_DIR = re.compile(r"(?:^|/)\.(?:kube|docker|config/gh|config/gcloud)(?:/[^/]*[*?\[][^/]*)?$")
@@ -532,7 +537,7 @@ def _cred_level_named(path: str) -> tuple[str, str] | None:
     if _CLOUD_FILES.search(n):
         return DENY, "a cloud credential store or keychain"
     if _SECRET_DIR.search(n):
-        return DENY, "a directory of credentials"
+        return DENY, "files of a credential directory" if re.search(r"[*?\[]", n) else "a directory of credentials"
     if _SOFT_DIR.search(n):
         return ASK, "a directory of credential files"
     if "/.ssh/" in "/" + n + "/" or n.endswith("/.ssh") or n == ".ssh" or n.startswith(".ssh/"):

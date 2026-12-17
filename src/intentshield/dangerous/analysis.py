@@ -37,8 +37,11 @@ from .parsing import (
     _FETCHERS,
     _INTERPRETERS,
     _SHELLS,
+    NESTED_QUOTES,
     PAYLOADS,
     PAYLOADS_READ,
+    QUOTES_DIFFER,
+    REMOTE_SHELLS,
     _arithmetic_bodies,
     _blank_comments,
     _flatten_continuations,
@@ -93,7 +96,7 @@ from .rules import (
     shlex_args,
 )
 from .runners import _ADDED_WRAPPERS, AS_IN_0_4_4, _stdin_of, _unwrap
-from .selfguard import _erase_hit, _guard_hit, _guard_text, guard_dir, guard_surface
+from .selfguard import _erase_hit, _guard_hit, _guard_text, guard_dir, guard_surface, own_record
 from .variables import _EXPANDED, _braces, _expand_vars, _moved_stages, _track
 from .writes import _placeholder, _run_by_find
 
@@ -121,7 +124,7 @@ _SSH_OPTIONS = frozenset({"-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", 
                          "-W", "-w"})
 # Clients that hand the words after the host to a remote shell, as ``ssh host`` does. Their options are not read, but a word
 # ``;`` ends a command for that shell, so what follows it is read as a command.
-_REMOTE_SHELLS = frozenset({"autossh", "rsh", "rexec", "remsh", "slogin", "plink", "mosh", "tsh", "gcloud"})
+_REMOTE_SHELLS = REMOTE_SHELLS
 
 
 def _run_by_fd(argv: list[str]) -> list[list[str]]:
@@ -141,7 +144,8 @@ def _remote_command(argv: list[str]) -> str:
         i += 2 if argv[i] in _SSH_OPTIONS else 1
     if i < len(argv) and argv[i] == "--":
         i += 1
-    return " ".join(argv[i + 1:])
+    rest = argv[i + 1:]
+    return " ".join(rest[1:] if rest[:1] == ["--"] else rest)   # ssh host -- command
 
 
 def _ps_hits(text: str, intent: str, depth: int, state: dict[str, Any], sudo: bool) -> list[Hit]:
@@ -193,8 +197,25 @@ def _reads_stdin_program(argv: list[str]) -> bool:
     options = [x for x in args if x.startswith("-") and not x.startswith("--")]
     if any("c" in x[1:] for x in options):
         return False
-    script = next((x for x in args if not x.startswith("-")), None)
+    script = next(iter(args[_shell_options_end(args):]), None)   # past ``-o pipefail``, ``+x``, ``--``
     return script is None or script in _STDIN_FILES or script == _FD_WORD or any("s" in x[1:] for x in options)
+
+
+_SHELL_OPTIONS_WITH_VALUE = frozenset({"--rcfile", "--init-file"})
+
+
+def _shell_options_end(args: list[str], start: int = 0) -> int:
+    """The index of the first word of a shell's own words that is no option, as the shell reads them: ``-x`` and ``+x`` are
+    options, ``-o NAME``, ``+O NAME`` and ``--rcfile FILE`` take the next word, ``--`` and ``-`` end the options."""
+    k = start
+    while k < len(args):
+        a = args[k]
+        if a in ("--", "-"):
+            return k + 1
+        if len(a) < 2 or a[0] not in "-+":
+            break
+        k += 2 if a in _SHELL_OPTIONS_WITH_VALUE or not a.startswith("--") and a[-1] in "oO" else 1
+    return min(k, len(args))
 
 
 def _shell_text_hits(name: str, argv: list[str], intent: str, depth: int, state: dict[str, Any], sudo: bool) -> list[Hit]:
@@ -202,13 +223,26 @@ def _shell_text_hits(name: str, argv: list[str], intent: str, depth: int, state:
     if name == "alias":   # alias k='rm -rf ~': the text is a command that runs when the name is used
         return [h for a in argv[1:] if "=" in a and not a.startswith("-")
                 for h in _text_as_code(payload(a.partition("=")[2]), intent, depth, state, sudo)]
-    if name in _SSH_PROGRAMS:   # ssh -o ProxyCommand='...': a command ssh runs on this machine
+    if name in _SSH_PROGRAMS or name == "autossh":   # ssh -o ProxyCommand='...': a command ssh runs on this machine
         return [h for code in _ssh_local_commands(argv) for h in _text_as_code(code, intent, depth, state, sudo)]
+    if name == "mosh":   # mosh --ssh='ssh -o ProxyCommand=...': the command line mosh starts
+        return [h for a in argv[1:] if a.startswith("--ssh=")
+                for h in _text_as_code(payload(a.partition("=")[2]), intent, depth, state, sudo)]
+    if name == "fish":   # fish --command 'CODE', fish -C 'CODE' (--init-command): the long and the second form of -c
+        found: list[Hit] = []
+        for k, a in enumerate(argv[1:], 1):
+            if a in ("--command", "--init-command", "-C") and k + 1 < len(argv):
+                found.extend(_text_as_code(payload(argv[k + 1]), intent, depth, state, sudo))
+            elif a.startswith(("--command=", "--init-command=")):
+                found.extend(_text_as_code(payload(a.partition("=")[2]), intent, depth, state, sudo))
+        if found:
+            return found
     if name not in _SHELLS and name not in ("su", "eval", "trap"):
         return []
     code = None
     if name == "eval":
-        code = " ".join(payload(a) for a in argv[1:])   # the text each word gives, as for ``-c``
+        words = argv[2:] if argv[1:2] == ["--"] else argv[1:]   # eval -- 'CODE'
+        code = " ".join(payload(a) for a in words)   # the text each word gives, as for ``-c``
     elif name == "trap":
         words = [a for a in argv[1:] if a == "-" or not a.startswith("-")]
         code = payload(words[0]) if len(words) > 1 and words[0] != "-" else None
@@ -216,6 +250,12 @@ def _shell_text_hits(name: str, argv: list[str], intent: str, depth: int, state:
         for k, a in enumerate(argv[1:], 1):
             if a.startswith("-") and not a.startswith("--") and "c" in a[1:] and k + 1 < len(argv):
                 code = payload(argv[k + 1])  # with its newlines: a here-document's body in it is data, as it is bare
+                # bash -c -x 'CODE', sh -c -- 'CODE', bash -c -o pipefail 'CODE': options may follow -c, and the code is the
+                # first word that is none
+                later = _shell_options_end(argv, k + 1)
+                if k + 1 < later < len(argv):
+                    return [*_text_as_code(code, intent, depth, state, sudo),
+                            *_shell_text_hits(name, [argv[0], "-c", *argv[later:]], intent, depth, state, sudo)]
                 # bash -c $x 'CODE', bash -c "$@" 'CODE': a word that may be nothing, and then the next word is the code
                 if (not argv[k + 1] or _MAYBE_NOTHING.fullmatch(argv[k + 1])) and k + 2 < len(argv):
                     return [*_text_as_code(code, intent, depth, state, sudo),
@@ -279,11 +319,9 @@ def _destruction_hits(name: str, argv: list[str], bare: _Stage, intent: str, dep
         hit = _find_hit(argv) or find_reader_hit(argv, _run_by_find(argv), state.get("cwd"))
         if hit:
             out.append(hit)
-        for words in _run_by_find(argv):
-            out.extend(_stage_hits(_Stage(words, [], False, 0, sudo, list(bare.assigns)), intent, depth, dict(state)))
+        out.extend(_run_by_lister_hits(_run_by_find(argv), bare, intent, depth, state, sudo))
     elif name in ("fd", "fdfind"):
-        for words in _run_by_fd(argv):
-            out.extend(_stage_hits(_Stage(words, [], False, 0, sudo, list(bare.assigns)), intent, depth, dict(state)))
+        out.extend(_run_by_lister_hits(_run_by_fd(argv), bare, intent, depth, state, sudo))
     elif name in _POWERSHELLS:
         if code := _ps_command_text(argv):
             out.extend(_inner_hits([("code", code)], intent, depth, state, sudo))
@@ -411,7 +449,8 @@ def _stage_hits_read(stage: _Stage, intent: str, depth: int, state: dict[str, An
     if infra.ENABLED.get():   # --infra-rules: the words as written only, since a verb or a name of theirs is no path
         bare, _ = _unwrap(stage)
         if bare.argv:
-            found.extend(h for h in infra.stage_hits(replace(bare, argv=_expanded_argv(bare.argv)[0])) if h not in found)
+            # first, so that of two asks the one that names the deletion speaks (gsutil rm is also read as an upload)
+            found[:0] = [h for h in infra.stage_hits(replace(bare, argv=_expanded_argv(bare.argv)[0])) if h not in found]
     cwd = state.get("cwd")
     if cwd:
         for moved in _moved_stages(stage, cwd):
@@ -434,15 +473,34 @@ def _link_note(bare: _Stage, linked: _Stage) -> str:
     return f" ({first[0]} is a symbolic link that leads to {first[1]})" if first else ""
 
 
+def _run_by_lister_hits(commands: list[list[str]], bare: _Stage, intent: str, depth: int, state: dict[str, Any],
+                        sudo: bool) -> list[Hit]:
+    """The hits of the commands ``find -exec`` or ``fd -x`` runs. Each is read as a command of its own; a ``find`` that runs a
+    ``find`` that runs a ``find`` is followed three levels down and asked about beyond that, as other nesting is."""
+    if not commands:
+        return []
+    nested = state.get("listers", 0)
+    if nested >= _MAX_DEPTH:
+        return [_limit_hit(_TOO_DEEP)]
+    out: list[Hit] = []
+    for words in commands:
+        inner = {**state, "listers": nested + 1}
+        out.extend(_stage_hits(_Stage(words, [], False, 0, sudo, list(bare.assigns)), intent, depth, inner))
+    return out
+
+
 _RUN_BY_SHELL = frozenset({"PS4", "PROMPT_COMMAND"})   # variables whose value a shell expands or runs
+_DECLARES = frozenset({"export", "declare", "typeset", "readonly", "local"})
 
 
 def _stage_hits_as_written(stage: _Stage, intent: str, depth: int, state: dict[str, Any]) -> list[Hit]:
     bare, extras = _unwrap(stage)
     argv = bare.argv
     out: list[Hit] = _inner_hits(extras, intent, depth, state, bare.sudo)
-    for assign in bare.assigns:   # PS4='$(cat KEY)' bash -x: the shell expands or runs the value itself
-        if assign.partition("=")[0] in _RUN_BY_SHELL:
+    # PS4='$(cat KEY)' bash -x: the shell expands or runs the value itself; also ``export PROMPT_COMMAND=...`` and ``+=``
+    declared = argv[1:] if argv and argv[0] in _DECLARES else []
+    for assign in (*bare.assigns, *(a for a in declared if "=" in a and not a.startswith("-"))):
+        if assign.partition("=")[0].rstrip("+") in _RUN_BY_SHELL:
             out.extend(_text_as_code(payload(assign.partition("=")[2]), intent, depth, state, bare.sudo))
     if not argv:
         out.extend(_bare_redirect_hits(bare.redirects))
@@ -520,6 +578,8 @@ def _pipe_hits(stages: list[_Stage], intent: str) -> list[Hit]:
         secret: str | None = None  # DENY after a key or cloud credential, ASK after an .env or kube config
         for st in chain:
             bare, extras = _unwrap(st)
+            if readings := _other_readings(st):   # $x curl URL | sh: the first word may be nothing
+                bare, extras = _unwrap(readings[-1])
             if inside := _fetches_inside(bare, extras):
                 fetched = inside
             if not bare.argv:
@@ -755,6 +815,23 @@ def _read_feed(stages: list[_Stage], k: int) -> list[str]:
 # A first word that may be nothing, or no program, when the command runs: an expansion (``$x``, ``${x}``, ``"$@"``, ``$(echo)``,
 # ``$((1))``), the empty brace list ``{,}``, or the name that stands for a process substitution.
 _MAYBE_NOTHING = re.compile(r"\$\w+|\$[@*]|\$\{[^}]*\}|\$\(.*\)|`.*`|\{,\}|" + re.escape(_FD_WORD), re.S)
+_PLAIN_EXPANSION = re.compile(r"\$\w+|\$[@*]|\$\{[^}]*\}")
+
+
+def _may_be_nothing(word: str) -> bool:
+    """True for a first word that may be nothing when the command runs: one expansion, a run of plain ones (``$x$y``,
+    ``${a}${b}``), and the empty word, which is what ``"$@"`` is here because the reader drops ``$@`` where it stands."""
+    if not word or _MAYBE_NOTHING.fullmatch(word):
+        return True
+    at = 0
+    for _ in range(8):
+        m = _PLAIN_EXPANSION.match(word, at)
+        if not m:
+            return False
+        at = m.end()
+        if at == len(word):
+            return True
+    return False
 
 
 def _other_readings(stage: _Stage) -> list[_Stage]:
@@ -763,7 +840,7 @@ def _other_readings(stage: _Stage) -> list[_Stage]:
     out: list[_Stage] = []
     for _ in range(3):
         bare, _extras = _unwrap(stage)
-        if len(bare.argv) < 2 or not _MAYBE_NOTHING.fullmatch(bare.argv[0]):
+        if len(bare.argv) < 2 or not _may_be_nothing(bare.argv[0]):
             break
         stage = replace(bare, argv=bare.argv[1:])
         out.append(stage)
@@ -786,7 +863,8 @@ def _walk_stages(stages: list[_Stage], intent: str, depth: int, state: dict[str,
         for feeder in st.fed if depth < _MAX_DEPTH else []:   # bash <(echo 'rm -rf ~'): the text is the program
             hits.extend(_piped_text(feeder, st, intent, depth, sudo))
         # what is piped in comes from the stage before, and from the substitutions that stage reads (cat <(echo ...) | sh)
-        makers = [stages[k - 1], *stages[k - 1].fed] if st.piped and k else []
+        # ``$x curl URL | sh``: the stage before is read without a first word that may be nothing, too
+        makers = [stages[k - 1], *_other_readings(stages[k - 1]), *stages[k - 1].fed] if st.piped and k else []
         for n, reading in enumerate([st, *_other_readings(st)]):
             for maker in makers:
                 if depth < _MAX_DEPTH:  # echo 'rm -rf /' | sh: the text is the program
@@ -925,6 +1003,33 @@ def assess_shell(command: str, intent: str = "", powershell: bool = False, cwd: 
     infrastructure and database commands (``infra``)."""
     if not command or not command.strip():
         return None
+    differ: list[bool] = []
+    token = QUOTES_DIFFER.set(differ)
+    try:
+        found = _assess_shell_text(command, intent, powershell, cwd, homes, infra_rules)
+    finally:
+        QUOTES_DIFFER.reset(token)
+    if not differ:
+        return found
+    # a string with a substitution that holds a quote ends in one place for the shell and in another when read plainly:
+    # the command is read the plain way too, and the stricter verdict counts (see ``parsing.NESTED_QUOTES``)
+    nested_token = NESTED_QUOTES.set(False)
+    try:
+        plain = _assess_shell_text(command, intent, powershell, cwd, homes, infra_rules)
+    finally:
+        NESTED_QUOTES.reset(nested_token)
+    return max((found, plain), key=_held)
+
+
+def _held(hit: Hit | None) -> tuple[int, bool, bool, bool]:
+    """How firmly a verdict holds the call, to choose between two readings of one command."""
+    if hit is None:
+        return (0, False, False, False)
+    return (2 if hit.decision == DENY else 1, hit.grave, hit.firm, bool(hit.limit))
+
+
+def _assess_shell_text(command: str, intent: str, powershell: bool, cwd: str, homes: tuple[str, ...],
+                       infra_rules: bool) -> Hit | None:
     # a carriage return reaches the rules as a blank, so the text they are compared with is written the same way
     infra_token = infra.ENABLED.set(bool(infra_rules))
     raw_token = infra.RAW.set(command[:_MAX].replace("\r", " ") if infra_rules else "")
@@ -1031,6 +1136,8 @@ def _assess_file_as_written(path: str, content: Any, write: bool, intent: str) -
         if cred:
             hit = Hit(cred[0], f"reading {path}, {cred[1]}.", path)
             return _worst([hit], intent)
+        if record := own_record(path):
+            return Hit(ASK, f"reading {path}, {record}.", path)
         # a search of the whole home directory (or of a directory above it) reaches ~/.ssh and ~/.aws as well
         why = search_root(path) or (search_root(resolved) if (resolved := _from_workdir(path)) is not None else None)
         return _worst([Hit(ASK, f"reading {path}, {why}.", path)], intent) if why else None

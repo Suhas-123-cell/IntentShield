@@ -339,6 +339,12 @@ def _find_writes(argv: list[str]) -> list[str]:
 _IN_PLACE_RUNNERS = {"perl": ("eE", "iIMmxCFdDV"), "ruby": ("eIrCE", "iFKxW")}
 
 
+# sqlite3's own commands that write a file, whatever database is open: ``.output FILE``, ``.once FILE``, ``.save FILE``,
+# ``.backup FILE``, ``.clone FILE``, ``.log FILE``. sqlite3 takes a prefix of the name that is long enough (``.out``).
+_SQLITE_WRITES = re.compile(r"(?<![\w.])\.(?:ou(?:t(?:p(?:ut?)?)?)?|onc?e?|sa(?:ve?)?|ba(?:c(?:k(?:up?)?)?)?|clone|log)"
+                            r"[ \t]{1,8}(?:main[ \t]{1,8})?([^\s;]{1,400})", re.I)
+
+
 def written_paths(name: str, argv: list[str], redirects: list[tuple[str, str]] | None = None) -> list[str]:
     """The paths the command ``argv`` (program ``name``) writes, as written: the targets of its output redirects, and what the
     program does to its arguments (see the module's text). A path it only reads is not here."""
@@ -366,4 +372,6 @@ def written_paths(name: str, argv: list[str], redirects: list[tuple[str, str]] |
         out += _unzip_writes(args)
     elif name == "find":
         out += _find_writes(argv)
+    elif name in ("sqlite3", "sqlite"):
+        out += [m[1].strip("'\"") for a in args if "." in a for m in _SQLITE_WRITES.finditer(a)]
     return out

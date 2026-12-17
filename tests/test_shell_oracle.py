@@ -33,6 +33,7 @@ BODIES = ["x", "text", "a b", "$(" + CANARY + ")", "`" + CANARY + "`", "it's", '
 HERESTRINGS = ["cat <<<hello", "cat <<< hello", "cat <<<'w'", 'cat <<< "w x"', "read a <<<x", "cat <<<EOF", "bc <<<1+1"]
 ARITHMETIC = ["echo $((1<<n))", "(( x = 1<<2 ))", "[[ a == b ]]", "echo $[1<<2]", "x=$((1<<EOF))", "let 'x=1<<2'", "((1<<EOF))"]
 PLAIN = ["echo hi", ":", "true", "echo 'a b'", 'echo "a b"', "echo x # c", "cd /", "echo a; echo b",
+         'echo "$(echo "\'")"', 'echo "`echo "a b"`"', 'echo "$(echo "$(echo "x")" \')\')"',  # a substitution's own quotes
          "ls /nonexistent_zz 2>/dev/null", "echo 'it''s'", "echo \\#x", "x=1", "echo $'a\\x20b'", "echo $((2+3))", "{ :; }",
          "if true; then :; fi", "echo y # note \\", "# note \\"]
 CANARIES = [
