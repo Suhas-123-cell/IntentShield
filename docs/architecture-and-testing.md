@@ -382,20 +382,20 @@ give; CI uses `uv sync --group dev --frozen` and has none of those variables set
 Expect every test to pass. Measured on 2026-12-18 on the working tree after release 0.4.6, on macOS with Python 3.14.8, in a run
 detached from the terminal.
 
-`pytest --collect-only` lists 22495 test cases in that tree, which on macOS is the 22490 that passed and the 5
-that skipped. The cases come from 2789 test functions: a parametrised function is collected once for each set of arguments, so the
+`pytest --collect-only` lists 22658 test cases in that tree, which on macOS is the 22653 that passed and the 5
+that skipped. The cases come from 2840 test functions: a parametrised function is collected once for each set of arguments, so the
 larger figure counts cases. Count the functions with `pytest --collect-only -q | grep '::' | sed 's/\[.*//' | sort -u | wc -l`.
 
 | platform | result |
 |---|---|
-| macOS, Python 3.14.8 (2026-12-18) | 22490 passed, 5 skipped |
-| Linux container (Debian bookworm), Python 3.14 (2026-12-18) | 22482 passed, 12 skipped |
+| macOS, Python 3.14.8 (2026-12-18) | 22653 passed, 5 skipped |
+| Linux container (Debian bookworm), Python 3.14 (2026-12-18) | 22645 passed, 12 skipped |
 | Linux container, Python 3.11, with `--cov` (93.3% covered; the floor is 85%) (the 0.4.6 tree, 2026-11-19) | 19102 passed, 11 skipped |
 
 The Python 3.11 row is from the run of 2026-11-19 on the tree of release 0.4.6, which had 19113 test cases.
 
 The `lowest` job of CI (the lowest allowed version of every direct dependency) was run on this tree in the same container
-with Python 3.11 on 2026-12-18: 22482 passed, 12 skipped.
+with Python 3.11 on 2026-12-18: 22645 passed, 12 skipped.
 
 Measured on 2026-11-12 on the working tree released as 0.4.4, which had fewer tests:
 
@@ -495,6 +495,7 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_install_validation.py` | installer and `scan` input checks: ephemeral paths, `wrap` validating every entry first, `--judge` dry runs, the "Next:" line, the address the bare command prints |
 | `test_doctor_install_and_wrap.py` | what `doctor`, `install`, `wrap` and `unwrap` say and do |
 | `test_doctor_home_prefix.py`, `test_install_and_scan_messages.py` | `doctor` writes `~` only where a path starts, so a printed `wrap` command can be copied; what `install`, `wrap` and `scan` say when a file or a server is not what they expected |
+| `test_scan_roles.py` | the toxic-flow roles of `scan`: a tool worded to say nothing is placed by its parameters, by the config entry or by a server on another machine; an annotation adds a role and never removes one; the `unplaced_tools` note; malformed schemas and very large tool lists |
 | `test_scan.py`, `test_scan_surface.py`, `test_mcp_scan_command.py` | credential egress and `intentshield scan`; rules reading line breaks, tabs and Unicode tricks in structured values; scan edge cases |
 | `test_first_run_unhappy_paths.py` | what a new user sees when something is not as expected: a harness that is not on PATH, a settings file that does not parse, a directory where a file should be, a scan that cannot save its hashes, a server that is slow to start |
 | `test_install_and_doctor_details.py` | a settings file with a number JSON cannot write, `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, what an unread harness version costs on each harness, doctor lines, the proxy's version, `intentshield-mcp` on a terminal, the help of `intentshield` and `scan` |
