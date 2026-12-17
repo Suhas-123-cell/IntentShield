@@ -58,6 +58,7 @@ class Hit:
     trigger: str = ""   # the path or text a user may have asked for, to soften a deny to an ask
     escalate: bool = False  # an ask that is a deny where the text is written to a file that runs later, unseen
     limit: str = ""  # set on an ask raised because the command passes a limit of the reader (what could not be read, in words)
+    firm: bool = False  # an ask the allow list never relaxes: a deny the prompt softened, or one about the guard's own files
 
     def __post_init__(self) -> None:
         if len(self.reason) > 400:  # a reason that quotes a padded path stays readable
@@ -80,6 +81,17 @@ def _note_cap(why: str) -> None:
     caps = _CAPS.get()
     if caps is not None:
         caps.append(why)
+
+
+# Set while one call is read, and filled when a rule about the guard's own files, programs or settings fires on any part of it:
+# the verdict is then one the user's allow list does not relax (``Hit.firm``), whichever ask was chosen to speak for the call.
+_OWN: ContextVar[list[bool] | None] = ContextVar("intentshield_own_surface", default=None)
+
+
+def _note_own() -> None:
+    own = _OWN.get()
+    if own is not None:
+        own.append(True)
 
 
 @dataclass

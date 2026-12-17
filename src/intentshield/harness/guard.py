@@ -51,6 +51,8 @@ from .verdict import Verdict, _server_of, is_mutation
 if TYPE_CHECKING:
     from intentshield.threat_memory import ThreatMemory
 
+    from .allowlist import AllowList
+
 
 _TOOL_NAME = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 # Seconds the hooks skip the judge after it could not be reached or refused the key: each hook is its own
@@ -74,10 +76,13 @@ class HarnessGuard(SessionStore):
                  judge: str | None = None, threats: str | Path | None = None,
                  packs: str | Path | None = None, review_output_sourced_arguments: bool = True,
                  judge_outputs: bool = False, builtin_tools: bool = False, gemini_ask: bool = False,
-                 judge_pause: bool = False) -> None:
+                 judge_pause: bool = False, allow: "AllowList | None" = None) -> None:
         if review not in ("tainted", "always", "never") or outputs not in ("warn", "block"):
             raise ValueError(f"unknown review mode {review!r} or outputs mode {outputs!r}")
         self.review, self.outputs = review, outputs
+        # The user's allow list (``allowlist``): an ask of the text rules it covers is dropped (``_relaxed``). None: no list.
+        self.allow = allow
+        self.last_relaxed: tuple[str, str] | None = None  # (the entry, the rules' reason) of the ask this call was spared
         self.builtin_tools = builtin_tools  # also guard the harness's own shell, file and web tools
         # Gemini CLI: send an ask as an ask instead of a refusal. Measured: a real prompt in interactive 0.66.0;
         # approved by yolo in headless 0.37.1, and a wait with no end in headless 0.66.0. Hence opt-in.
@@ -381,8 +386,25 @@ class HarnessGuard(SessionStore):
         if verdict.decision == "deny":
             return verdict
         powershell = tool.rpartition(":")[2].lower() in ("powershell", "pwsh")
-        return self._stricter(verdict, dangerous.assess_shell(command, self._load(session)[0], powershell=powershell,
-                                                                  cwd=self.cwd, homes=self.homes))
+        risky = dangerous.assess_shell(command, self._load(session)[0], powershell=powershell, cwd=self.cwd, homes=self.homes)
+        return self._stricter(verdict, self._relaxed(session, "command", command, risky))
+
+    def _relaxed(self, session: str, kind: str, text: str, risky: "dangerous.Hit | None") -> "dangerous.Hit | None":
+        """``risky``, the text rules' hit on a shell command or on the path of a file tool, or None when it is an ask that an
+        entry of the user's allow list covers. Never a deny, never an ask the rules mark as more than the call's own text (a
+        limit of the reader, a deny the prompt softened, the guard's own files), and never in a session where a tool output
+        tried to instruct the agent. The session rules' own verdict is not touched: it is combined afterwards."""
+        if (self.allow is None or risky is None or risky.decision != "ask" or risky.limit or risky.firm
+                or self.review == "never"):
+            return risky
+        if self._load(session)[1] or self._flagged(session):
+            return risky
+        entry = self.allow.match(kind, text, self.cwd)
+        if entry is None:
+            return risky
+        if self.last_relaxed is None:
+            self.last_relaxed = (entry.pattern, risky.reason)
+        return None
 
     def _stricter(self, verdict: Verdict, risky: "dangerous.Hit | None") -> Verdict:
         """``verdict`` of the session rules against the text rules' hit: the text rules only ever make it stricter. An ask of
@@ -496,8 +518,8 @@ class HarnessGuard(SessionStore):
         verdict = self._file_session(session, tool, path, content, write)
         if verdict.decision == "deny":
             return verdict
-        return self._stricter(verdict, dangerous.assess_file(path, content, write, self._load(session)[0], cwd=self.cwd,
-                                                                         homes=self.homes))
+        risky = dangerous.assess_file(path, content, write, self._load(session)[0], cwd=self.cwd, homes=self.homes)
+        return self._stricter(verdict, self._relaxed(session, "write" if write else "read", path, risky))
 
     def _file_session(self, session: str, tool: str, path: str, content: Any = None, write: bool = False) -> Verdict:
         """A file read or write by a built-in tool. Light by design: only after an output tried to instruct

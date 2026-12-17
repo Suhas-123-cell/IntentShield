@@ -37,6 +37,7 @@ _MASKED_CHARS = 4_000  # of a text read for credentials before it is cut: the sc
 _WRITE_TIMEOUT = 1.0  # seconds a hook waits for a locked log before it gives the row up
 HELD = ("ask", "deny")
 RESULT = ("warn", "replace")
+RELAXED = "relaxed"   # a call the rules would have asked about, let through by an entry of the user's allow list
 _COLUMNS = ("at", "harness", "session", "cwd", "event", "tool", "kind", "decision", "reason", "target", "enforced")
 
 
@@ -205,11 +206,14 @@ def describe(harness: str, event: dict[str, Any]) -> tuple[str, str, str]:
 
 
 def record(path: str | Path, harness: str, event: Any, reply: Any = None, *, enforced: bool = True,
-           flagged: Verdict | None = None, failure: str = "", builtin_tools: bool = True) -> None:
+           flagged: Verdict | None = None, failure: str = "", builtin_tools: bool = True,
+           relaxed: tuple[str, str] | None = None) -> None:
     """Writes the row of one hook event, if it has one: a call (what ``reply`` answers, or a refusal for ``failure``, the reason
     the hook could not check it), or a result the guard flagged (``flagged``, the verdict of the scan). A call to a built-in
-    tool that a hook without ``builtin_tools`` let pass was not checked, and leaves no row. Never raises: a log that cannot be
-    written is said on stderr and the hook's answer stands."""
+    tool that a hook without ``builtin_tools`` let pass was not checked, and leaves no row. A call that passed because an entry
+    of the user's allow list covered the rules' ask (``relaxed``: the entry and the rules' reason) keeps its text, like a held
+    one, so the user can see what the list let through. Never raises: a log that cannot be written is said on stderr and the
+    hook's answer stands."""
     try:
         if not isinstance(event, dict):
             return
@@ -217,7 +221,10 @@ def record(path: str | Path, harness: str, event: Any, reply: Any = None, *, enf
         tool, kind, target = describe(harness, event)
         if name in translation.CALL_EVENTS or (failure and translation.looks_like_call(event)):
             decision, reason = ("deny", failure) if failure else answer(harness, reply)
-            if decision not in HELD:
+            if decision not in HELD and relaxed is not None:
+                decision = RELAXED
+                reason = f"allow list entry: {relaxed[0]}. Without it, the hook would have asked: {relaxed[1]}"
+            elif decision not in HELD:
                 if kind != "mcp" and not builtin_tools:
                     return
                 target = ""
@@ -300,6 +307,8 @@ def _summary(counts: dict[tuple[str, bool], int], span: str, path: Path) -> list
     if any(not enforced for _, enforced in counts):
         lines.append(f"  log-only: {counts.get(('ask', False), 0)} would have been asked about, "
                      f"{counts.get(('deny', False), 0)} would have been refused")
+    if listed := sum(n for (decision, _), n in counts.items() if decision == RELAXED):
+        lines.append(f"  {_plural(listed, 'call')} let through by your allow list (`intentshield allow list`)")
     if results := sum(n for (decision, _), n in counts.items() if decision in RESULT):
         lines.append(f"  {_plural(results, 'tool result')} flagged for trying to instruct the agent")
     return lines
@@ -310,7 +319,7 @@ def _line(row: dict[str, Any]) -> list[str]:
         stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(row["at"]))
     except (OverflowError, OSError, ValueError):  # a time no calendar holds
         stamp = "----------------"
-    what = row["decision"] if row["enforced"] else f"would {row['decision']}"
+    what = "allow-listed" if row["decision"] == RELAXED else row["decision"] if row["enforced"] else f"would {row['decision']}"
     head = f"{stamp}  {row['harness']:<6}  {what:<13}  {_show(row['tool'], _NAME_CHARS)}"
     if row["target"]:
         head += f"  {_show(row['target'], TARGET_CHARS + 20)}"
@@ -331,7 +340,7 @@ def run(args: argparse.Namespace) -> int:
         log = DecisionLog(path, readonly=True)
         try:
             since = time.time() - seconds
-            wanted = None if args.all else (*HELD, *RESULT)
+            wanted = None if args.all else (*HELD, *RESULT, RELAXED)
             counts = log.counts(since, args.harness)
             rows = log.rows(since, args.harness, wanted, args.limit)
             total = sum(n for (decision, _), n in counts.items() if wanted is None or decision in wanted)
@@ -353,6 +362,8 @@ def run(args: argparse.Namespace) -> int:
         print()
     for row in rows:
         print("\n".join(_line(row)))
+    if any(decision == "ask" for decision, _ in counts):
+        print("\nTo let a command or a file that is asked about pass from now on: `intentshield allow --help`.")
     if total > len(rows):
         print(f"... and {total - len(rows)} more; -n {total} lists them all.")
     elif not rows:

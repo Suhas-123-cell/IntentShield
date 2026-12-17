@@ -16,7 +16,7 @@ from typing import Any
 
 from intentshield import translation
 
-from . import decisions
+from . import allowlist, decisions
 from .events import _session_key, handle
 from .guard import HarnessGuard
 from .text import _no_surrogates
@@ -214,7 +214,8 @@ def main(argv: list[str] | None = None) -> None:
                              catalog=args.catalog, judge=args.judge, threats=threats, packs=args.packs,
                              review_output_sourced_arguments=not args.allow_sourced_reads,
                              judge_outputs=args.judge_outputs, builtin_tools=args.builtin_tools,
-                             gemini_ask=args.gemini_ask, judge_pause=True)
+                             gemini_ask=args.gemini_ask, judge_pause=True,
+                             allow=_allow_list(args, event, given))
         if not args.no_translate:
             guard.translation = translation.resolve(args.harness, event)
             if event.get("hook_event_name") in translation.CALL_EVENTS:
@@ -228,7 +229,7 @@ def main(argv: list[str] | None = None) -> None:
         guard.from_harness = translation.harness_running(args.harness)
         reply = handle(args.harness, event, guard)
         decisions.record(log, args.harness, event, reply, enforced=not args.log_only, flagged=guard.last_result,
-                         builtin_tools=args.builtin_tools)
+                         builtin_tools=args.builtin_tools, relaxed=guard.last_relaxed)
         if args.log_only:  # nothing is answered, so nothing is said about settings that loosen an answer either
             reply = decisions.silent(args.harness, event)
         else:
@@ -267,6 +268,14 @@ def main(argv: list[str] | None = None) -> None:
 
 
 _REPLY = threading.Lock()  # whoever answers first (the deadline or the main thread) holds it for good
+
+
+def _allow_list(args: argparse.Namespace, event: dict[str, Any], given: list[str]) -> allowlist.AllowList | None:
+    """The user's allow list, read only for a call and only by a hook that guards the built-in tools (the list is for their
+    rules). ``given`` is the hook's command line: a database it names there has its list next to it."""
+    if not args.builtin_tools or event.get("hook_event_name") not in translation.CALL_EVENTS:
+        return None
+    return allowlist.for_hook(args.db, given)
 
 
 def _check_settings(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:

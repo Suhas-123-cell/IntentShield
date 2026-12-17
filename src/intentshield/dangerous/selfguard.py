@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import fnmatch
+import functools
 import os
 import posixpath
 import re
 from contextvars import ContextVar
 from dataclasses import replace
 from pathlib import Path
+from typing import Callable, ParamSpec, TypeVar
 
 from .core import (
     _MAX_DEPTH,
@@ -22,6 +24,7 @@ from .core import (
     _is_opt,
     _limit_hit,
     _note_cap,
+    _note_own,
     _Stage,
 )
 from .parsing import _INTERPRETERS
@@ -29,6 +32,22 @@ from .paths import _clean_path, _cred_level, _ends_in_glob, _glob_hits, _home_or
 from .writes import _find_roots
 
 # --- the guard's own surface -------------------------------------------------------------------------------------
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+
+
+def _own(rule: Callable[_P, _R | None]) -> Callable[_P, _R | None]:
+    """``rule`` as it is, and a note (``core._OWN``) whenever it finds something: a verdict about the guard's own files is one
+    the user's allow list does not relax, also when another ask of the same call is the one reported."""
+    @functools.wraps(rule)
+    def noted(*args: _P.args, **kwargs: _P.kwargs) -> _R | None:
+        found = rule(*args, **kwargs)
+        if found is not None:
+            _note_own()
+        return found
+    return noted
+
 
 _GUARD_SURFACE = re.compile(
     r"(?:^|/)(?:\.claude/(?:settings[\w.-]*\.json|hooks/)|\.codex/(?:config\.toml|hooks\.json)|\.cursor/hooks\.json|"
@@ -66,6 +85,11 @@ _SQL_STDIN = re.compile(
     r"(?:^|[;&|(\n]\s{0,5})sqlite3?\b[^\n;&|]{0,1200}" + _DB + r"[^\n;&|]{0,1200}(?<!<)<(?!<)|"
     r"(?:^|[;&|(\n]\s{0,5})sqlite3?\b[^\n;&|]{0,1200}(?<!<)<(?!<)[^\n;&|]{0,1200}" + _DB + r"|"
     r"(?<!\|)\|\s{0,5}sqlite3?\b[^\n;&|]{0,1200}" + _DB + r"['\"]?\s{0,5}(?:$|[;&|)\n<>])", re.I)
+_ALLOW_ACTIONS = frozenset({"command", "read", "write", "remove"})   # of ``intentshield allow``: the ones that change the list
+_ALLOW_FILE = "allow.json"
+# Code of an interpreter that loads IntentShield's own command line (``from intentshield.__main__ import main``).
+_OWN_COMMAND_CODE = re.compile(r"\bintentshield\b[^\n]{0,200}\b(?:__main__|main|allowlist|install)\b")
+_OWN_CHANGE_CODE = re.compile(r"\b(?:allow|uninstall|unwrap)\b|\ballowlist\b[^\n]{0,200}\b(?:save|run|default_path)\b")
 _PACKAGE_MANAGERS = frozenset({"pip", "pip3", "pipx", "uv", "conda", "mamba", "poetry", "pdm", "brew", "python", "python3"})
 _SELF_WRITE_CODE = re.compile(r"\b(?:write|dump|unlink|remove|rmtree|replace|rename|truncate|write_text|copyfile|move)\b|"
                               r"open\([^)]{0,200}['\"][wa]", re.I)
@@ -141,6 +165,7 @@ def _relocated_settings(path: str) -> bool:
                                for spelled in _relocated_spellings(path) for d in moved)
 
 
+@_own
 def guard_surface(path: str) -> tuple[str, str] | None:
     """(decision, why) when ``path`` holds the hook settings of a harness, IntentShield's own state (database, API key), its
     programs, its installed package or an MCP client file that runs a server behind its proxy: what an agent would change to
@@ -178,6 +203,7 @@ _WHY_DIR = ("a directory that holds the hook settings of a harness or IntentShie
             "switched off")
 
 
+@_own
 def guard_dir(path: str, whole: bool = True) -> tuple[str, str] | None:
     """(decision, why) when removing, moving or (recursively) changing ``path`` takes the hook settings with it: the directory
     that holds them (``~/.claude``, ``.codex``, ``.cursor``, ``.gemini``, ``.claude/hooks``), spelled alone (when ``whole``: the
@@ -240,25 +266,54 @@ def _find_reaches_settings(args: list[str]) -> bool:
     return not names or any(fnmatch.fnmatchcase(name, pattern) for pattern in names for name in _GUARD_FILE_NAMES)
 
 
+@_own
 def _guard_text(data: str, text: str) -> Hit | None:
     """Commands that delete or change IntentShield's own files or programs, or edit its database, by their text (a command
     that starts with the program, so a commit message that names them does not count)."""
     if _SELF_FILES.search(data):
         return Hit(ASK, "this deletes or changes IntentShield's own files or programs, which switches the guard off.")
+    if ".intentshield" in text and _ALLOW_FILE in text:   # by any program: a list the agent wrote would switch asks off
+        return Hit(ASK, "this names IntentShield's allow list, which only the user changes (`intentshield allow list` "
+                        "prints it).")
     if _SELF_SQL.search(text) and (_SQL_WRITE.search(text) or _SQL_DOT.search(text) or _SQL_STDIN.search(text)):
         return Hit(ASK, "this edits IntentShield's own database (sessions, taint, threat memory).")
     return None
 
 
+def _own_command(argv: list[str]) -> Hit | None:
+    """IntentShield's own command, wherever the words of one command name it (``uvx --from intentshield-mcp intentshield
+    allow ...``), when what it is told to do changes or removes the guard. One pass over the words: after the program's name
+    the first word that is no option is the subcommand (``intentshield -- allow`` too), and after ``allow`` any later word
+    that names an action changes the list."""
+    dry = "--dry-run" in argv
+    asks_help = "--" not in argv and ("--help" in argv or "-h" in argv)   # argparse prints the help and does nothing
+    state = ""
+    for word in argv:
+        if state != "allow" and _bin(word) == "intentshield":
+            state = "program"
+        elif not state or word.startswith("-"):
+            continue
+        elif state == "program":
+            if word in ("uninstall", "unwrap", "install", "wrap") and not dry:
+                return Hit(ASK, f"intentshield {word} changes or removes the guard.")
+            if re.search(r"[$`]", word):
+                return Hit(ASK, "the intentshield command to run is built when the line runs, so it may be one that changes or "
+                                "removes the guard.")
+            state = "allow" if word == "allow" and not asks_help else ""
+        # Only the user changes the list of what is not asked about; printing it changes nothing. A word is also read as a
+        # path from the working directory, hence its last part.
+        elif posixpath.basename(word) in _ALLOW_ACTIONS or re.search(r"[$`]", word):
+            return Hit(ASK, "intentshield allow changes the user's allow list, which is how an ask is switched off.")
+    return None
+
+
+@_own
 def _guard_hit(name: str, argv: list[str], stage: _Stage) -> Hit | None:
     """A program that deletes, empties or moves a file of the guard's own surface (a harness's hook settings, the state
     directory, the programs, the package). Writes by redirect, ``tee``, ``cp``, ``ln``, ``dd``, ``sed -i`` are read by
     ``_persist_hit``."""
-    words = [_bin(a) for a in argv[:5]]
-    if "intentshield" in words:
-        rest = argv[words.index("intentshield") + 1:]
-        if rest and rest[0] in ("uninstall", "unwrap", "install", "wrap") and "--dry-run" not in argv:
-            return Hit(ASK, f"intentshield {rest[0]} changes or removes the guard.")
+    if (own := _own_command(argv)) is not None:
+        return own
     if name in _PACKAGE_MANAGERS and any(a in ("uninstall", "remove") for a in argv[1:4]) and any(
             a.lower().startswith("intentshield") for a in argv[1:]):
         return Hit(ASK, f"{name} uninstalls the IntentShield package, which removes the guard.")
@@ -302,6 +357,8 @@ def _guard_hit(name: str, argv: list[str], stage: _Stage) -> Hit | None:
                        "ld's state).")
         if re.search(_DB, joined, re.I) and _SQL_WRITE.search(joined):
             return Hit(ASK, "this program's code edits IntentShield's own database (sessions, taint, threat memory).")
+        if _OWN_COMMAND_CODE.search(joined) and _OWN_CHANGE_CODE.search(joined):
+            return Hit(ASK, "this program's code runs IntentShield's own command, which can change or remove the guard.")
     return None
 
 

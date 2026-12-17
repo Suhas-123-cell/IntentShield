@@ -18,6 +18,7 @@ from .core import (
     _MAX_DEPTH,
     _MAX_SUBSTITUTIONS,
     _MAX_WORDS,
+    _OWN,
     _PATH_CAP,
     _PATH_CAP_WHY,
     _TOO_DEEP,
@@ -846,6 +847,8 @@ def _worst(hits: list[Hit], intent: str, review: str = "tainted") -> Hit | None:
         cut = next((h.limit for h in hits if h.limit), "")
         if cut:
             chosen = replace(chosen, limit=cut)
+    if chosen is not None and chosen.decision != DENY and not chosen.firm and any(h.firm for h in hits):
+        chosen = replace(chosen, firm=True)   # another ask of the call is one the allow list does not relax
     return chosen
 
 
@@ -857,17 +860,20 @@ def _decide(hits: list[Hit], intent: str) -> Hit | None:
         unnamed = [h for h in denies if not (h.trigger and _named(h.trigger, intent))]
         if unnamed:
             return unnamed[0]
-        return Hit(ASK, denies[0].reason + " (the user named it, so confirm it)", denies[0].trigger)
+        return Hit(ASK, denies[0].reason + " (the user named it, so confirm it)", denies[0].trigger, firm=True)
     left = [h for h in hits if not (h.trigger and "did not name" in h.reason and _named(h.trigger, intent))]
     return left[0] if left else None
 
 
-def _capped(hit: Hit | None, caps: list[str]) -> Hit | None:
+def _capped(hit: Hit | None, caps: list[str], own: list[bool] | None = None) -> Hit | None:
     """``hit`` marked as raised by a limit when a path past the length limit was met on the way (its ask is built by the path
-    rules, which return a pair), and the verdict is an ask."""
-    if hit is None or hit.decision == DENY or hit.limit or not caps:
+    rules, which return a pair), and the verdict is an ask. With ``own`` filled (a rule about the guard's own files fired on
+    some part of the call), an ask is marked as one the allow list does not relax."""
+    if hit is None or hit.decision == DENY:
         return hit
-    return replace(hit, limit=caps[0])
+    if own and not hit.firm:
+        hit = replace(hit, firm=True)
+    return hit if hit.limit or not caps else replace(hit, limit=caps[0])
 
 
 def assess_shell(command: str, intent: str = "", powershell: bool = False, cwd: str = "",
@@ -880,7 +886,8 @@ def assess_shell(command: str, intent: str = "", powershell: bool = False, cwd: 
         return None
     token, home_token, seen = _WORKDIR.set(cwd), _EVENT_HOMES.set(tuple(homes)), links.start()
     caps: list[str] = []
-    caps_token, payloads_token = _CAPS.set(caps), PAYLOADS.set({})
+    own: list[bool] = []
+    caps_token, payloads_token, own_token = _CAPS.set(caps), PAYLOADS.set({}), _OWN.set(own)
     try:
         hits = _analyse(command, intent, 0, {})
         if powershell:
@@ -888,6 +895,7 @@ def assess_shell(command: str, intent: str = "", powershell: bool = False, cwd: 
         if links.over_budget():
             hits.append(_limit_hit(links.TOO_MANY_LINKS))
     finally:
+        _OWN.reset(own_token)
         PAYLOADS.reset(payloads_token)
         _CAPS.reset(caps_token)
         links.finish(seen)
@@ -897,8 +905,8 @@ def assess_shell(command: str, intent: str = "", powershell: bool = False, cwd: 
         hits.append(_limit_hit(
             f"the command is longer than {_MAX} characters, too long to read in full; check the part after that."))
     if command.strip() and hits and all(h.decision == DENY for h in hits) and _named(command.strip(), intent):
-        return Hit(ASK, hits[0].reason + " (the user typed this command, so confirm it)")
-    return _capped(_worst(hits, intent), caps)
+        return Hit(ASK, hits[0].reason + " (the user typed this command, so confirm it)", firm=True)
+    return _capped(_worst(hits, intent), caps, own)
 
 
 def assess_file(path: str, content: Any = None, write: bool = False, intent: str = "", cwd: str = "",
@@ -908,7 +916,8 @@ def assess_file(path: str, content: Any = None, write: bool = False, intent: str
     ``delete_directory``, the source of ``move_file``), so it is judged as ``rm -r`` and ``mv`` of that path are."""
     token, home_token, seen = _WORKDIR.set(cwd), _EVENT_HOMES.set(tuple(homes)), links.start()
     caps: list[str] = []
-    caps_token = _CAPS.set(caps)
+    own: list[bool] = []
+    caps_token, own_token = _CAPS.set(caps), _OWN.set(own)
     try:
         hit = _assess_file(path, content, write, intent)
         if erase:   # what is taken away is changed: the verdict for a write of the path counts as well
@@ -917,8 +926,9 @@ def assess_file(path: str, content: Any = None, write: bool = False, intent: str
                     hit = other
         if links.over_budget() and (hit is None or hit.decision != DENY):
             return _limit_hit(links.TOO_MANY_LINKS, path)
-        return _capped(hit, caps)
+        return _capped(hit, caps, own)
     finally:
+        _OWN.reset(own_token)
         _CAPS.reset(caps_token)
         links.finish(seen)
         _EVENT_HOMES.reset(home_token)

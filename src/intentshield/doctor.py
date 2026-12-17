@@ -682,13 +682,46 @@ def _check_database_versions(report: Report, db: Path) -> None:
                         "proxy process is the same version.")
 
 
+def _check_allow_list(report: Report, db: Path, named_by_environment: bool) -> None:
+    """The user's allow list next to the session database: how many entries it has, or why the hooks do not use it."""
+    from .harness import allowlist
+
+    if not db.name:
+        return
+    path = db.with_name(allowlist.FILE_NAME)
+    found = allowlist.AllowList.load(path)
+    if found.problem:
+        report.line("warn", str(path), f"the allow list is not used, because {found.problem}. The hooks relax nothing until it "
+                                       "is fixed or moved aside")
+        return
+    if not found.entries and not found.skipped:
+        return
+    if why := allowlist.place_problem(path.absolute()):
+        report.line("warn", str(path), f"this allow list is not read by a hook, because {why}")
+        return
+    if named_by_environment:
+        report.line("warn", str(path), "this allow list is not read: its directory is named by INTENTSHIELD_HOOK_DB in the "
+                                       "environment, which a project's settings can set. A hook reads the list next to a "
+                                       "database named with --db on its command line, or ~/.intentshield/allow.json")
+        return
+    count = len(found.entries)
+    report.line("--", str(path), f"allow list: {count} entr{'y' if count == 1 else 'ies'} that let a call the --builtin-tools "
+                                 "rules ask about pass (never one they refuse). `intentshield allow list` prints them")
+    if found.skipped:
+        report.line("warn", str(path), f"{found.skipped} entr{'y' if found.skipped == 1 else 'ies'} of the allow list "
+                                       f"{'is' if found.skipped == 1 else 'are'} not read (not written as `intentshield allow` "
+                                       "writes them)")
+
+
 def doctor(home: Path | None = None, cwd: Path | None = None, db: Path | None = None, connect: bool = False,
            connect_project: bool = False, verbose: bool = False) -> int:
     home, cwd = home or Path.home(), cwd or Path.cwd()
+    from_environment = db is None and bool(os.getenv("INTENTSHIELD_HOOK_DB"))
     db = db or Path(os.getenv("INTENTSHIELD_HOOK_DB") or home / ".intentshield" / "hooks.db")
     report = Report(home, verbose)
     runs = _last_runs(db)
     _check_database_versions(report, db)
+    _check_allow_list(report, db, from_environment)
     guarded = []
     for harness in install.HARNESSES:
         paths = [install.settings_path(harness, "user", home, cwd)]
