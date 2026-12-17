@@ -157,7 +157,8 @@ def _entry_problem(server: Any) -> str:
 def _require_file(path: Path) -> None:
     if not path.exists():
         raise FileNotFoundError(f"{path} was not found: the file does not exist. Servers added with `claude mcp add` are in "
-                                "~/.claude.json; a project's are in .mcp.json")
+                                "~/.claude.json; a project's are in .mcp.json. `intentshield doctor` names the file each "
+                                "client uses and the wrap command for it")
 
 
 SUPPORTED = ("a JSON file with an 'mcpServers' object (Claude Code, Cursor, Gemini CLI, Windsurf, Claude Desktop), a "

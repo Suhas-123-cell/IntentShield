@@ -341,7 +341,7 @@ carries a copy as `intentshield/configs/policy.json`).
 
 | Variable | Purpose |
 |---|---|
-| `INTENTSHIELD_AGENT_TOKEN` | Bearer token for the agent-facing routes (details below the table). |
+| `INTENTSHIELD_AGENT_TOKEN` | Bearer token for the agent-facing routes (details below the table). It needs `INTENTSHIELD_CONTROL_TOKEN` too: `serve` does not start without it, so the approval queue is never left open. |
 | `INTENTSHIELD_CONTROL_TOKEN` | Bearer token for the human approval endpoint. |
 | `INTENTSHIELD_RATE_LIMIT_PER_MIN` | Per-client request limit for the web API and, in proxy mode over Streamable HTTP, `/mcp` (default 120, `0` disables). In memory, per process. |
 | `INTENTSHIELD_THREAT_DB`, `INTENTSHIELD_THREAT_MEMORY`, `INTENTSHIELD_THREAT_PACKS` | Hook threat memory file, on/off switch (default on) and threat pack directory. |

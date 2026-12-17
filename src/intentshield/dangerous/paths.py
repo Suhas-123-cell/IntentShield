@@ -542,7 +542,7 @@ def _cred_level_named(path: str) -> tuple[str, str] | None:
             return ASK, "a file named like an SSH private key, in a test directory"
         return DENY, "an SSH private key"
     if base in (".netrc", "_netrc"):
-        return DENY, "~/.netrc"
+        return DENY, "a file of host logins and passwords"
     if _SOFT_FILES.search(n):
         return ASK, "a credential file"
     if _ENV_FILE.match(base) and not _ENV_SAMPLE.search(base):

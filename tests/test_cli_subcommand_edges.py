@@ -71,6 +71,30 @@ def test_the_version_option_is_not_listed_under_every_subcommand(capsys):
 
 # --- the dashboard port ----------------------------------------------------------------------------------------------------
 
+def test_a_setting_the_server_refuses_to_start_with_is_one_line_and_no_traceback(monkeypatch, capsys):
+    import uvicorn
+
+    def refuse(*_a, **_k):   # what the app factory raises for an agent token with no control token
+        raise ValueError("INTENTSHIELD_CONTROL_TOKEN is required when INTENTSHIELD_AGENT_TOKEN is set")
+
+    monkeypatch.setattr(uvicorn, "run", refuse)
+    monkeypatch.setattr(cli, "_port_problem", lambda port: "")
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["serve", "--port", "18999"])
+    assert stop.value.code == 1
+    assert capsys.readouterr().err.strip().splitlines()[-1] == (
+        "intentshield serve: INTENTSHIELD_CONTROL_TOKEN is required when INTENTSHIELD_AGENT_TOKEN is set")
+
+
+def test_the_app_refuses_an_agent_token_with_no_control_token(tmp_path, monkeypatch):
+    from intentshield.api import create_app
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError, match="INTENTSHIELD_CONTROL_TOKEN is required when INTENTSHIELD_AGENT_TOKEN is set"):
+        create_app(database_path=tmp_path / "a.db", agent_token="tok-agent-1234567890", control_token="")
+
+
 @pytest.mark.parametrize("port", [0, -1, 65536, 99999])
 def test_a_port_that_is_not_a_port_number_is_refused_in_one_line(port, monkeypatch, capsys):
     import uvicorn

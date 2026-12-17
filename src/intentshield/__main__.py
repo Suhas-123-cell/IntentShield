@@ -66,8 +66,12 @@ def serve(port: int = 8000) -> None:
     print(f"IntentShield dashboard on http://127.0.0.1:{port}, Ctrl-C to stop; `intentshield --help` for commands", flush=True)
     # No proxy headers: every local client would be a trusted proxy and could pick its own
     # address in X-Forwarded-For, dodging the rate limit.
-    uvicorn.run("intentshield.api:create_app", factory=True, host="127.0.0.1", port=port, reload=False,
-                proxy_headers=False)
+    try:
+        uvicorn.run("intentshield.api:create_app", factory=True, host="127.0.0.1", port=port, reload=False,
+                    proxy_headers=False)
+    except ValueError as exc:   # a setting the server refuses to start with (an agent token with no control token)
+        print(f"intentshield serve: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None
 
 
 def main(argv: list[str] | None = None) -> None:

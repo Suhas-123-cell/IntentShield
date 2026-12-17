@@ -240,6 +240,10 @@ ANCESTRY_ENV = "INTENTSHIELD_ANCESTRY_SOURCES"   # a comma list of sources to tr
 ANCESTRY_SOURCES = ("proc", "libproc", "ps")
 
 
+# What a Gemini CLI build does with a hook's ask, in words (the classes are those of the study's table).
+_GEMINI_ASK = {"hangs": "is off by default, because its prompt stalls a run with no one there to answer",
+               "dropped": "is ignored by this build, so the call would run"}
+
 class Ancestry(list[tuple[str, str]]):
     """(tty, command line) of this process's ancestors, nearest first, as ``_ancestors`` read them, plus what a reader of the mode
     needs to know about the reading: ``source`` (which reader produced it), and ``complete`` (the walk reached the top, or its
@@ -625,7 +629,9 @@ class Semantics:
                 return "deny", "Gemini CLI drops an ask for a trusted MCP tool, so an ask is not a guard there"
             if ask == "hangs" and gemini_ask:   # a built-in tool (shell, read, write...) gets the shell's measured behaviour
                 return "ask", ""
-            return "deny", f"Gemini CLI {_show(self.version)}: an ask is {ask}{note}; --gemini-ask is the opt-in"
+            does = _GEMINI_ASK.get(ask, f"is not measured to show a prompt (class {ask})")
+            how = "; `intentshield install gemini --builtin-tools --gemini-ask` turns the prompt on" if ask == "hangs" else ""
+            return "deny", f"on Gemini CLI {_show(self.version)} a hook's ask {does}{note}{how}"
         if self.harness == "codex":
             return "deny", "Codex CLI does not support a hook's ask (the call runs)"
         if self.harness == "cursor":

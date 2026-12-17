@@ -120,6 +120,15 @@ def test_gemini_interactive_ask_needs_the_opt_in_a_shell_call_and_a_release_that
     assert _sem("gemini", "0.20.0", "interactive").ask_reply("shell", gemini_ask=True)[0] == "deny"   # below the measured ones
 
 
+def test_the_reason_gemini_gives_for_a_refused_ask_is_a_sentence_that_names_the_install_command():
+    reason = _sem("gemini", "0.50.1", "interactive").ask_reply("shell", gemini_ask=False)[1]
+    assert reason == ("on Gemini CLI 0.50.1 a hook's ask is off by default, because its prompt stalls a run with no one there "
+                      "to answer; `intentshield install gemini --builtin-tools --gemini-ask` turns the prompt on")
+    dropped = _sem("gemini", "0.37.1", "interactive").ask_reply("shell", gemini_ask=True)[1]
+    assert "is ignored by this build, so the call would run" in dropped and "--gemini-ask" not in dropped
+    assert "(class " in _sem("gemini", "0.20.0", "interactive").ask_reply("shell", gemini_ask=True)[1]
+
+
 def test_codex_never_asks_and_cursor_keeps_its_hand_written_mapping():
     assert _sem("codex", "0.166.0", "interactive").ask_reply("shell")[0] == "deny"
     guard = HarnessGuard.__new__(HarnessGuard)

@@ -29,7 +29,7 @@ uv tool install intentshield-mcp   # or: pipx install intentshield-mcp
 intentshield demo                  # sample calls through the real hook: an allow, an ask, a deny; no settings change, nothing runs
 intentshield install claude        # the hook; or codex, cursor, gemini. MCP calls only: add --builtin-tools for shell, file and web tools (best effort)
                                    # --scope project: this directory only (not Codex)
-intentshield wrap .mcp.json        # the proxy, on the file that lists your MCP servers (~/.claude.json, or a project .mcp.json); it needs that file
+intentshield wrap .mcp.json        # the proxy, on the file that lists your MCP servers; `intentshield doctor` names it for each client
 intentshield-mcp-verify --demo --stdio --summary   # optional: the proxy's own check against a bundled demo server
 ```
 
