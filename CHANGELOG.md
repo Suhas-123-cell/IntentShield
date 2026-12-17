@@ -8,7 +8,8 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
 
 ### Upgrading from 0.4.6
 
-Nothing to run: installed hooks and wrapped servers keep working. Verdicts that are weaker than 0.4.6:
+Nothing to run: installed hooks and wrapped servers keep working. The hooks now also write a decision log,
+`~/.intentshield/decisions.db` (what it keeps is under Added). Verdicts that are weaker than 0.4.6:
 
 - **Only with `--builtin-tools`:** a here-document body inside `bash -c`, `bash -lc`, `sh -c` or `eval` (how Codex CLI sends a
   command) gets the bare verdict: a commit message naming `rm -rf /` is allowed ([rules](docs/rules.md#what-the-parser-reads)).
@@ -36,6 +37,13 @@ Nothing to run: installed hooks and wrapped servers keep working. Verdicts that 
 
 ### Added
 
+- A decision log. The hooks write one row for every call they check to `~/.intentshield/decisions.db`, and `intentshield log`
+  prints how many calls were checked and each one that was asked about or refused, with the reason (`--since`, `--harness`,
+  `--all`, `-n`, `--json`). The command or path is kept only for a call that was held, cut to 200 characters, with credentials
+  and what a command names as a password, secret, token or key masked; rows last 30 days ([guide](docs/guide.md#log-only-mode-and-the-decision-log)).
+- `intentshield install <harness> --log-only`: the hooks record what they would ask about or refuse and block nothing, so you
+  can see what IntentShield would do in your own work first. `doctor` warns about such an install, and there is no environment
+  variable for it ([guide](docs/guide.md#log-only-mode-and-the-decision-log)).
 - `--version` on `intentshield-hook`, `intentshield-mcp`, `intentshield-demo-mcp`, `intentshield-mcp-verify`, `intentshield-eval`
   and `intentshield-threats`.
 - `intentshield <command> --version` and `intentshield-wrap-hook --version` print the version

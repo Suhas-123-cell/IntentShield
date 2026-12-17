@@ -80,8 +80,8 @@ tool when** you need rules for infrastructure and database commands, Windows, cu
 | Checks on MCP calls: argument provenance, description pinning, result checks (their pages name no MCP checks) | cc-safety-net, dcg | ahead |
 | Description pinning and rug-pull checks (its page does not claim them) | Doberman | ahead |
 | Hook plus proxy plus a taint record of untrusted values | Doberman | level |
-| Decision log and policy file | Doberman | behind |
-| Log-only mode, audit log, number of harnesses | Belay | behind |
+| Policy file | Doberman | behind |
+| Log-only mode for the proxy too (ours: the hooks only), hash-chained audit log, number of harnesses | Belay | behind |
 | Description pinning and argument provenance (its page names response scanning only) | Belay | ahead |
 | Allow once and a user allowlist | dcg | behind |
 | Refusing what it cannot read by default (its default is fail-open) | dcg | ahead |

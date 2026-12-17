@@ -57,6 +57,7 @@ nothing anywhere itself; only the optional judge and Prompt Guard send text to a
 | File | What it holds | How long |
 |---|---|---|
 | `hooks.db` (`INTENTSHIELD_HOOK_DB` or `--db`) | per session: the user's prompts, the values taken from tool results, and the last hook time and working directory per harness (details below the table) | a session is deleted after 7 days without a hook event, or 30 days if a result in it was flagged (details below the table) |
+| `decisions.db` (next to `hooks.db`) | the decision log of the hooks: for each call checked the time, harness, session id, working directory, tool, answer and reason; the command or path only of a call that was asked about or refused, cut to 200 characters. The reason can quote a value of the call (an address, a URL). Recognised credentials and what a command names as a password, secret, token or key are masked in both | a row is deleted after 30 days; at most 50,000 rows |
 | `threats.db` (`INTENTSHIELD_THREAT_DB`) | what rule-confirmed attacks used: addresses, URLs, accounts, paths, word fingerprints of the injected sentences, and how often each server produced attacks | an entry expires 30 days after it was last seen; one the operator confirmed does not expire |
 | `proxies/*.db`, `gateway.db`, `intentshield.db` | the audit of a proxy (`proxies/NAME-<hash>.db`, one per wrapped server and client file; a server wrapped earlier keeps its `NAME.db`) or the gateway: runs with the user's intent, call arguments, decisions, approvals and the results of executed mutations | no expiry |
 | `.env` | the judge API keys `install --judge` stored | until you remove them |
@@ -74,7 +75,7 @@ What `hooks.db` holds, per session:
 Each hook event renews a session's 7 days. Working directories are deleted after 30 days. The cleanup runs whenever a
 hook next opens the file.
 
-`hooks.db`, `threats.db` and `.env` are created readable by their owner only (mode 0600), and `~/.intentshield` itself is created
+`hooks.db`, `decisions.db`, `threats.db` and `.env` are created readable by their owner only (mode 0600), and `~/.intentshield` itself is created
 with mode 0700 (an existing one that you own is tightened to 0700 the next time the hook, `install`, `wrap`, a proxy, `scan` or a threat pack uses it). A file made by an
 older version may be more open, so run `chmod 600` on it. The hash that replaces a credential in a stored prompt is only there so
 the guard can tell later that you gave that very value; it does not keep the value. A credential the guard does not recognise
@@ -95,6 +96,7 @@ points at a missing file; `unwrap` and `uninstall` may need the backups. Then re
 
 ```sh
 rm -f ~/.intentshield/hooks.db*    # prompts and observed values; a later hook event starts a new file (also the cure if a hook says it cannot use the file)
+rm -f ~/.intentshield/decisions.db*  # the decision log (`intentshield log`); a later hook event starts a new file
 rm -f ~/.intentshield/threats.db*  # what the threat memory learned
 rm -r ~/.intentshield              # everything above, judge keys and backups included
 ```

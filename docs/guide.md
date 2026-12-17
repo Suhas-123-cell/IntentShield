@@ -24,6 +24,7 @@ Something not working? See [Troubleshooting](#troubleshooting). Every rule for s
 |---|---|
 | guard Claude Code, Codex CLI, Cursor or Gemini CLI | [Guard an agent harness](#guard-an-agent-harness-claude-code-codex-cli-cursor-gemini-cli) |
 | check a harness's own shell, file and web tools too | [Built-in tools](#built-in-tools-and-the-dangerous-command-rules), with every rule in [rules.md](rules.md) |
+| see what the guard would block in your own work before it blocks anything, or read what it decided | [Log-only mode and the decision log](#log-only-mode-and-the-decision-log) |
 | cut the tokens spent on tool descriptions | [Point the model at the right tool](#point-the-model-at-the-right-tool) |
 | understand a refusal or a prompt, or stop a false positive | [When the guard blocks or asks about something legitimate](#when-the-guard-blocks-or-asks-about-something-legitimate) |
 | run another guard's hook with a deadline and a fail-closed launcher | [Wrapping a third-party hook](#wrapping-a-third-party-hook) |
@@ -126,6 +127,49 @@ file and web tools to the hook, which then denies or asks about dangerous comman
 matcher selects them, which `install --builtin-tools` writes. Every rule, the limits on what is read and what is not read are on one page: [rules.md](rules.md). A symbolic link is followed
 for a path that exists on disk: the real path is read as well as the text, and the stricter verdict counts.
 
+### Log-only mode and the decision log
+
+The hooks keep a decision log: one row for every call they check, with the time, harness, tool, answer (allow, ask or deny)
+and reason. Without `--builtin-tools` the shell, file and web tools are not checked and leave no row. `intentshield log` prints it:
+
+```console
+$ intentshield log
+IntentShield decisions, last 7 days (/home/you/.intentshield/decisions.db): 3 calls checked.
+  log-only: 1 would have been asked about, 1 would have been refused
+
+2026-12-17 11:27  claude  would deny     Bash  rm -rf ~
+    recursive delete of ~, a root, home or system directory.
+2026-12-17 11:27  claude  would ask      Bash  cat .env
+    cat reads .env, an environment file.
+```
+
+`--since 30m|12h|7d` sets how far back it reads (7 days by default), `--harness` keeps one harness, `--all` also lists the
+calls that were allowed, `-n` sets how many rows are listed (the newest 50 by default) and `--json` prints one JSON object a
+line. A tool result that tried to instruct the agent is listed too (`warn`, or `replace` when the hook replaced it). To see
+what IntentShield would do in your own work before it can interrupt it, install with `--log-only`:
+
+```sh
+intentshield install claude --builtin-tools --log-only   # record, block nothing
+intentshield log                                         # after a day or a week of work
+intentshield install claude --builtin-tools              # enforce
+```
+
+A log-only hook checks every call as usual and prints no answer: no call is asked about, refused or rewritten, no result is
+replaced and nothing is added for the model. The rows say `would ask` and `would deny`. What to know about it:
+- **It protects nothing**, and `intentshield doctor` warns about it. A hook that fails, cannot start or cannot read a setting
+  lets the call through too: the install writes no deadline, no fail-closed launcher and no `onFailure` or `failClosed` setting.
+- **It is set in the hook's command line only.** There is no environment variable for it: a project's settings can set those.
+- **It covers the hooks.** A server behind the proxy (`intentshield wrap`) is still enforced.
+- **The hook still does its work.** It keeps its session state in `hooks.db`, and a judge you configured is still asked.
+- **The rows follow what happened.** A call that would have been refused ran, so what it read or fetched counts in the rows
+  after it. An `ask` is recorded as the harness would have been told it: a refusal on a harness that cannot ask.
+
+The log is `decisions.db` next to `hooks.db`, readable by you only. It keeps the command or path of a call only when the call
+was held, cut to 200 characters; the reason (up to 600) can quote a value of the call, such as an address or a URL. In both,
+the credentials the guard recognises and what a command names as a password, secret, token or key are masked. A row is kept
+for 30 days and the file holds at most 50,000 rows. Writing a row never changes an answer: a file that cannot be written is
+said on stderr, and a locked one can hold a hook for up to a second.
+
 ### Point the model at the right tool
 
 Two optional features cut the tokens spent on tools the task does not need. Both rank
@@ -159,7 +203,7 @@ every request. A malicious server can still word its descriptions to be ranked f
 
 ## When the guard blocks or asks about something legitimate
 
-**A shell, file or web command that a `--builtin-tools` rule refused.** There is no allow list for single commands. Run the command
+**A shell, file or web command that a `--builtin-tools` rule refused.** [`intentshield log`](#log-only-mode-and-the-decision-log) lists what was held and why. There is no allow list for single commands. Run the command
 yourself in a terminal, outside the agent. To let the agent run commands that the rules only ask about, install again with
 `--review never` (it removes every ask, not one; the denies stay, and a command too long or too odd to read is refused). To
 drop the rules, install again without `--builtin-tools`. Typing the command in your prompt turns a deny into an ask, which is
@@ -510,6 +554,7 @@ Gemini CLI, Codex CLI and VS Code).
 | `note ... the recorded harness version was stale (<why>); refreshed now. Until then the hook sent every ask as a refusal` | the harness was upgraded, replaced or moved after `install` recorded its version, and `doctor` has recorded the new one. Shown with `--verbose` | nothing |
 | `FAIL ... --gemini-ask is on, but Gemini CLI <version> ran a call its hook asked about in yolo mode`; `warn ... --gemini-ask is on: interactive sessions get a prompt, but a headless run waits ...`; `warn ... --gemini-ask is on, but the Gemini CLI version could not be read` | the flag is for interactive Gemini CLI 0.66 or later only; see the note "Gemini CLI waits for ever on an ask" below | update Gemini CLI, or `intentshield install gemini` again without `--gemini-ask` |
 | `warn gemini ...: --gemini-ask is on without --builtin-tools, so it changes nothing` | no shell command is checked without `--builtin-tools`, and Gemini CLI refuses every ask about an MCP call | `intentshield install gemini --builtin-tools --gemini-ask`, or install without `--gemini-ask` |
+| `warn ... log-only: the hook records what it would ask about or refuse and blocks nothing` | the hooks were installed with `--log-only` | read the record with `intentshield log`; run the install command the line gives to enforce |
 | `warn ... the hook that checks calls was installed without the verdict translation` | `--no-translate` wrote no launcher and no deadline, so a hook that cannot start, or a slow one, lets the call run | `intentshield install <harness>` again without `--no-translate` |
 | `warn ... was written by a newer IntentShield (database version <n>; this one reads version <m>)` | `hooks.db` or `threats.db` was last opened by a newer release; the hooks keep working on the columns they know | upgrade the package |
 

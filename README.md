@@ -29,6 +29,7 @@ uv tool install intentshield-mcp   # or: pipx install intentshield-mcp
 intentshield demo                  # sample calls through the real hook: an allow, an ask, a deny; no settings change, nothing runs
 intentshield install claude        # the hook; or codex, cursor, gemini. MCP calls only: add --builtin-tools for shell, file and web tools (best effort)
                                    # --scope project: this directory only (not Codex)
+                                   # --log-only: record what it would block, blocking nothing (`intentshield log`)
 intentshield wrap .mcp.json        # the proxy, on the file that lists your MCP servers; `intentshield doctor` names it for each client
 intentshield-mcp-verify --demo --stdio --summary   # optional: the proxy's own check against a bundled demo server
 ```
@@ -41,11 +42,11 @@ intentshield-mcp-verify --demo --stdio --summary   # optional: the proxy's own c
 What you should see:
 - `demo` prints one line per sample call (`allow`, `ask`, `deny`) with the rule's reason, then a second `deny` for an MCP call, and exits 0.
 - `install` runs `<harness> --version` once to record the build, prints `installed claude hooks in <the settings file>`, then a `Next:` line.
-- `wrap` prints `wrapped N server(s) in <file>`; restart the client. With no such file it says so and exits 1. Until you wrap a stdio
-  server, `doctor` warns that its tool descriptions go unchecked.
-- Start the harness (Codex CLI first asks you to trust the hooks), send any prompt and run `intentshield doctor`. Right after
+- `wrap` prints `wrapped N server(s) in <file>`; restart the client. Without such a file it says so and exits 1. Until a stdio
+  server is wrapped, `doctor` warns its descriptions go unchecked.
+- Start the harness (Codex CLI first asks you to trust the hooks), send any prompt and run `intentshield doctor`. After
   `install` it prints a `warn` that no hook has run yet and exits 0; a line that stays `FAIL` is in [Troubleshooting][troubleshooting].
-- If `install` says it could not read the version of the harness, put the harness on `PATH` and run `intentshield doctor`.
+- If `install` could not read the harness's version, put the harness on `PATH` and run `intentshield doctor`.
   Until then Claude Code, and Gemini CLI with `--builtin-tools --gemini-ask`, refuse a call that would normally ask you.
 
 **What the default install guards.** MCP calls. Shell, file and web tools are guarded only with `--builtin-tools` (opt-in, best effort;
@@ -158,7 +159,7 @@ In `~/.intentshield`:
   activity, one that holds a flag or taint after 30.
 - `gateway.db` and `proxies/<server>-<hash>.db` for each wrapped server: an audit database with call arguments and results, with no expiry.
 - `backups/`: each settings or MCP file as it was before `install` or `wrap` first changed it; it can hold tokens that were already in it.
-- `threats.db`: learned threat memory (30 days unless confirmed). `.env`: a judge key, if you set one.
+- `decisions.db`: the decision log (30 days). `threats.db`: learned threat memory (30 days unless confirmed). `.env`: a judge key, if you set one.
 
 [SECURITY.md][stored] lists every file and the commands for a single one.
 
