@@ -3,10 +3,69 @@ name a command, a path or text, and how a shell script or a JSON text is recogni
 from __future__ import annotations
 
 import re
+from typing import Any
 
 # What an MCP tool's arguments are called when it takes a command, a path or the text it writes (``--builtin-tools`` reads them
 # with the rules for the harness's own tools), and the words of a tool name that mean it only lists names or changes the file.
 _COMMAND_ARGUMENTS = frozenset({"command", "cmd"})
+# With ``--infra-rules``: the arguments that hold SQL for a database tool to run. ``query`` is one only when the name of the
+# tool or its server says it is a database's (a web search also takes a ``query``).
+# With --infra-rules: the arguments of an MCP tool that hold SQL. One named ``query`` or ``queries`` is SQL only when the name of
+# the tool or its server says a database, the tool's own name says it runs something, and neither name says it only looks
+# something up (a search of a database's documentation is given words, not SQL). The names are read word by word
+# (``run_information_query`` holds no word ``format``).
+# Argument names are compared without case and without ``_`` or ``-`` (``sql_query``, ``sqlQuery``, ``raw-sql``).
+_SQL_ARGUMENTS = frozenset({"sql", "statement", "statements", "sqlquery", "sqlstatement", "sqlstatements", "rawsql"})
+_QUERY_ARGUMENTS = frozenset({"query", "queries"})
+_SQL_TOOL = re.compile(r"sql|postgres|mysql|maria|database|bigquery|snowflake|clickhouse|duckdb|neon|supabase|oracle|redshift|"
+                       r"trino|presto|athena|planetscale|turso|alloydb|cockroach|spanner|databricks|timescale|tidb|singlestore|"
+                       r"motherduck|metabase|dbeaver|(?:^|[_:.-])(?:db|pg|rds)(?:$|[_:.-])")
+_POSTGRES_TOOL = re.compile(r"postgres|neon|supabase|cockroach|redshift|timescale|alloydb|(?:^|[_:.-])pg(?:$|[_:.-])")
+_MYSQL_TOOL = re.compile(r"mysql|maria|planetscale|tidb|singlestore")
+_NAME_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Za-z][a-z0-9]*|[0-9]+")   # runSQL: run, SQL; execute_sql: execute, sql
+_DATABASE_WORDS = frozenset({"db", "pg", "rds"})
+_RUNS = frozenset({"query", "queries", "sql", "exec", "execute", "run", "statement", "statements", "apply", "migration",
+                   "migrate"})
+_EXECUTES = frozenset({"exec", "execute", "run"})
+_LOOKS = frozenset({"search", "doc", "docs", "documentation", "log", "logs", "list", "describe", "schema", "slow", "tuning",
+                    "history"})
+_READS_SQL_ONLY = frozenset({"explain", "format", "lint", "parse", "validate"})   # given SQL that it does not run
+
+
+def _name_words(name: str) -> set[str]:
+    return {word.lower() for word in _NAME_WORD.findall(name)}
+
+
+def sql_dialect(tool: str) -> str:
+    """"postgres" or "mysql" when the name of an MCP tool or its server says which server reads its SQL, else ""."""
+    name = tool.lower()
+    if _POSTGRES_TOOL.search(name) or "pg" in _name_words(tool):
+        return "postgres"
+    return "mysql" if _MYSQL_TOOL.search(name) else ""
+
+
+def sql_arguments(tool: str, arguments: dict[str, Any]) -> list[tuple[str, str]]:
+    """(argument name, text) for each argument of an MCP tool call that holds SQL the tool will run: at the top, in a list, or
+    up to three objects down (``{"input": {"sql": ...}}``, ``{"statements": [{"sql": ...}]}``)."""
+    own = _name_words(tool.rpartition(":")[2].rpartition("__")[2])
+    if own & _READS_SQL_ONLY and not own & _EXECUTES:
+        return []
+    every = _name_words(tool)
+    queries = bool((_SQL_TOOL.search(tool.lower()) or every & _DATABASE_WORDS) and own & _RUNS and not every & _LOOKS)
+    out: list[tuple[str, str]] = []
+    todo: list[tuple[str, Any, int, bool]] = [("", arguments, 0, False)]
+    while todo:
+        key, value, depth, holds = todo.pop()
+        if isinstance(value, str):
+            if holds and value.strip():
+                out.append((key, value))
+        elif isinstance(value, list):
+            todo.extend((key, item, depth, holds) for item in reversed(value))
+        elif isinstance(value, dict) and depth <= 3:
+            for inner, item in reversed(list(value.items())):
+                field = str(inner).lower().replace("_", "").replace("-", "")
+                todo.append((str(inner), item, depth + 1, field in _SQL_ARGUMENTS or queries and field in _QUERY_ARGUMENTS))
+    return out
 _PATH_ARGUMENTS = frozenset({"path", "paths", "file", "filename", "file_path", "filepath", "source", "destination", "dest",
                              "target"})
 _CONTENT_ARGUMENTS = ("content", "contents", "text", "data", "new_string", "new_text", "body")

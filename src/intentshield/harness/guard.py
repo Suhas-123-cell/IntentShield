@@ -43,6 +43,8 @@ from .sensitive import (
     _PERSISTENT_IN_COMMAND,
     _WRITING_TOOLS,
     _shell_script,
+    sql_arguments,
+    sql_dialect,
 )
 from .store import SOFT_JUDGE, SOFT_UNREAD, SessionStore
 from .text import _given, _scrub_credentials, _show, _window
@@ -76,7 +78,7 @@ class HarnessGuard(SessionStore):
                  judge: str | None = None, threats: str | Path | None = None,
                  packs: str | Path | None = None, review_output_sourced_arguments: bool = True,
                  judge_outputs: bool = False, builtin_tools: bool = False, gemini_ask: bool = False,
-                 judge_pause: bool = False, allow: "AllowList | None" = None) -> None:
+                 judge_pause: bool = False, allow: "AllowList | None" = None, infra_rules: bool = False) -> None:
         if review not in ("tainted", "always", "never") or outputs not in ("warn", "block"):
             raise ValueError(f"unknown review mode {review!r} or outputs mode {outputs!r}")
         self.review, self.outputs = review, outputs
@@ -84,6 +86,8 @@ class HarnessGuard(SessionStore):
         self.allow = allow
         self.last_relaxed: tuple[str, str] | None = None  # (the entry, the rules' reason) of the ask this call was spared
         self.builtin_tools = builtin_tools  # also guard the harness's own shell, file and web tools
+        # With ``builtin_tools``: also the opt-in rules for infrastructure and database commands (``dangerous.infra``).
+        self.infra_rules = infra_rules and builtin_tools
         # Gemini CLI: send an ask as an ask instead of a refusal. Measured: a real prompt in interactive 0.66.0;
         # approved by yolo in headless 0.37.1, and a wait with no end in headless 0.66.0. Hence opt-in.
         self.gemini_ask = gemini_ask
@@ -240,6 +244,20 @@ class HarnessGuard(SessionStore):
         return stricter
 
     def _argument_hit(self, session: str, tool: str, arguments: dict[str, Any]) -> "dangerous.Hit | None":
+        """The text rules' objection to what an MCP tool is given: a path or a command and, with ``--infra-rules``, SQL. A
+        refusal for a path or command stands; otherwise a grave ask about the SQL speaks before a plain ask."""
+        found = self._named_argument_hit(session, tool, arguments)
+        if not self.infra_rules or (found is not None and found.decision == dangerous.DENY):
+            return found
+        dialect = sql_dialect(tool)
+        asks = [hit for key, text in sql_arguments(tool, arguments)
+                if (hit := dangerous.assess_sql(text, f"the {key} argument", dialect))]
+        sql = next((hit for hit in asks if hit.grave), asks[0] if asks else None)
+        if sql is None or (found is not None and not sql.grave):
+            return found
+        return dangerous.Hit(sql.decision, f"{tool}: {sql.reason}", firm=sql.firm, grave=sql.grave)
+
+    def _named_argument_hit(self, session: str, tool: str, arguments: dict[str, Any]) -> "dangerous.Hit | None":
         """The text rules' objection to a path or command that an MCP tool is given (a filesystem or shell server's
         ``read_file``, ``write_file`` or ``execute_command``): the same rules as for the harness's own tools, found by the
         argument's name (``path``, ``file``, ``command``, ...) and, for a file, by whether the tool's name reads or changes it."""
@@ -256,7 +274,7 @@ class HarnessGuard(SessionStore):
                 if not isinstance(item, str) or not item:
                     continue
                 if field in _COMMAND_ARGUMENTS:
-                    hit = dangerous.assess_shell(item, intent, cwd=self.cwd, homes=self.homes)
+                    hit = dangerous.assess_shell(item, intent, cwd=self.cwd, homes=self.homes, infra_rules=self.infra_rules)
                 elif field in _PATH_ARGUMENTS and not listing:
                     hit = dangerous.assess_file(item, content, writes and field != "source", intent, cwd=self.cwd,
                                                 homes=self.homes, erase=erases and field in _ERASED_ARGUMENTS)
@@ -264,7 +282,7 @@ class HarnessGuard(SessionStore):
                     continue
                 if hit:
                     return dangerous.Hit(hit.decision, f"the {key} argument of {tool}: {hit.reason}", hit.trigger, hit.escalate,
-                                         hit.limit)
+                                         hit.limit, grave=hit.grave)
         return None
 
     def _call_session(self, session: str, tool: str, arguments: dict[str, Any]) -> Verdict:
@@ -386,7 +404,8 @@ class HarnessGuard(SessionStore):
         if verdict.decision == "deny":
             return verdict
         powershell = tool.rpartition(":")[2].lower() in ("powershell", "pwsh")
-        risky = dangerous.assess_shell(command, self._load(session)[0], powershell=powershell, cwd=self.cwd, homes=self.homes)
+        risky = dangerous.assess_shell(command, self._load(session)[0], powershell=powershell, cwd=self.cwd, homes=self.homes,
+                                       infra_rules=self.infra_rules)
         return self._stricter(verdict, self._relaxed(session, "command", command, risky))
 
     def _relaxed(self, session: str, kind: str, text: str, risky: "dangerous.Hit | None") -> "dangerous.Hit | None":
@@ -409,10 +428,13 @@ class HarnessGuard(SessionStore):
     def _stricter(self, verdict: Verdict, risky: "dangerous.Hit | None") -> Verdict:
         """``verdict`` of the session rules against the text rules' hit: the text rules only ever make it stricter. An ask of
         the text rules is dropped under ``--review never``, unless a limit raised it (the command could not be read in full,
-        and there is no prompt to ask the user): that is a deny. A deny never is dropped."""
+        and there is no prompt to ask the user) or it is a grave ask of the infrastructure rules: that is a deny. A deny never
+        is dropped."""
         if risky is not None and risky.decision != "deny" and self.review == "never" and risky.limit:
             risky = dangerous.Hit("deny", "this call could not be read in full, and --review never has no prompt to ask the "
                                           f"user, so it is not allowed. What stopped the reading: {risky.limit}")
+        if risky is not None and risky.decision != "deny" and self.review == "never" and risky.grave:
+            risky = dangerous.Hit("deny", f"{risky.reason} --review never has no prompt to ask the user, so it is not allowed.")
         if risky is None or (risky.decision != "deny" and self.review == "never"):
             return verdict
         found = Verdict(risky.decision, f"IntentShield: {risky.reason}")

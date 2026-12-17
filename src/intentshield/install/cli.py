@@ -46,6 +46,10 @@ def add_subcommands(sub: Any) -> None:
                                 "WebFetch, Read, Write...) with the built-in text rules: opt-in and best effort, not a "
                                 "sandbox (rules: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/rules.md). "
                                 "Install again without it to turn them off")
+            p.add_argument("--infra-rules", action="store_true",
+                           help="with --builtin-tools: also ask about commands that delete infrastructure or data (terraform "
+                                "destroy, kubectl delete, aws/gcloud/az deletes, docker volume prune, DROP TABLE given to psql "
+                                "or mysql, rails db:drop). Off by default; install again without it to turn them off")
             p.add_argument("--gemini-ask", action="store_true",
                            help="Gemini CLI 0.66 or later, interactive sessions only: ask instead of refusing a shell command. "
                                 "Needs --builtin-tools: without it no shell command is checked, so the flag changes nothing. "
@@ -105,7 +109,7 @@ def run(args: argparse.Namespace) -> int:
                     api_key=args.api_key, judge_url=args.judge_url, judge_outputs=args.judge_outputs,
                     builtin_tools=args.builtin_tools, gemini_ask=args.gemini_ask,
                     translate=not args.no_translate, allow_ephemeral=args.allow_ephemeral,
-                    log_only=getattr(args, "log_only", False))
+                    log_only=getattr(args, "log_only", False), infra_rules=getattr(args, "infra_rules", False))
         elif args.command == "uninstall":
             uninstall(args.harness, args.scope, dry_run=args.dry_run)
         elif args.command == "wrap":

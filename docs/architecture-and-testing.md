@@ -184,6 +184,7 @@ Notes on the table above:
 | | `dangerous/rules.py` | The rules of one command: git, rm, find, disks, modes, persistence, what a command sends over the network. |
 | | `dangerous/selfguard.py` | The guard's own surface: the hook settings, the directories that hold them, and the state a command must not delete or switch off. |
 | | `dangerous/powershell.py` | PowerShell cmdlets rewritten as the POSIX commands they mean. |
+| | `dangerous/infra.py` | The opt-in rules of `--infra-rules`: asks for commands that delete cloud resources, cluster workloads, container volumes or database rows, and the SQL reader. |
 | | `dangerous/analysis.py` | A command read in full (stages, wrappers, nested shells, pipes) and the verdicts of `assess_shell` and `assess_file`. |
 | Threat memory | `threat_memory.py` | What rule-confirmed attacks used, kept across runs and processes in one SQLite file; `intentshield-threats` manages it. Evidence only. |
 | Guarded threat memory | `threat_memory.py` | `GuardedMemory` is the one wrapper the hook and the proxy use: a failure of the store is reported (hook: stderr, proxy: log) and the call goes on as if the memory knew nothing. |
@@ -380,20 +381,20 @@ give; CI uses `uv sync --group dev --frozen` and has none of those variables set
 Expect every test to pass. Measured on 2026-12-17 on the working tree after release 0.4.6, on macOS with Python 3.14.8, in a run
 detached from the terminal.
 
-`pytest --collect-only` lists 20948 test cases in that tree, which on macOS is the 20943 that passed and the 5
-that skipped. The cases come from 2657 test functions: a parametrised function is collected once for each set of arguments, so the
+`pytest --collect-only` lists 22014 test cases in that tree, which on macOS is the 22009 that passed and the 5
+that skipped. The cases come from 2689 test functions: a parametrised function is collected once for each set of arguments, so the
 larger figure counts cases. Count the functions with `pytest --collect-only -q | grep '::' | sed 's/\[.*//' | sort -u | wc -l`.
 
 | platform | result |
 |---|---|
-| macOS, Python 3.14.8 (2026-12-17) | 20943 passed, 5 skipped |
-| Linux container (Debian bookworm), Python 3.14 (2026-12-17) | 20935 passed, 12 skipped |
+| macOS, Python 3.14.8 (2026-12-17) | 22009 passed, 5 skipped |
+| Linux container (Debian bookworm), Python 3.14 (2026-12-17) | 22001 passed, 12 skipped |
 | Linux container, Python 3.11, with `--cov` (93.3% covered; the floor is 85%) (the 0.4.6 tree, 2026-11-19) | 19102 passed, 11 skipped |
 
 The Python 3.11 row is from the run of 2026-11-19 on the tree of release 0.4.6, which had 19113 test cases.
 
 The `lowest` job of CI (the lowest allowed version of every direct dependency) was run on this tree in the same container
-with Python 3.11 on 2026-12-17: 20935 passed, 12 skipped.
+with Python 3.11 on 2026-12-17: 22001 passed, 12 skipped.
 
 Measured on 2026-11-12 on the working tree released as 0.4.4, which had fewer tests:
 
@@ -528,6 +529,7 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_dangerous_spelling_variants.py` | every command of the deny and ask lists of `test_dangerous_rules.py` rewritten in 22 spellings the shell reads the same (line continuation, tabs, `${IFS}`, empty quotes, comments, brace words): the verdict must not weaken |
 | `test_decision_log.py` | the decision log: a row for every call checked, text kept only for a held call and masked, an unwritable log changes no answer; `--log-only` answers nothing on each harness, also when the hook fails, and has no environment variable; `intentshield log`; the log-only install and doctor's warning |
 | `test_allow_list.py` | the allow list: what an entry covers (a `*` never a second command, a path through a link), what it never relaxes (a deny, a firm ask, a session ask, a flagged session), where the hook reads it, the log rows, `intentshield allow` and doctor |
+| `test_infra_rules.py` | `--infra-rules`: what is asked about and what is a grave ask for each program, ordinary work that is not, nothing without the option, SQL on a client's input and in an MCP tool's argument, the allow list and `--review never`, install |
 | `test_dangerous_size_limits.py` | a command over the character, command, word or nesting limit asks, and a deny placed after the cut is not lost; hostile input stays linear |
 | `test_dangerous_verdict_accuracy.py` | ordinary commands that must be allowed and risky ones that must not be, in both directions (`find` with a name test, `git clean -n`, key generation, empty variables, `curl \| sh` variants, harness credential files) |
 | `test_dangerous_wrappers.py` | programs that run another program (`sudo`, `flock`, `taskset`, `ssh host`, `find -exec` and the rest of the list in `dangerous`) do not hide what they run: a deny behind a wrapper is the same deny |

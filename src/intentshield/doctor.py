@@ -445,7 +445,7 @@ def _check_harness(report: Report, harness: str, path: Path, runs: Runs | None, 
         report.line("warn", subject, note)
     log_only = sorted(c for c in commands if "--log-only" in _argv_of(c))
     if log_only:
-        kept = " ".join(a for a in ("--builtin-tools", "--gemini-ask") if a in _argv_of(log_only[0]))
+        kept = " ".join(a for a in ("--builtin-tools", "--infra-rules", "--gemini-ask") if a in _argv_of(log_only[0]))
         report.line("warn", subject, "log-only: the hook records what it would ask about or refuse and blocks nothing. "
                                      "`intentshield log` prints the record; to enforce, run `intentshield install "
                                      f"{harness}{' ' + kept if kept else ''}` (without --log-only)")

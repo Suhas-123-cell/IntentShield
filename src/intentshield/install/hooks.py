@@ -120,7 +120,7 @@ _NEEDS_MODEL = ("openai", "openrouter", "custom")  # the user's own key: they na
 
 def hook_command(harness: str, hook: str = _HOOK, review: str | None = None, judge: str | None = None,
                  judge_outputs: bool = False, builtin_tools: bool = False, gemini_ask: bool = False,
-                 deadline: float | None = None, log_only: bool = False) -> str:
+                 deadline: float | None = None, log_only: bool = False, infra_rules: bool = False) -> str:
     """The shell command the harness runs on every event. Every piece is quoted and validated:
     the harness hands the string to a shell."""
     command = f"{shlex.quote(hook)} {harness}"
@@ -140,6 +140,10 @@ def hook_command(harness: str, hook: str = _HOOK, review: str | None = None, jud
             command += " --judge-outputs"
     if builtin_tools:
         command += " --builtin-tools"
+    if infra_rules:
+        if not builtin_tools:
+            raise ValueError("--infra-rules needs --builtin-tools: without it no shell command is checked")
+        command += " --infra-rules"
     if gemini_ask:
         if harness != "gemini":
             raise ValueError("--gemini-ask is for Gemini CLI only")
@@ -310,6 +314,9 @@ def codex_toml(command: str, builtin_tools: bool = False, translate: bool = True
     return "\n".join(lines) + "\n"
 
 
+_NO_VALUE = frozenset({"--builtin-tools", "--log-only", "--infra-rules", "--gemini-ask", "--judge-outputs"})
+
+
 def _hook_flags(commands: list[str]) -> set[str]:
     """The options (with their values) of the ``intentshield-hook`` commands: ``--builtin-tools``, ``--review always``."""
     flags: set[str] = set()
@@ -321,7 +328,7 @@ def _hook_flags(commands: list[str]) -> set[str]:
         for k, word in enumerate(words):
             if word.startswith("--"):
                 following = words[k + 1] if k + 1 < len(words) else ""
-                value = "" if following.startswith("--") or word in ("--builtin-tools", "--log-only") else following
+                value = "" if following.startswith("--") or word in _NO_VALUE else following
                 flags.add(f"{word} {value}".strip())
     return flags
 

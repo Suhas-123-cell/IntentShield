@@ -10,7 +10,7 @@ from typing import Any
 from intentshield import shell
 from intentshield.shell.lexical import _STDIN_FILES, env_glob_name
 
-from . import links
+from . import infra, links
 from .core import (
     _CAPS,
     _EVENT_HOMES,
@@ -394,7 +394,24 @@ def _stage_hits(stage: _Stage, intent: str, depth: int, state: dict[str, Any]) -
 
 
 def _stage_hits_once(stage: _Stage, intent: str, depth: int, state: dict[str, Any]) -> list[Hit]:
+    if not infra.ENABLED.get():
+        return _stage_hits_read(stage, intent, depth, state)
+    # --infra-rules: what this command starts (a nested shell, a remote one) is read with the servers its variables name, and
+    # as running on another host when the command is a remote shell
+    bare, _ = _unwrap(stage)
+    with infra.line_variables([*stage.assigns, *(a for a in bare.assigns if a not in stage.assigns)]):
+        if bare.argv and _bin(bare.argv[0]) in infra.REMOTE_SHELLS:
+            with infra.elsewhere():
+                return _stage_hits_read(stage, intent, depth, state)
+        return _stage_hits_read(stage, intent, depth, state)
+
+
+def _stage_hits_read(stage: _Stage, intent: str, depth: int, state: dict[str, Any]) -> list[Hit]:
     found = _stage_hits_as_written(stage, intent, depth, state)
+    if infra.ENABLED.get():   # --infra-rules: the words as written only, since a verb or a name of theirs is no path
+        bare, _ = _unwrap(stage)
+        if bare.argv:
+            found.extend(h for h in infra.stage_hits(replace(bare, argv=_expanded_argv(bare.argv)[0])) if h not in found)
     cwd = state.get("cwd")
     if cwd:
         for moved in _moved_stages(stage, cwd):
@@ -636,6 +653,24 @@ def _piped_xargs(prev: _Stage, st: _Stage, intent: str, depth: int, state: dict[
     return _stage_hits(_Stage([*bare.argv, *words], [], False, 0, bare.sudo, list(bare.assigns)), intent, depth, dict(state))
 
 
+def _piped_sql(prev: _Stage, st: _Stage) -> list[Hit]:
+    """With ``--infra-rules``: what ``echo`` or ``printf`` pipes into a database client is the SQL it runs."""
+    if not infra.ENABLED.get():
+        return []
+    maker, _ = _unwrap(prev)
+    client, _ = _unwrap(st)
+    if not maker.argv or not client.argv:
+        return []
+    if _bin(maker.argv[0]) == "cat" and len(maker.argv) == 1:
+        fed = [text for op, text in maker.redirects if op == "<<<"]
+    elif _bin(maker.argv[0]) in ("echo", "printf"):
+        fed = infra.piped_texts(maker.argv)
+    else:
+        return []
+    with infra.line_variables(st.assigns):
+        return infra.stage_hits(client, fed)
+
+
 def _text_hits(data: str, text: str, depth: int, sudo: bool) -> list[Hit]:
     """What the command line's text shows before it is split into stages: fork bombs, code run from a download, reverse shells
     and raw sockets, a deleted home, and an attack on the guard itself. ``data`` is ``text`` with single-quoted data masked."""
@@ -760,6 +795,7 @@ def _walk_stages(stages: list[_Stage], intent: str, depth: int, state: dict[str,
                     hits.append(_limit_hit(_TOO_DEEP))
                 # read at any depth: the words are arguments of this stage, and nothing nests deeper
                 hits.extend(_piped_xargs(maker, reading, intent, depth, {**state, "cwd": where["cwd"]}))
+                hits.extend(h for h in _piped_sql(maker, _with_hook_variables(reading, env)) if h not in hits)
                 hits.extend(_piped_find(maker, reading, intent, depth, {**state, "cwd": where["cwd"]}))
             loop_notes: list[str] = []
             variants = _expand_vars(reading, env, loop_notes)
@@ -790,6 +826,7 @@ def _analyse(command: str, intent: str, depth: int, state: dict[str, Any], sudo:
     if stages is None:   # not read: asked about, never passed
         hits.append(_limit_hit("the command could not be read (quotes or escapes that do not match), so it was not checked."))
         return hits
+    hits.extend(infra.heredoc_hits(text))   # nothing unless the hook runs with --infra-rules
     read: list[tuple[int, str, str]] = []
     read_token = PAYLOADS_READ.set(read)  # the words of this text whose text a shell was given (see parsing.payload)
     try:
@@ -827,7 +864,8 @@ _HOOK_VARIABLE = re.compile(r"(?:HUSKY|HUSKY_SKIP_HOOKS|SKIP|PRE_COMMIT_ALLOW_NO
 def _with_hook_variables(stage: _Stage, env: dict[str, list[str]]) -> _Stage:
     """``stage`` with the variables that skip or replace a repository's hooks, as set earlier in the command line (``export
     HUSKY=0; git commit``), counted among the assignments it starts with."""
-    carried = [f"{key}={values[0]}" for key, values in env.items() if values and _HOOK_VARIABLE.match(key)]
+    carried = [f"{key}={values[0]}" for key, values in env.items()
+               if values and (_HOOK_VARIABLE.match(key) or infra.ENABLED.get() and key in infra.SERVER_VARIABLES)]
     return replace(stage, assigns=[*stage.assigns, *carried]) if carried else stage
 
 
@@ -843,6 +881,8 @@ def _worst(hits: list[Hit], intent: str, review: str = "tainted") -> Hit | None:
     exactly (``_named``: the whole path or host, not a part of a longer one, and not in a sentence that forbids it). An ask
     that the command's limits raised is kept (``limit``) when another ask is the one chosen."""
     chosen = _decide(hits, intent)
+    if chosen is not None and chosen.decision != DENY and not chosen.grave:
+        chosen = next((h for h in hits if h.grave), chosen)   # the ask that is refused when there is no one to ask speaks
     if chosen is not None and chosen.decision != DENY and not chosen.limit:
         cut = next((h.limit for h in hits if h.limit), "")
         if cut:
@@ -877,13 +917,28 @@ def _capped(hit: Hit | None, caps: list[str], own: list[bool] | None = None) -> 
 
 
 def assess_shell(command: str, intent: str = "", powershell: bool = False, cwd: str = "",
-                 homes: tuple[str, ...] = ()) -> Hit | None:
+                 homes: tuple[str, ...] = (), infra_rules: bool = False) -> Hit | None:
     """The verdict on a shell command by its text, or None when nothing here objects. ``powershell``: the command is the input of
     the PowerShell tool, read as POSIX shell as well as by its cmdlets (see ``_ps_posix``). ``cwd``: the directory the command
     runs in, from which a relative path is opened where a rule must look inside the file. ``homes``: home directories the event
-    names, besides those of the running user (see ``paths._homes``)."""
+    names, besides those of the running user (see ``paths._homes``). ``infra_rules``: also apply the opt-in rules for
+    infrastructure and database commands (``infra``)."""
     if not command or not command.strip():
         return None
+    # a carriage return reaches the rules as a blank, so the text they are compared with is written the same way
+    infra_token = infra.ENABLED.set(bool(infra_rules))
+    raw_token = infra.RAW.set(command[:_MAX].replace("\r", " ") if infra_rules else "")
+    try:
+        if infra_rules and infra.fed_to_remote_shell(command[:_MAX]):
+            with infra.elsewhere():
+                return _assess_shell(command, intent, powershell, cwd, homes)
+        return _assess_shell(command, intent, powershell, cwd, homes)
+    finally:
+        infra.RAW.reset(raw_token)
+        infra.ENABLED.reset(infra_token)
+
+
+def _assess_shell(command: str, intent: str, powershell: bool, cwd: str, homes: tuple[str, ...]) -> Hit | None:
     token, home_token, seen = _WORKDIR.set(cwd), _EVENT_HOMES.set(tuple(homes)), links.start()
     caps: list[str] = []
     own: list[bool] = []

@@ -166,6 +166,10 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--builtin-tools", action="store_true",
                         default=os.getenv("INTENTSHIELD_HOOK_BUILTIN_TOOLS", "").lower() in ("1", "true", "yes", "on"),
                         help="also guard the harness's built-in shell, file and web tools (the matcher must send them)")
+    parser.add_argument("--infra-rules", action="store_true",
+                        help="with --builtin-tools: also ask about commands that delete infrastructure or data (terraform "
+                             "destroy, kubectl delete, cloud deletes, DROP TABLE given to a database client, rails db:drop). "
+                             "The widest of them cannot be allow-listed and are refused under --review never")
     parser.add_argument("--gemini-ask", action="store_true",
                         default=os.getenv("INTENTSHIELD_HOOK_GEMINI_ASK", "").lower() in ("1", "true", "yes", "on"),
                         help="Gemini CLI 0.66 or later, interactive only: ask the user instead of refusing a shell "
@@ -215,7 +219,7 @@ def main(argv: list[str] | None = None) -> None:
                              review_output_sourced_arguments=not args.allow_sourced_reads,
                              judge_outputs=args.judge_outputs, builtin_tools=args.builtin_tools,
                              gemini_ask=args.gemini_ask, judge_pause=True,
-                             allow=_allow_list(args, event, given))
+                             allow=_allow_list(args, event, given), infra_rules=args.infra_rules)
         if not args.no_translate:
             guard.translation = translation.resolve(args.harness, event)
             if event.get("hook_event_name") in translation.CALL_EVENTS:

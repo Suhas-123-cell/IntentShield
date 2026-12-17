@@ -433,9 +433,12 @@ def _effect(kind: str, pattern: str, cwd: str) -> tuple[bool, str]:
         hit = dangerous.assess_shell(pattern, cwd=cwd)
     else:
         hit = dangerous.assess_file(pattern, None, kind == "write", cwd=cwd)
+    pack = ""
+    if hit is None and kind == "command" and (hit := dangerous.assess_shell(pattern, cwd=cwd, infra_rules=True)):
+        pack = " This is a rule of --infra-rules, so only a hook that runs with that option asks."
     if hit is None:
         return True, "Note: the rules do not ask about it as written, so this entry changes nothing today."
-    reason = _show(hit.reason, 400)
+    reason = _show(hit.reason, 400) + pack
     if hit.decision == dangerous.DENY:
         return False, f"the rules refuse it ({reason}), and the allow list never lets a refused call run"
     if hit.firm or hit.limit:
