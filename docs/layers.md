@@ -259,10 +259,53 @@ command, not the proxy, so it reports the poisoned description that the proxy wo
 agent sees.
 
 It also reports credentials written into a config (shown masked), a config holding one that other users can read, and a toxic
-flow: one client that can read untrusted content, reach private data and send data out. The toxic-flow roles come from tool names,
-descriptions and MCP annotations, so treat that check as a prompt to look, not a verdict. Tool hashes are kept in
+flow: one client that can read untrusted content, reach private data and send data out. Tool hashes are kept in
 `~/.intentshield/scan-pins.json`, and a description that changes is reported on every scan until you accept it with
 `--update-pins`. No API key is needed and nothing leaves the machine.
+
+The toxic-flow roles are read from four things, because a server writes its own descriptions and can word them to say nothing:
+
+- the words of a tool's name, title and description;
+- the parameters it takes, one level into an object or a list: one named `url`, `uri`, `link`, `endpoint` or `webhook` (or of
+  the format `uri`) reaches an address, so content comes back from there and data can leave inside the address; a tool that may
+  read and is given a `path`, `file`, `table`, `sql` or `statement` reads your data (not by `sql` or `table` when its name
+  says it only reshapes them: `format_sql`), and a tool that may write and is given a `recipient`, or a person or channel
+  (`to`, `cc`, `channel`, `email`, `phone`) next to a message (`subject`, `body`, `message`, `html`, `attachments`), sends;
+- your own config entry: the name you gave the server, the program it starts and the package or image named after it
+  (`mcp-server-fetch`, `ghcr.io/github/github-mcp-server`), looked up in a list of about sixty services and kinds of server;
+- where the server runs: a tool of a server on another machine (a URL in the entry, or a bridge such as `mcp-remote` started
+  with one) is a source, and a way out for the data of your other servers. What that server holds it already has, so a
+  hosted docs server by itself is no flow, and next to a file server it is one.
+
+A tool's name says whether it may read or write, as it does for the hooks. A name with no verb of either kind (`open`,
+`git_log`) may do both, and then only evidence with one meaning places it: a parameter, a telling word or a service in the
+name itself, the config, or a verb of fetching or sending in the description (`fetches`, `sends`). A noun there does not:
+"for a web page" in `markdown_to_html`, "a table of rates". A service whose name is an everyday word (`linear`, `memory`,
+`chrome`) is read in your config, alone or next to `mcp` or `server` (`linear-mcp`, not `linear-algebra-mcp`), and not in
+a tool's name, so `linear_regression` is no tracker. An MCP annotation can add a
+role and never remove one: `readOnlyHint` on a tool named `send_report` does not take away its role as a way out. The
+finding says what it read (`read from: untrusted: web:get_data, by the parameter url; ...`).
+
+A tool that shows none of this (`get_data(id)`, "Returns data for an id") cannot be placed by a scan that lists tools and calls
+none. When two roles are found and such tools could be the third, the note `unplaced_tools` lists up to six of them and
+counts the rest. It leaves out a tool given a path and the tools of a server whose kind the config names (a `time` server
+among them). Expect it when a fetch tool sits next to a server the list does not know: it is a note, and the exit status does
+not change. It is silent when two roles are missing, so a setup made only of tools that say nothing gets no finding at all.
+
+What the roles still miss, measured on tools written to hide: an address under a name outside the list (`u`, `target`,
+`location`), one two levels down, behind a `$ref` or after the first 64 parameters (nested ones counted), a tool named like
+a reader that sends (`get_status(to)`), data sent to a `destination`, and a server started by a script of your own.
+
+On the other side, the roles say more than is true of some tools. A tool that only takes an address apart (`parse_url(url)`)
+is read as reaching it, an everyday word (`files`, `notes`, `message`) in the description of a tool whose name has a verb
+still places it, and a server whose name or package holds the name of a service (`slack-emoji`) is read as that service.
+A browser, a tracker or a hosted docs server next to a file server is reported as a flow, which is true of the setup and
+may be more than you want to hear, and a tracker with read and write tools is reported by itself. The line `read from:`
+is there so that you can judge the finding in a moment.
+
+The scan does not watch what a server does when it runs (its network, file or process access): that would mean calling its
+tools, which have effects. Treat the check as a prompt to look, not a verdict. The hooks and the proxy do not depend on these
+roles: they inspect what every tool returns.
 
 Servers in a project's own config that `scan` finds by itself (`.mcp.json`, `.cursor/mcp.json`,
 `.vscode/mcp.json`, ... in the current directory) are commands the repository chose, so they are checked as

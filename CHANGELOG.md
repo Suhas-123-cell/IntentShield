@@ -123,6 +123,23 @@ Verdicts that are weaker than 0.4.6:
   runs a `find` more than three levels deep asks, where it could take minutes to read
   ([rules](docs/rules.md#credentials-reading)).
 
+#### Scan
+
+- The toxic-flow check of `intentshield scan` reads a tool's role from more than the words of its description, which the
+  server writes: also from its parameters (`url`, `path`, `sql`, `recipient`), from your config entry (the server's name
+  and package) and from where the server runs (another machine, or a bridge such as `mcp-remote`). The finding says what
+  it read. A tool that takes an address counts as a way out as well as a source, so a fetch tool next to a file tool is
+  now reported, and so is a server on another machine next to one.
+- An MCP annotation can add a role and no longer removes one: 0.4.6 took `readOnlyHint` as proof that a tool sends nothing.
+- The new note `unplaced_tools` lists the tools that show nothing of what they reach when they could be the one missing role.
+- Single words are read more narrowly. `page`, `messages`, `issues` and the like, far down the description of a tool given a
+  path, no longer make it a source ("detailed error messages" in `read_file`), and neither does `search` on a tool given a
+  path or on a server the config names as holding private data only. `docs` and `query` are no longer words for private
+  data, and neither is the `Note:` of a description. `fetches`, `crawls`, `sends` and `create_issue` now count, and so
+  does a service in a tool's name (`jira_get_history`), unless its name is an everyday word (`linear_regression`).
+- The report replaces control characters in a line, so a tool's name cannot move the cursor or add a line of its own.
+- What the roles still miss is listed in [layers](docs/layers.md#scan-the-mcp-servers-you-already-use).
+
 #### Proxy and gateway
 
 - `intentshield-mcp --transport streamable-http --config` without `INTENTSHIELD_AGENT_TOKEN` warns that `/mcp` is open to every
