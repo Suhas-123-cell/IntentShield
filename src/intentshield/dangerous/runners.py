@@ -387,6 +387,25 @@ def _skip_flags(name: str, argv: list[str]) -> tuple[list[str], bool]:
     return argv, shell_words
 
 
+def _xargs_files(argv: list[str]) -> list[str]:
+    """The files ``xargs`` is told to read its arguments from (``-a FILE``, ``-aFILE``, ``--arg-file FILE`` or ``=FILE``)."""
+    files: list[str] = []
+    k = 0
+    while k < len(argv) and argv[k].startswith("-") and argv[k] != "--":
+        word = argv[k]
+        if word in ("-a", "--arg-file") and k + 1 < len(argv):
+            files.append(argv[k + 1])
+            k += 1
+        elif word.startswith("--arg-file="):
+            files.append(word.partition("=")[2])
+        elif word.startswith("-a") and not word.startswith("--") and len(word) > 2:
+            files.append(word[2:])
+        elif word in _XARGS_VALUED:
+            k += 1
+        k += 1
+    return files
+
+
 def _runner_tail(name: str, argv: list[str]) -> list[str]:
     """What is left of a runner's words once its own settings are read: ``setarch``'s architecture, and the placeholders of
     ``parallel`` and the values it is fed after ``:::``."""
@@ -418,6 +437,7 @@ def _unwrap(stage: _Stage) -> tuple[_Stage, list[tuple[str, str]]]:
     argv = list(stage.argv)
     sudo, assigns = stage.sudo, list(stage.assigns)
     xargs = stage.xargs
+    redirects = list(stage.redirects)
     inner: list[tuple[str, str]] = []
     for _ in range(_UNWRAP_LIMIT):
         argv = _strip_keywords(argv)
@@ -436,6 +456,8 @@ def _unwrap(stage: _Stage) -> tuple[_Stage, list[tuple[str, str]]]:
         argv.pop(0)
         sudo = sudo or name in ("sudo", "doas")
         xargs = xargs or name in ("xargs", "parallel")
+        if name == "xargs":   # xargs -a FILE reads FILE as its input, as ``xargs < FILE`` does
+            redirects.extend(("<", file) for file in _xargs_files(argv))
         if sub and at is not None:
             del argv[:at]
             argv, code = _read_runner(sub[1], argv)
@@ -476,4 +498,4 @@ def _unwrap(stage: _Stage) -> tuple[_Stage, list[tuple[str, str]]]:
         if rest and (_bin(rest[0]) in _WRAPPERS or _sub_index(_bin(rest[0]), rest) is not None):
             inner.append(("limit", _TOO_MANY_WRAPPERS))
     inner = [(kind, text + _stdin_of(stage) if kind == "code" else text) for kind, text in inner]
-    return _Stage(argv, stage.redirects, stage.piped, stage.pipeline, sudo, assigns, xargs), inner
+    return _Stage(argv, redirects, stage.piped, stage.pipeline, sudo, assigns, xargs), inner

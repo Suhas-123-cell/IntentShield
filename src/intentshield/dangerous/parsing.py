@@ -6,10 +6,10 @@ import shlex
 from bisect import bisect_right
 from collections import Counter
 from contextvars import ContextVar
-from typing import NamedTuple
+from typing import NamedTuple, cast
 
 from intentshield.shell.heredocs import find_heredocs
-from intentshield.shell.lexical import _step
+from intentshield.shell.lexical import _STDIN_FILES, _step, drop_descriptors
 
 from .core import _MAX, _MAX_STAGES, _MAX_SUBSTITUTIONS, _MAX_TOKENS, _bin, _Stage
 from .paths import _CRON, _PERSIST
@@ -19,7 +19,7 @@ from .paths import _CRON, _PERSIST
 _PUNCT = frozenset("|&;()<>")
 _SPLIT_OPS = re.compile(r"<\(|>\(|&&|\|\||\|&|;;|<<<|<<|>>|>&|&>>|&>|<&|<>|>\||[<>|&;()]")
 _ASSIGN = re.compile(r"^[A-Za-z_]\w{0,60}=")
-_FD = re.compile(r"^\d{1,2}$")
+_FD_WORD = "/dev/fd/63"   # the word a process substitution is to its command (the name bash gives it)
 _OPS = frozenset({"|", "&&", "||", ";", "&", "|&", ";;", "(", ")", "<(", ">("})
 _REDIRECTS = frozenset({">", ">>", ">|", "&>", "&>>", "<", "<<<", ">&", "<&", "<>"})
 
@@ -130,6 +130,14 @@ def _runs(head: str, names: frozenset[str]) -> bool:
     return False
 
 
+_SOURCE = frozenset({".", "source"})
+
+
+def _sources_stdin(head: str) -> bool:
+    """``. /dev/stdin <<EOF``: the shell reads the here-document as commands, as ``bash <<EOF`` does."""
+    return any(name in head for name in _STDIN_FILES) and _runs(head, _SOURCE)
+
+
 def _line_numbers(text: str) -> list[int]:
     """Where each line of ``text`` starts."""
     starts, pos = [0], text.find("\n")
@@ -153,7 +161,8 @@ def _strip_heredocs(text: str, kept: list[int] | None = None) -> str:
     dropped: set[int] = set()
     for d in docs:
         first, last = bisect_right(starts, d.body_start) - 1, bisect_right(starts, d.body_end) - 1
-        dropped.update([last] if _runs(text[d.line_start:d.body_start], _SHELLS) else range(first, last + 1))
+        head = text[d.line_start:d.body_start]
+        dropped.update([last] if _runs(head, _SHELLS) or _sources_stdin(head) else range(first, last + 1))
     keep = [k for k in range(len(lines)) if k not in dropped]
     kept.extend(keep)
     return "\n".join(lines[k] for k in keep)
@@ -504,11 +513,42 @@ def _normalise(text: str) -> str:
 _SUBST_SAFE = re.compile(r"[^\w ./~@:=,+-]")
 
 
+def _arithmetic_end(text: str, i: int) -> int:
+    """The index after the ``))`` that closes the ``$((`` at ``i``, or -1 when it is no arithmetic expansion. Bash takes
+    ``$((...))`` for arithmetic only when it ends in ``))`` and the parentheses between are balanced; ``$((cmd) | other)`` and
+    ``$((a) && (b))`` are command substitutions, and their commands run."""
+    depth, j, n = 0, i + 3, len(text)
+    while j < n:
+        c = text[j]
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            if depth == 0:
+                return j + 2 if text.startswith("))", j) else -1
+            depth -= 1
+        j += 1
+    return -1
+
+
+def _arithmetic_bodies(data: str, text: str) -> list[str]:
+    """What stands inside each ``$((...))`` of ``data``, taken from ``text`` (the same text before its quoted data was masked).
+    A shell computes it and runs nothing in it, but the rules read it as a command too, as they did when the parentheses ended
+    the command: ``echo $((rm -rf ~))`` keeps its verdict, and ``$((n + 1))`` is a command no rule knows."""
+    out: list[str] = []
+    i = data.find("$((")
+    while i >= 0 and len(out) < _MAX_SUBSTITUTIONS:
+        j = -1 if _escaped(data, i) else _arithmetic_end(data, i)
+        if j > 0:
+            out.append(text[i + 3:j - 2])
+        i = data.find("$((", j if j > 0 else i + 3)
+    return out
+
+
 def _wrap_substitutions(text: str) -> str:
     """``text`` with each ``$(...)`` and each backtick pair that stands in a word outside quotes put in double quotes, with only
     plain characters kept inside, so that the parentheses, and the quotes and newlines of the code inside, do not end the command:
     ``rm -rf $(echo x) /`` is ``rm -rf`` of two words, not ``rm -rf $`` and a command ``/``. The code inside is read on its own
-    from the unchanged text."""
+    from the unchanged text. An arithmetic expansion ``$((...))`` is one word in the same way (``head -n $((1)) FILE``)."""
     if "$(" not in text and "`" not in text:
         return text
     out: list[str] = []
@@ -528,7 +568,15 @@ def _wrap_substitutions(text: str) -> str:
             quote = c
             out.append(c)
             i += 1
-        elif c == "$" and text.startswith("$(", i) and not text.startswith("$((", i):
+        elif c == "$" and text.startswith("$((", i):   # $((1+2)): one word of the command, whatever is in its parentheses
+            j = _arithmetic_end(text, i)
+            if j < 0:   # $((cmd) | other): a command substitution that begins with a subshell, read as the commands it holds
+                out.append(c)
+                i += 1
+            else:
+                out.append('"$((' + _SUBST_SAFE.sub("_", text[i + 3:j - 2]) + '))"')
+                i = j
+        elif c == "$" and text.startswith("$(", i):
             depth, j = 1, i + 2
             while j < n and depth:
                 depth += (text[j] == "(") - (text[j] == ")")
@@ -763,6 +811,93 @@ def _tokens(text: str) -> list[str]:
     return list(lexer)
 
 
+_Frame = tuple[list[_Stage], list[str], list[tuple[str, str]], bool, int, list[_Stage]]
+
+
+class _StageBuilder:
+    """The stages of a command line as its words and operators arrive.
+
+    A process substitution stands for one word of its command (``cat <(echo hi) FILE``): the command is put aside at ``<(`` and
+    goes on after the ``)`` that closes it, with ``_FD_WORD`` where the substitution stood, so it is one stage with all its
+    words. The commands inside are stages of their own, kept apart and put after the others, so that a pipe still joins the two
+    commands written on either side of it; the stage records the last command of each substitution in ``fed``. ``opened`` has
+    an entry for each open parenthesis (None for a plain one), and ``cases`` counts the ``case`` statements open at each level,
+    because the ``)`` after a pattern closes nothing."""
+
+    def __init__(self) -> None:
+        self.stages: list[_Stage] = []
+        self.argv: list[str] = []
+        self.redirects: list[tuple[str, str]] = []
+        self.piped = self.comment = False
+        self.pipeline = self.count = self.fresh = 0
+        self.opened: list[_Frame | None] = []
+        self.inside: list[_Stage] = []
+        self.fed: list[_Stage] = []
+        self.cases = [0]
+
+    def flush(self) -> None:
+        argv = _strip_keywords(self.argv)
+        if argv or self.redirects:
+            self.stages.append(_Stage(argv, self.redirects, self.piped, self.pipeline, fed=self.fed))
+            self.count += 1
+        self.argv, self.redirects, self.piped, self.fed = [], [], False, []
+
+    def word(self, token: str) -> None:
+        if token in ("case", "esac") and not _strip_keywords(self.argv):
+            self.cases[-1] = max(0, self.cases[-1] + (1 if token == "case" else -1))
+        self.argv.append(token)
+
+    def operator(self, token: str, redirect: str = "") -> None:
+        self.comment = False
+        if token in ("<(", ">("):
+            before = _strip_keywords(self.argv)
+            if redirect:
+                self.redirects = [*self.redirects, *_redirect(redirect, _FD_WORD)]
+            elif before:
+                before = [*before, _FD_WORD]
+            self.opened.append((self.stages, before, self.redirects, self.piped, self.pipeline, self.fed))
+            self.fresh += _MAX_STAGES + 1   # its pipelines are numbered apart from every other
+            self.count += 1                 # so that a text of nothing but open substitutions still ends at the limit
+            self.stages, self.argv, self.redirects, self.piped, self.pipeline, self.fed = [], [], [], False, self.fresh, []
+            self.cases.append(0)
+            return
+        closes = token == ")" and bool(self.opened) and not self.cases[-1]   # in a case, ``)`` ends a pattern
+        if closes and self.opened[-1] is not None:
+            self.flush()
+            self.inside.extend(self.stages)
+            last = self.stages[-1:]
+            self.stages, self.argv, self.redirects, self.piped, self.pipeline, fed = cast(_Frame, self.opened.pop())
+            self.fed = [*fed, *last]
+            self.cases.pop()
+            return
+        if token == "(":
+            self.opened.append(None)
+        elif closes:
+            self.opened.pop()
+        self.flush()
+        if token in ("|", "|&"):
+            self.piped = True
+        elif token not in ("(", ")"):
+            self.pipeline += 1
+
+    def finish(self) -> list[_Stage]:
+        """The stages at the end of the text. The command of a substitution that was never closed is still a command."""
+        self.flush()
+        stages = self.stages
+        for frame in reversed(self.opened):
+            if frame is not None:
+                self.inside.extend(stages)
+                stages, argv, redirects, piped, pipeline, fed = frame
+                if argv or redirects:
+                    stages.append(_Stage(argv, redirects, piped, pipeline, fed=fed))
+        return [*stages, *self.inside]
+
+
+def _redirect(op: str, target: str) -> list[tuple[str, str]]:
+    """A redirect as the rules read it. ``<>`` opens the file for reading and for writing, so it is one of each."""
+    return [("<", target), (">", target)] if op == "<>" else [(op, target)]
+
+
 def _stages(text: str, notes: list[str] | None = None) -> list[_Stage] | None:
     """The simple commands of ``text``, or None when it cannot be tokenized (the caller asks about the command then, and never
     passes it). Unbalanced quotes are read again without the quotes, and a backslash at the end is dropped, as the shell does.
@@ -781,6 +916,7 @@ def _stages(text: str, notes: list[str] | None = None) -> list[_Stage] | None:
     if "$'" in text:
         text = _decode_ansi_words(text)
     text = _wrap_substitutions(text)
+    text = drop_descriptors(text)
     try:
         raw = _tokens(_drop_final_escape(text))
     except ValueError:  # unbalanced quotes: read it again without them, so a stray quote does not hide a command
@@ -798,44 +934,28 @@ def _stages(text: str, notes: list[str] | None = None) -> list[_Stage] | None:
             pieces.extend(_SPLIT_OPS.findall(token))
         else:
             pieces.append(token)
-    stages: list[_Stage] = []
-    argv: list[str] = []
-    redirects: list[tuple[str, str]] = []
-    piped, pipeline, comment, i = False, 0, False, 0
-
-    def flush() -> None:
-        nonlocal argv, redirects, piped
-        argv = _strip_keywords(argv)
-        if argv or redirects:
-            stages.append(_Stage(argv, redirects, piped, pipeline))
-        argv, redirects, piped = [], [], False
-
-    while i < len(pieces) and len(stages) < _MAX_STAGES:
+    build = _StageBuilder()
+    i = 0
+    while i < len(pieces) and build.count < _MAX_STAGES:
         token = pieces[i]
         i += 1
         if token in _OPS:
-            flush()
-            if token in ("|", "|&"):
-                piped = True
-            elif token != "(" and token != ")":
-                pipeline += 1
-            comment = False
+            build.operator(token)
+        elif build.comment:
             continue
-        if comment:
-            continue
-        if token.startswith("#") and not argv:
-            comment = True
-            continue
-        if token in _REDIRECTS:
+        elif token.startswith("#") and not build.argv:
+            build.comment = True
+        elif token in _REDIRECTS:
             target = pieces[i] if i < len(pieces) else ""
-            if target not in _OPS and target not in _REDIRECTS:
+            if target in ("<(", ">("):   # done < <(cmd): the substitution is the file of the redirect, not a word
                 i += 1
-                redirects.append((token, _unsemi(target)))
-            if argv and _FD.match(argv[-1]) and token.startswith(("<", ">")):
-                argv.pop()
-            continue
-        argv.append(_unsemi(token))
-    flush()
+                build.operator(target, redirect=token)
+            elif target not in _OPS and target not in _REDIRECTS:
+                i += 1
+                build.redirects.extend(_redirect(token, _unsemi(target)))
+        else:
+            build.word(_unsemi(token))
+    stages = build.finish()
     if i < len(pieces) and any(p not in _OPS for p in pieces[i:]):
         notes.append(f"more than {_MAX_STAGES} commands")
     # a stage "piped" only when a pipe, not another operator, came right before it

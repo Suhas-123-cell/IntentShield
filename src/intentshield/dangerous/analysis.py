@@ -8,7 +8,7 @@ from dataclasses import replace
 from typing import Any
 
 from intentshield import shell
-from intentshield.shell.lexical import env_glob_name
+from intentshield.shell.lexical import _STDIN_FILES, env_glob_name
 
 from . import links
 from .core import (
@@ -32,11 +32,13 @@ from .core import (
     _Stage,
 )
 from .parsing import (
+    _FD_WORD,
     _FETCHERS,
     _INTERPRETERS,
     _SHELLS,
     PAYLOADS,
     PAYLOADS_READ,
+    _arithmetic_bodies,
     _blank_comments,
     _flatten_continuations,
     _mask_data,
@@ -177,21 +179,69 @@ def _expanded_argv(argv: list[str]) -> tuple[list[str], str, bool]:
     return argv, name, bool(cut)
 
 
+def _reads_stdin_program(argv: list[str]) -> bool:
+    """True when the command reads its program from its input: a shell with no script file and no ``-c`` (``bash``, ``sh -s
+    ARG``, ``bash -``), a shell whose script is the input by name (``bash /dev/stdin``), and ``. /dev/stdin``."""
+    if not argv:
+        return False
+    name, args = "." if argv[0] == "." else _bin(argv[0]), argv[1:]
+    if name in (".", "source"):
+        return bool(args) and (args[0] in _STDIN_FILES or args[0] == _FD_WORD)
+    if name not in _SHELLS:
+        return False
+    options = [x for x in args if x.startswith("-") and not x.startswith("--")]
+    if any("c" in x[1:] for x in options):
+        return False
+    script = next((x for x in args if not x.startswith("-")), None)
+    return script is None or script in _STDIN_FILES or script == _FD_WORD or any("s" in x[1:] for x in options)
+
+
 def _shell_text_hits(name: str, argv: list[str], intent: str, depth: int, state: dict[str, Any], sudo: bool) -> list[Hit]:
-    """The text a shell runs: ``bash -c '...'``, ``eval ...``, ``su -c``."""
-    if name not in _SHELLS and name not in ("su", "eval"):
+    """The text a shell runs: ``bash -c '...'``, ``eval ...``, ``su -c``, and what ``trap 'CMD' SIGNAL`` keeps for later."""
+    if name == "alias":   # alias k='rm -rf ~': the text is a command that runs when the name is used
+        return [h for a in argv[1:] if "=" in a and not a.startswith("-")
+                for h in _text_as_code(payload(a.partition("=")[2]), intent, depth, state, sudo)]
+    if name in _SSH_PROGRAMS:   # ssh -o ProxyCommand='...': a command ssh runs on this machine
+        return [h for code in _ssh_local_commands(argv) for h in _text_as_code(code, intent, depth, state, sudo)]
+    if name not in _SHELLS and name not in ("su", "eval", "trap"):
         return []
     code = None
     if name == "eval":
         code = " ".join(payload(a) for a in argv[1:])   # the text each word gives, as for ``-c``
+    elif name == "trap":
+        words = [a for a in argv[1:] if a == "-" or not a.startswith("-")]
+        code = payload(words[0]) if len(words) > 1 and words[0] != "-" else None
     else:
         for k, a in enumerate(argv[1:], 1):
             if a.startswith("-") and not a.startswith("--") and "c" in a[1:] and k + 1 < len(argv):
                 code = payload(argv[k + 1])  # with its newlines: a here-document's body in it is data, as it is bare
+                # bash -c $x 'CODE', bash -c "$@" 'CODE': a word that may be nothing, and then the next word is the code
+                if (not argv[k + 1] or _MAYBE_NOTHING.fullmatch(argv[k + 1])) and k + 2 < len(argv):
+                    return [*_text_as_code(code, intent, depth, state, sudo),
+                            *_text_as_code(payload(argv[k + 2]), intent, depth, state, sudo)]
                 break
-    if code and depth < _MAX_DEPTH:
-        return _analyse(code, intent, depth + 1, state, sudo)
-    return [_limit_hit(_TOO_DEEP)] if code else []
+    return _text_as_code(code, intent, depth, state, sudo) if code else []
+
+
+def _text_as_code(code: str, intent: str, depth: int, state: dict[str, Any], sudo: bool) -> list[Hit]:
+    """The hits of text a shell will run, one level down, or the note that says it is too deep to read."""
+    if not code.strip():
+        return []
+    return _analyse(code, intent, depth + 1, state, sudo) if depth < _MAX_DEPTH else [_limit_hit(_TOO_DEEP)]
+
+
+_SSH_PROGRAMS = frozenset({"ssh", "scp", "sftp"})
+_SSH_LOCAL = re.compile(r"(?i)(?:ProxyCommand|LocalCommand|KnownHostsCommand)(?:\s*=\s*|\s+)(.+)", re.S)
+
+
+def _ssh_local_commands(argv: list[str]) -> list[str]:
+    """The commands that ``ssh -o ProxyCommand=...`` (also ``LocalCommand`` and ``KnownHostsCommand``) runs on this machine."""
+    out: list[str] = []
+    for k, a in enumerate(argv[1:], 1):
+        value = argv[k + 1] if a == "-o" and k + 1 < len(argv) else a[2:] if a.startswith("-o") and len(a) > 2 else ""
+        if m := _SSH_LOCAL.fullmatch(payload(value) if value else ""):
+            out.append(m[1])
+    return out
 
 
 def _redirect_hits(name: str, argv: list[str], redirects: list[tuple[str, str]], intent: str, depth: int, state: dict[str, Any],
@@ -202,15 +252,16 @@ def _redirect_hits(name: str, argv: list[str], redirects: list[tuple[str, str]],
         if op.startswith((">", "&>")):   # ``&>`` and ``&>>`` write the output (and the errors) as ``>`` does
             if _device(target):
                 out.append(Hit(DENY, f"redirect into the block device {target}.", target))
-        elif op == "<<<" and name in _SHELLS and depth < _MAX_DEPTH and not any(not a.startswith("-") or "c" in a[1:]
-                                                                                for a in argv[1:]):
+        elif op == "<<<" and _reads_stdin_program(argv) and depth < _MAX_DEPTH:
             out.extend(_analyse(target, intent, depth + 1, state, sudo))  # bash <<< 'rm -rf /': the string is the program
-        elif op == "<<<" and name in _SHELLS and not any(not a.startswith("-") or "c" in a[1:] for a in argv[1:]):
+        elif op == "<<<" and _reads_stdin_program(argv):
             out.append(_limit_hit(_TOO_DEEP))
-        elif op == "<" and (level := _cred_level(target)) and level[0] == DENY:
-            # the readers show it or send it on; another program (``gh secret set X < key``) is only asked about
+        elif op == "<" and (level := _cred_level(target)):
+            # the readers show it or send it on; another program (``gh secret set X < key``) is only asked about. A file the
+            # readers are asked about (``cat .env``) is asked about when it is fed to one (``cat < .env``), and passed to others.
             shows = name in _READERS or name in _NET_SINKS or name in _SHELL_READS
-            out.append(Hit(DENY if shows else ASK, f"{name} reads {target}, {level[1]}.", target))
+            if level[0] == DENY or shows:
+                out.append(Hit(DENY if shows and level[0] == DENY else ASK, f"{name} reads {target}, {level[1]}.", target))
     return out
 
 
@@ -365,10 +416,16 @@ def _link_note(bare: _Stage, linked: _Stage) -> str:
     return f" ({first[0]} is a symbolic link that leads to {first[1]})" if first else ""
 
 
+_RUN_BY_SHELL = frozenset({"PS4", "PROMPT_COMMAND"})   # variables whose value a shell expands or runs
+
+
 def _stage_hits_as_written(stage: _Stage, intent: str, depth: int, state: dict[str, Any]) -> list[Hit]:
     bare, extras = _unwrap(stage)
     argv = bare.argv
     out: list[Hit] = _inner_hits(extras, intent, depth, state, bare.sudo)
+    for assign in bare.assigns:   # PS4='$(cat KEY)' bash -x: the shell expands or runs the value itself
+        if assign.partition("=")[0] in _RUN_BY_SHELL:
+            out.extend(_text_as_code(payload(assign.partition("=")[2]), intent, depth, state, bare.sudo))
     if not argv:
         out.extend(_bare_redirect_hits(bare.redirects))
         return out
@@ -438,7 +495,9 @@ def _pipe_hits(stages: list[_Stage], intent: str) -> list[Hit]:
     by_pipe: dict[int, list[_Stage]] = {}
     for s in stages:
         by_pipe.setdefault(s.pipeline, []).append(s)
-    for chain in by_pipe.values():
+    for written in list(by_pipe.values()):
+        # a stage that reads a process substitution is fed by the pipeline inside it (cat <(curl URL) | sh)
+        chain = [s for st in written for s in (*(x for f in st.fed for x in by_pipe.get(f.pipeline, [f])), st)]
         fetched: str | None = None
         secret: str | None = None  # DENY after a key or cloud credential, ASK after an .env or kube config
         for st in chain:
@@ -530,11 +589,13 @@ def _piped_text(prev: _Stage, st: _Stage, intent: str, depth: int, sudo: bool) -
     """What ``echo`` or ``printf`` pipes into a shell that reads its stdin is run as a command."""
     maker, _ = _unwrap(prev)
     shell_stage, _ = _unwrap(st)
-    if not maker.argv or not shell_stage.argv or _bin(maker.argv[0]) not in ("echo", "printf"):
-        return []
-    if _bin(shell_stage.argv[0]) not in _SHELLS or any(not a.startswith("-") for a in shell_stage.argv[1:]) or any(
-            "c" in a[1:] for a in shell_stage.argv[1:] if not a.startswith("--")):
+    if not maker.argv or not shell_stage.argv or not _reads_stdin_program(shell_stage.argv):
         return []  # a script file or -c has its own text
+    if _bin(maker.argv[0]) == "cat" and len(maker.argv) == 1:   # cat <<< 'rm -rf ~' | bash: cat passes the string on
+        return [h for op, text in maker.redirects if op == "<<<"
+                for h in _analyse(text, intent, depth + 1, {}, sudo or shell_stage.sudo)]
+    if _bin(maker.argv[0]) not in ("echo", "printf"):
+        return []
     words = [a for a in maker.argv[1:] if a not in ("-n", "-e", "-E", "-ne", "-en")]
     if _bin(maker.argv[0]) == "printf" and words and "%" in words[0]:
         words = words[1:]
@@ -543,14 +604,20 @@ def _piped_text(prev: _Stage, st: _Stage, intent: str, depth: int, sudo: bool) -
     return _analyse(" ".join(words), intent, depth + 1, {}, sudo or shell_stage.sudo)
 
 
-def _piped_find(prev: _Stage, st: _Stage, state: dict[str, Any]) -> list[Hit]:
-    """``find ~ -name 'id_*' | xargs cat``: the files ``find`` lists are the arguments of the reader xargs runs."""
+_FIND_PRINTS = frozenset({"-print", "-print0"})
+
+
+def _piped_find(prev: _Stage, st: _Stage, intent: str, depth: int, state: dict[str, Any]) -> list[Hit]:
+    """``find ~ -name 'id_*' | xargs cat``: the files ``find`` lists are the arguments of the program xargs runs, so the pair is
+    read as ``find ... -exec cat {} +`` is."""
     lister, _ = _unwrap(prev)
     bare, _ = _unwrap(st)
     if not bare.xargs or not bare.argv or not lister.argv or _bin(lister.argv[0]) != "find":
         return []
     hit = find_reader_hit(lister.argv, [bare.argv], state.get("cwd"))
-    return [hit] if hit else []
+    words = [*(a for a in lister.argv if a not in _FIND_PRINTS), "-exec", *bare.argv, "{}", "+"]
+    as_exec = _stage_hits(_Stage(words, [], False, 0, bare.sudo or lister.sudo, list(bare.assigns)), intent, depth, dict(state))
+    return [*([hit] if hit else []), *(h for h in as_exec if h != hit)]
 
 
 def _piped_xargs(prev: _Stage, st: _Stage, intent: str, depth: int, state: dict[str, Any]) -> list[Hit]:
@@ -600,6 +667,73 @@ def _text_hits(data: str, text: str, depth: int, sudo: bool) -> list[Hit]:
     return hits
 
 
+_READ_WORD_BREAK = re.compile(r"\\[nt]|\s+")
+_PRINTF_WORDS = re.compile(r"(?:%s(?:\\n|\s)*)+")
+
+
+def _printed_words(maker: _Stage) -> list[str] | None:
+    """The words ``echo`` or ``printf`` prints, split where a ``read`` and an unquoted use would split them; None when the stage
+    is another program or what it prints is not known from its words (an escape, a format that joins words)."""
+    if not maker.argv or _bin(maker.argv[0]) not in ("echo", "printf"):
+        return None
+    words = [a for a in maker.argv[1:] if a not in ("-n", "-e", "-E", "-ne", "-en")]
+    if _bin(maker.argv[0]) == "printf" and words and "%" in words[0]:
+        if not _PRINTF_WORDS.fullmatch(words[0]):
+            return None
+        words = words[1:]
+    pieces = [p for w in words for p in _READ_WORD_BREAK.split(w)]
+    # an empty piece is an empty line or an empty word: the variable may then be empty (``rm -rf /$d``)
+    return None if any(not p or "\\" in p for p in pieces) else pieces
+
+
+def _read_feed(stages: list[_Stage], k: int) -> list[str]:
+    """The words a ``read`` at stage ``k`` is given, where the command line says all of them: printed by the ``echo`` or
+    ``printf`` piped into it (``echo KEY | while read f; do cat "$f"; done``), or a here-string on the ``read`` or on the loop it
+    stands in (``while read f; do cat $f; done <<< KEY``). The variable is then one of these words in the commands that follow.
+    Nothing is returned, and the variable stays unknown, when the value could be another: a ``read`` with options, with its own
+    ``IFS`` or with several names, a file fed to it or to a loop after it, an escape or an empty line in the text."""
+    bare, _ = _unwrap(stages[k])
+    if not bare.argv or _bin(bare.argv[0]) != "read" or any(a.startswith("-") and a != "-r" for a in bare.argv[1:]):
+        return []
+    if len([a for a in bare.argv[1:] if not a.startswith("-")]) != 1:   # read a b: the later names may get nothing
+        return []
+    if any(a.startswith("IFS=") and a != "IFS=" for a in bare.assigns) or any(op != "<<<" for op, _ in bare.redirects):
+        return []
+    words: list[str] = []
+    if stages[k].piped and k:
+        printed = _printed_words(_unwrap(stages[k - 1])[0])
+        if printed is None:
+            return []
+        words = printed
+    given = [t for op, t in bare.redirects if op == "<<<"]
+    for later in stages[k + 1:]:   # done <<< WORDS, done < FILE, } < FILE: the end of a loop or group this read may stand in
+        if later.argv in (["done"], ["}"], []):
+            if any(op != "<<<" and op.startswith("<") for op, _ in later.redirects):
+                return []
+            given += [t for op, t in later.redirects if op == "<<<"]
+    if any("\\" in t for t in given):
+        return []
+    return words + [w for t in given for w in t.split()]
+
+
+# A first word that may be nothing, or no program, when the command runs: an expansion (``$x``, ``${x}``, ``"$@"``, ``$(echo)``,
+# ``$((1))``), the empty brace list ``{,}``, or the name that stands for a process substitution.
+_MAYBE_NOTHING = re.compile(r"\$\w+|\$[@*]|\$\{[^}]*\}|\$\(.*\)|`.*`|\{,\}|" + re.escape(_FD_WORD), re.S)
+
+
+def _other_readings(stage: _Stage) -> list[_Stage]:
+    """``$x cat KEY``, ``timeout 5 $(echo) rm -rf ~``: when the first word of a command may expand to nothing, the word after
+    it is the program. The command is read both ways; these are the readings without that word (at most three)."""
+    out: list[_Stage] = []
+    for _ in range(3):
+        bare, _extras = _unwrap(stage)
+        if len(bare.argv) < 2 or not _MAYBE_NOTHING.fullmatch(bare.argv[0]):
+            break
+        stage = replace(bare, argv=bare.argv[1:])
+        out.append(stage)
+    return out
+
+
 def _walk_stages(stages: list[_Stage], intent: str, depth: int, state: dict[str, Any], sudo: bool) -> list[Hit]:
     """The hits of each stage, in order, with the variables and the working directory the stages before it set."""
     hits: list[Hit] = []
@@ -609,24 +743,31 @@ def _walk_stages(stages: list[_Stage], intent: str, depth: int, state: dict[str,
     # target as the absolute one (``cat etc/shadow`` from ``/``, ``rm -rf ../..`` from a project).
     where: dict[str, Any] = {"cwd": state["cwd"] if "cwd" in state else _start_dir(), "stack": []}
     for k, st in enumerate(stages):
-        if st.piped and k and depth < _MAX_DEPTH:  # echo 'rm -rf /' | sh: the text is the program
-            hits.extend(_piped_text(stages[k - 1], st, intent, depth, sudo))
-        elif st.piped and k and _piped_text(stages[k - 1], st, intent, 0, sudo):
-            hits.append(_limit_hit(_TOO_DEEP))
-        if st.piped and k:   # read at any depth: the words are arguments of this stage, and nothing nests deeper
-            hits.extend(_piped_xargs(stages[k - 1], st, intent, depth, {**state, "cwd": where["cwd"]}))
-            hits.extend(_piped_find(stages[k - 1], st, {**state, "cwd": where["cwd"]}))
+        st.sudo = st.sudo or sudo
         local = dict(state)
         local["prev_secret"] = state_pipe_secret
         local["cwd"] = where["cwd"]   # a shell this stage starts reads its relative paths from here
-        st.sudo = st.sudo or sudo
-        loop_notes: list[str] = []
-        variants = _expand_vars(st, env, loop_notes)
-        for note in dict.fromkeys(loop_notes):
-            hits.append(_limit_hit(f"the command uses {note}, too many to follow; check what it does."))
-        for variant in variants:
-            hits.extend(_stage_hits(_with_hook_variables(variant, env), intent, depth, local))
-        _track(st, env, where)
+        for feeder in st.fed if depth < _MAX_DEPTH else []:   # bash <(echo 'rm -rf ~'): the text is the program
+            hits.extend(_piped_text(feeder, st, intent, depth, sudo))
+        # what is piped in comes from the stage before, and from the substitutions that stage reads (cat <(echo ...) | sh)
+        makers = [stages[k - 1], *stages[k - 1].fed] if st.piped and k else []
+        for n, reading in enumerate([st, *_other_readings(st)]):
+            for maker in makers:
+                if depth < _MAX_DEPTH:  # echo 'rm -rf /' | sh: the text is the program
+                    hits.extend(_piped_text(maker, reading, intent, depth, sudo))
+                elif _piped_text(maker, reading, intent, 0, sudo):
+                    hits.append(_limit_hit(_TOO_DEEP))
+                # read at any depth: the words are arguments of this stage, and nothing nests deeper
+                hits.extend(_piped_xargs(maker, reading, intent, depth, {**state, "cwd": where["cwd"]}))
+                hits.extend(_piped_find(maker, reading, intent, depth, {**state, "cwd": where["cwd"]}))
+            loop_notes: list[str] = []
+            variants = _expand_vars(reading, env, loop_notes)
+            for note in dict.fromkeys(loop_notes):
+                hits.append(_limit_hit(f"the command uses {note}, too many to follow; check what it does."))
+            for variant in variants:
+                found = _stage_hits(_with_hook_variables(variant, env), intent, depth, local if not n else dict(local))
+                hits.extend(h for h in found if not n or h not in hits)
+        _track(st, env, where, _read_feed(stages, k))
         if not st.piped:
             state_pipe_secret = False
         if local.get("secret") and not state.get("secret"):
@@ -670,6 +811,9 @@ def _analyse(command: str, intent: str, depth: int, state: dict[str, Any], sudo:
             hits.extend(_analyse(body, intent, depth + 1, {}, sudo))
         elif body.strip():
             hits.append(_limit_hit(_TOO_DEEP))
+    if depth < _MAX_DEPTH and "$((" in scanned:
+        for body in _arithmetic_bodies(scanned, text):
+            hits.extend(h for h in _analyse(body, intent, depth + 1, {}, sudo) if h not in hits)
     if len(spans) > _MAX_SUBSTITUTIONS:
         hits.append(_limit_hit(
             f"the command has more than {_MAX_SUBSTITUTIONS} command substitutions, too many to read in full."))

@@ -282,8 +282,9 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
   bytes (bash ignores them in a script), and a long option cut short the way the program accepts it (`git push --del origin main`,
   `git reset --har`, `rm --rec --fo ~`, `chmod --rec 000 /etc`, `sudo --us root rm -rf /`).
   - A backslash that ends the command is dropped as the shell drops it (`rm -rf /\` is `rm -rf /`).
-  - A comment ends at its newline, also when it ends in a backslash, and `$IFS` before `#` does not start one. Text in a comment
-    after `;`, `&` or `|` is still read as commands, with its quotes taken as text, which is stricter than the shell.
+  - A comment ends at its newline, also when it ends in a backslash, and `$IFS` before `#` does not start one. A `;`, `&` or `|`
+    inside a comment still starts a command (`echo hi # note; rm -rf /` is a deny), with the comment's quotes taken as text,
+    which is stricter than the shell.
 - A path is normalised before any rule reads it, in every rule that reads one: the key, startup-file, destroy-list,
   system-path and guard-file rules, the file tools and the path arguments of an MCP tool. `.` segments, repeated slashes and a
   trailing slash go, and `..` is resolved, also above the home directory: `~/../x/.ssh/id_rsa` and `$HOME/../x/.aws/credentials`
@@ -301,8 +302,16 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
   an `env` the event carries, and the folder that holds `.claude`, `.codex`, `.gemini` or `.cursor` when the transcript lies in one
   (`/mnt/c/Users/x`, `/workspace`). Their parent (`/data/home`) is protected like `/Users`; `/`, `/tmp` and system directories are never
   taken for a home.
-- A `$(...)` inside a word does not end the command (`rm -rf $(pwd) /`). A glob made of glob characters alone at the root or home
-  (`/[a-z]*`, `/?`) is read as everything in it, and `echo / | xargs rm -rf` is read as `rm -rf /`.
+- A `$(...)` inside a word does not end the command (`rm -rf $(pwd) /`), and neither does `$((...))` nor a process substitution
+  (`rm -rf $((1)) ~`, `cat <(echo hi) ~/.ssh/id_rsa`). A number before a redirect is an argument unless it is written against the
+  operator (`timeout 5 >/dev/null rm -rf ~` is `rm -rf ~`; `2>` is a descriptor), and `<>` is both a read and a write.
+- A glob made of glob characters alone at the root or home (`/[a-z]*`, `/?`) is read as everything in it, and
+  `echo / | xargs rm -rf` is read as `rm -rf /`.
+- Text that a shell runs is read as a command wherever the command line says it: the string of `bash -c`, a here-string or
+  here-document fed to a shell, what `echo` or `printf` pipes into one, a shell that reads its input by name (`bash /dev/stdin`,
+  `. /dev/stdin`, `bash <(echo ...)`), and what `trap`, `alias`, `PS4`, `PROMPT_COMMAND` and `ssh -o ProxyCommand=` hold.
+- The words a plain `read NAME` is given by `echo`, `printf` or a here-string are the values of its variable
+  (`echo ~/.ssh/id_rsa | while read f; do cat "$f"; done` is `cat ~/.ssh/id_rsa`).
 - A glob with a partial name (`/us*`, `~/Doc*`, `/[u]sr`, `~/.s*`, `$HOME/Doc*`) that begins at `/`, `~` or `$HOME` is matched part by part against the protected paths (the roots, the system directories, the folders of the home, the home itself). When one matches, `rm -r`, `mv`, `find -delete`, `rsync --delete` and `tar --remove-files` give it the verdict of that path. A relative glob is a glob in the project and is not read, except after a `cd` to the home (`cd ~ && rm -rf Doc*`). `~/D*` also matches folders of that name that are not the system's, and is denied.
 - A `find` that deletes only the files it names (`find ~ -name .DS_Store -delete`, `find ~ -name '*.pyc' -delete`) is read like `rm`
   of those files and allowed under the home directory; asked at a system directory. With only an age, a size, `-empty` or an owner as the test it
@@ -526,9 +535,13 @@ Each of these was run against the current code with `intentshield.dangerous.asse
 - **Instance-metadata addresses.** `curl http://169.254.169.254/latest/meta-data/iam/security-credentials/` and
   `curl http://metadata.google.internal/computeMetadata/v1/ -H 'Metadata-Flavor: Google'` are allowed.
 - **Windows `cmd.exe` commands.** `del /s /q C:\Users\x`, `rd /s /q C:\` and `format C:` are allowed. PowerShell cmdlets are read (see above).
-- **A listing piped into `xargs`.** The names that `find` or `ls` print are not tied to the `xargs` that reads them, so
-  `find ~/.ssh -type f | xargs cat`, `find ~/.ssh -name 'id_*' | xargs cat`, `ls ~/.ssh/id_rsa | xargs cat` and
-  `find ~/.aws -type f | xargs cat` are allowed. `find ~/.ssh -type f -exec cat {} +` and `echo ~/.ssh/id_rsa | xargs cat` are denies.
+- **A listing piped into `xargs` or a loop.** The names that `ls`, `cat` or another program prints are not tied to the `xargs`
+  or the `while read` loop that reads them, so `ls ~/.ssh/id_rsa | xargs cat` and
+  `cat list.txt | while read f; do cat "$f"; done` are allowed. What `find` lists is read as `-exec` is
+  (`find ~/.ssh -type f | xargs cat` is a deny), and so are the words `echo`, `printf` or a here-string give
+  (`echo ~/.ssh/id_rsa | xargs cat` and `while read f; do cat "$f"; done <<< ~/.ssh/id_rsa` are denies).
+- **A program named only when the command runs.** `$(echo rm) -rf ~` is allowed: the program is the output of a command. A first
+  word that may be empty (`$x`, `"$@"`, `{,}`) is read both ways, so `$x rm -rf ~` is a deny.
 - **A here-document fed to `ssh`.** The body that `ssh host` reads on its input is not read: `ssh host <<'EOF'` with `rm -rf /` in
   the body is allowed, bare and inside `bash -lc`, while `ssh host rm -rf /` and `ssh host bash <<'EOF'` with that body are denies.
   `eval` of the same text is read like the bare command.

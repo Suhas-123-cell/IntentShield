@@ -240,9 +240,26 @@ def _dynamic(value: str) -> bool:
     return "$" in rest or "`" in rest
 
 
-def _track(st: _Stage, env: dict[str, list[str]], where: dict[str, Any]) -> None:
-    """What one stage changes for the stages after it: variables it sets (``X=v``, ``export X=v``, ``for x in a b``) and
-    the directory a ``cd``, ``pushd`` or ``popd`` moves to."""
+_READ_VALUED = frozenset({"-d", "-n", "-N", "-p", "-t", "-u", "-i", "-a", "-k"})
+
+
+def _read_names(args: list[str]) -> list[str]:
+    """The variables ``read`` fills: its words that are no option and no value of one."""
+    names: list[str] = []
+    skip = False
+    for a in args:
+        if skip:
+            skip = False
+        elif a.startswith("-"):
+            skip = a in _READ_VALUED
+        else:
+            names.append(a)
+    return names
+
+
+def _track(st: _Stage, env: dict[str, list[str]], where: dict[str, Any], fed: list[str] | None = None) -> None:
+    """What one stage changes for the stages after it: variables it sets (``X=v``, ``export X=v``, ``for x in a b``, a ``read``
+    that is given the words ``fed``) and the directory a ``cd``, ``pushd`` or ``popd`` moves to."""
     bare, _ = _unwrap(st)
     if not bare.argv:
         for a in bare.assigns:
@@ -269,6 +286,15 @@ def _track(st: _Stage, env: dict[str, list[str]], where: dict[str, Any]) -> None
             env[bare.argv[1]] = _MANY
         else:
             env[bare.argv[1]] = list(words)
+    elif name == "eval":   # eval d=/: the text may set any name it holds
+        for a in bare.argv[1:]:
+            for key in re.findall(r"(?<![\w$])([A-Za-z_]\w*)\+?=", a):
+                env.pop(key, None)
+    elif name == "read" and fed and not any(_dynamic(w) for w in fed):
+        for a in bare.argv[1:]:
+            env.pop(a, None)
+        for a in _read_names(bare.argv[1:]):   # echo KEY | while read f: f is one of the words, whichever
+            env[a] = _MANY if len(fed) > _MAX_VARIANTS else list(fed)
     elif name in ("read", "unset") or name == "mapfile":
         for a in bare.argv[1:]:
             env.pop(a, None)

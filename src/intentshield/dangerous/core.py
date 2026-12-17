@@ -91,6 +91,7 @@ class _Stage:
     sudo: bool = False
     assigns: list[str] = field(default_factory=list)
     xargs: bool = False      # the program is run by xargs: its last arguments come from its stdin
+    fed: list[_Stage] = field(default_factory=list)   # the last command of each ``<(...)`` among its words: it reads their output
 
 
 def _bin(word: str) -> str:

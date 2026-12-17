@@ -363,6 +363,36 @@ def _step(text: str, i: int, stack: list[str]) -> int:
     return i + 1
 
 
+_GLUED_FD = re.compile(r"(?:\d{1,2}|\{[A-Za-z_]\w{0,60}\})(?=[<>])")
+
+
+def drop_descriptors(text: str) -> str:
+    """``text`` without the descriptor that is written against a redirect operator at the start of a word (``2>``, ``0<``,
+    ``{fd}>``). The tokenizer splits ``5>x`` and ``5 >x`` the same way, and only the first names a descriptor: in
+    ``timeout 5 >/dev/null rm -rf ~`` the ``5`` is an argument, and it stays one. Quotes and arithmetic are left alone."""
+    if "<" not in text and ">" not in text:
+        return text
+    out: list[str] = []
+    stack: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        top = stack[-1] if stack else ""
+        c = text[i]
+        if top in ("'", '"', "${") or c in "'\"\\$`()}]":
+            j = _step(text, i, stack)
+        elif ((c.isdigit() or c == "{") and top not in _ARITHMETIC and (i == 0 or text[i - 1] in " \t\n;&|(")
+              and (m := _GLUED_FD.match(text, i))):   # in arithmetic ``1<<3`` is a shift of 1
+            if i and text[i - 1] == "&":   # ``&2>f``: the ``&`` ends a command; it must not join the ``>`` that follows
+                out.append(" ")
+            i = m.end()
+            continue
+        else:
+            j = i + 1
+        out.append(text[i:j])
+        i = j
+    return "".join(out)
+
+
 _ARITHMETIC = ("$((", "((", "(a", "$[")  # frames in which "<<" is a shift
 _PARAMETER = re.compile(r"[#!]?(?:[A-Za-z_\d@*?$!#(=~^+-])")  # what a parameter expansion starts with after ${ (zsh too)
 _HEREDOC = re.compile(r"<<(-?)[ \t]*((?:'[^']*'|\"[^\"]*\"|\\.|[^\s;&|()<>'\"\\])+)")

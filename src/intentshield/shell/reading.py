@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 from dataclasses import dataclass, field
 from itertools import islice
 from pathlib import PurePosixPath
@@ -55,6 +56,7 @@ from .lexical import (
     _binary,
     _state,
     _tokens,
+    drop_descriptors,
     host,
     is_loopback,
     without_logins,
@@ -499,7 +501,7 @@ def _redirect(token: str, pieces: list[str], i: int, w: _Walk, found: Command) -
     """A redirection: what it writes or reads. The index of the next piece."""
     target = pieces[i + 1] if i + 1 < len(pieces) else ""
     nested = target in ("<(", ">(")  # > >(cmd): the target is a process substitution, read as one
-    if token.startswith((">", "&>")) and token not in (">&",) and target not in ("/dev/null", "/dev/stderr", "/dev/stdout"):
+    if token.startswith((">", "&>", "<>")) and token not in (">&",) and target not in ("/dev/null", "/dev/stderr", "/dev/stdout"):
         found.read_only = False
         found.ordinary = False
     target = target.translate(_PLAIN)
@@ -507,9 +509,6 @@ def _redirect(token: str, pieces: list[str], i: int, w: _Walk, found: Command) -
         found.secrets.append(target)
     if token == "<<<":
         w.here.append(target)
-    # the digit of "2>" or "0<<<" was taken as an argument; drop it
-    if w.argv and w.argv[-1].isdigit() and token.startswith((">", "<")):
-        w.argv.pop()
     return i + (1 if nested else 2)
 
 
@@ -582,13 +581,35 @@ def _end_stage(token: str, w: _Walk, found: Command, depth: int, values: dict[st
     w.argv = []
 
 
+_SHELL_WRAP = re.compile(r"(?:/(?:usr/)?bin/)?(?:ba|z|da|k)?sh -l?c '")
+
+
+def _unwrapped(command: str) -> str:
+    """The text a plain ``bash -lc 'TEXT'`` hands its shell, which is how Codex sends every command: TEXT is what runs, so it
+    is read as if it had been written alone. Only a wrapper that says nothing else is taken off: three words, the third quoted
+    the way ``shlex.join`` quotes it, so that no expansion of the outer shell is part of TEXT."""
+    for _ in range(3):
+        if not _SHELL_WRAP.match(command):
+            break
+        try:
+            words = shlex.split(command)
+        except ValueError:
+            break
+        if len(words) != 3 or shlex.join(words) != command:
+            break
+        command = words[2]
+    return command
+
+
 def _read(command: str, depth: int, env: dict[str, str] | None, loops: frozenset[str]) -> Command:
     found = Command()
     if depth == 0:
         _state.budget = _MAX_EXPANSION
         _state.carry = _MAX_CARRIED_TOTAL
+        command = _unwrapped(command)
     if len(command) > _MAX_COMMAND or sum(command.count(c) for c in _OPERATOR_CHARS) > _MAX_OPERATORS:
         return _unreadable(command, found)  # not worth tokenizing; read the raw text
+    command = drop_descriptors(command)   # ``2>``: the descriptor is no argument; ``timeout 5 >f`` keeps its ``5``
     inner_read = _read_nested(command, depth, env, loops, found)
     if inner_read is None:
         return found
