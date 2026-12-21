@@ -41,6 +41,7 @@ jobs:
         run: |
           uv run ruff check src tests benchmarks scripts .github/scripts
           uv run mypy  # config in pyproject.toml
+          uv run pyrefly check  # config in pyproject.toml: src as mypy has it, and the tests and benchmarks
       - name: No bare wall-clock bounds in tests (use limit() from tests/timelimits.py)
         run: "! grep -rnE '(perf_counter|monotonic|time\\.time)\\(\\) *- *[A-Za-z_0-9]+ *< *[0-9]|(took|elapsed) *< *[0-9]|< *[0-9.]+ *\\* *[A-Za-z_]+\\(' tests"
       - name: Tests

@@ -155,12 +155,15 @@ them with those unset, as CI has them:
 ```sh
 uv run ruff check src tests benchmarks scripts .github/scripts
 uv run mypy
+uv run pyrefly check
 INTENTSHIELD_PROXY_CONFIG= INTENTSHIELD_CONTROL_TOKEN= GEMINI_API_KEY= GROQ_API_KEY= INTENTSHIELD_INTENT_MODEL_DIR=/tmp/none uv run pytest -q
 ```
 
 1. **ruff** and 2. **mypy**, as above. The mypy configuration is in `pyproject.toml`: it is near-strict, and the strict flags that
    some older modules still fail are switched off per module in its `[[tool.mypy.overrides]]` lists. A new module has to pass
-   the full set, and a module leaves its list when it does.
+   the full set, and a module leaves its list when it does. **Pyrefly** (`uv run pyrefly check`, configured in `[tool.pyrefly]`)
+   holds `src` to the same settings and also checks `tests` and `benchmarks`, where only the rules that ask for annotations are
+   off. A deliberate odd type in a test gets `# pyrefly: ignore[<kind>]` with the reason, not a bare `# type: ignore`.
    There is no formatter: lines are at most 130 columns and the layout is kept by hand, so do not reformat a file you are not
    changing for another reason (`ruff format --check src` reports nearly every file).
 3. **The tests**, with the command above. It takes a few minutes. To run one file while you work, add its path:
@@ -208,7 +211,7 @@ For the maintainer. Pushing a tag `vX.Y.Z` builds, smoke-tests and publishes the
 1. Set the version in `pyproject.toml` and in `CITATION.cff` (`version` and `date-released`), then run `uv lock` and commit `uv.lock`: the lock records the package's own version, and a later non-frozen `uv sync` would otherwise rewrite it and leave the tree dirty.
 2. In `CHANGELOG.md`, rename `## Unreleased` to `## X.Y.Z - YYYY-MM-DD` and start a new empty `## Unreleased` above it.
 3. Check that no document still calls a released feature unreleased: delete the note under Quick start in `README.md` that says PyPI has an older version (if there is one), and make sure `grep -rn "not yet in a PyPI release" README.md docs/` and a search for "on main" print nothing that is still true.
-4. Run the tests, `ruff` and `mypy` as above, and check the wheel's rendered description on TestPyPI: PyPI does not rewrite the README's relative links.
+4. Run the tests, `ruff`, `mypy` and `pyrefly` as above, and check the wheel's rendered description on TestPyPI: PyPI does not rewrite the README's relative links.
 
 Tag a commit that is already on `main`: the `on-main` job of `publish.yml` stops the release otherwise. After the upload to PyPI, the `github-release` job creates the GitHub Release of the tag. Its notes are the tag's `CHANGELOG.md` section (`.github/scripts/changelog_notes.py`), and the wheel and sdist are attached.
 
