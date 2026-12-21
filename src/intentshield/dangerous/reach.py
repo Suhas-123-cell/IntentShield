@@ -13,7 +13,7 @@ import re
 from functools import lru_cache
 
 from .core import ASK, DENY, Hit, _bin, _is_opt
-from .parsing import _SHELLS
+from .parsing import _SHELLS, shell_code_indexes
 from .paths import _READERS, _cred_level, _protected, search_root
 from .rules import _NET_SINKS
 from .writes import _find_roots
@@ -196,11 +196,8 @@ def _reads(words: list[str]) -> str | None:
         return None
     name = _bin(words[0])
     if name in _SHELLS:
-        for k, a in enumerate(words[1:], 1):
-            if a.startswith("-") and not a.startswith("--") and "c" in a[1:] and k + 1 < len(words):
-                inner = re.split(r"[\s;|&()]+", words[k + 1])
-                return next((_bin(w) for w in inner if _bin(w) in (_READERS | _NET_SINKS) - {"find", "xargs"}), None)
-        return None
+        inner = [w for j in shell_code_indexes(words) for w in re.split(r"[\s;|&()]+", words[j])]
+        return next((_bin(w) for w in inner if _bin(w) in (_READERS | _NET_SINKS) - {"find", "xargs"}), None)
     if name in ("find", "xargs") or name not in _READERS | _NET_SINKS:
         return None
     if name in ("grep", "egrep", "fgrep", "rg", "ag", "ack") and _search_operands(name, words[1:])[2]:

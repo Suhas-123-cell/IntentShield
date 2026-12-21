@@ -225,11 +225,16 @@ def _rm_hit(argv: list[str], sudo: bool) -> Hit | None:
         return small_system
     for t in targets:
         if _is_empty_var_target(t) and (force or recursive):
-            return Hit(ASK, f"recursive delete of {t}: if the variable is empty this is the root directory.", t)
+            if _BARE_VARIABLE.fullmatch(t):   # rm -rf "$DIR": empty, it deletes nothing; the path is whatever it holds
+                return Hit(ASK, f"recursive delete of {t}: the path is whatever the variable holds when the command runs.", t)
+            where = "home" if t.lstrip('"').startswith(("~", "$HOME", "${HOME}")) else "root"
+            return Hit(ASK, f"recursive delete of {t}: if the variable is empty this is the {where} directory.", t)
         if _norm(t) in (".", "*", ".*", "..", "../..") or t in ("*", ".*", "./*", "../*", ".", ".."):
             return Hit(ASK, f"recursive delete of {t} removes everything in or above the working directory.", t)
     return None
 
+
+_BARE_VARIABLE = re.compile(r"(\"?)\$(?:\w+|\{\w+\})\1")
 
 _FIND_NAMED = frozenset({"-name", "-iname", "-regex", "-iregex", "-path", "-ipath", "-wholename", "-iwholename", "-lname",
                          "-ilname"})

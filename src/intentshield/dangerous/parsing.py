@@ -9,6 +9,8 @@ from contextvars import ContextVar
 from typing import NamedTuple, cast
 
 from intentshield.shell.heredocs import find_heredocs
+from intentshield.shell.lexical import _INTERPRETERS as INTERPRETERS
+from intentshield.shell.lexical import _SHELLS as SHELLS
 from intentshield.shell.lexical import _STDIN_FILES, _step, drop_descriptors
 
 from .core import _MAX, _MAX_STAGES, _MAX_SUBSTITUTIONS, _MAX_TOKENS, _bin, _Stage
@@ -35,11 +37,53 @@ _NICE_LONG = ("--adjustment", "--class", "--classdata")
 _TIMEOUT_LONG = ("--signal", "--kill-after")
 _XARGS_VALUED = frozenset({"-n", "-I", "-L", "-P", "-s", "-d", "-E", "-a", "-J", "--max-args", "--replace", "--max-lines",
                            "--max-procs", "--max-chars", "--delimiter", "--eof", "--arg-file"})
-_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "ash", "csh", "tcsh"})
+_SHELLS = SHELLS   # one table with the session rules (shell.lexical)
 # Programs that run their words, or their input, in a shell on another machine. ``ssh`` is read by its own rules.
 REMOTE_SHELLS = frozenset({"autossh", "rsh", "rexec", "remsh", "slogin", "plink", "mosh", "tsh", "gcloud"})
-_INTERPRETERS = frozenset({"python", "python3", "python2", "perl", "ruby", "node", "php", "deno", "bun", "lua", "pwsh"})
+_INTERPRETERS = INTERPRETERS
 _FETCHERS = frozenset({"curl", "wget", "fetch", "aria2c", "lwp-download", "http", "https", "xh"})
+
+_SHELL_OPTIONS_WITH_VALUE = frozenset({"--rcfile", "--init-file"})
+# A word that may be nothing, or no program, when the command runs: an expansion (``$x``, ``${x}``, ``"$@"``, ``$(echo)``,
+# ``$((1))``), the empty brace list ``{,}``, or the name that stands for a process substitution.
+_MAYBE_NOTHING = re.compile(r"\$\w+|\$[@*]|\$\{[^}]*\}|\$\(.*\)|`.*`|\{,\}|" + re.escape(_FD_WORD), re.S)
+
+
+def _shell_options_end(args: list[str], start: int = 0) -> int:
+    """The index of the first word of a shell's own words that is no option, as the shell reads them: ``-x`` and ``+x`` are
+    options, ``-o NAME``, ``+O NAME`` and ``--rcfile FILE`` take the next word, ``--`` and ``-`` end the options."""
+    k = start
+    while k < len(args):
+        a = args[k]
+        if a in ("--", "-"):
+            return k + 1
+        if len(a) < 2 or a[0] not in "-+":
+            break
+        k += 2 if a in _SHELL_OPTIONS_WITH_VALUE or not a.startswith("--") and a[-1] in "oO" else 1
+    return min(k, len(args))
+
+
+def shell_code_indexes(argv: list[str]) -> list[int]:
+    """The indexes of the words a shell started with ``-c`` (``bash -c``, ``sh -xc``) may run as its code, first the word after
+    the option. Options may follow ``-c`` (``bash -c -x 'CODE'``, ``sh -c -- 'CODE'``, ``bash -c -o pipefail 'CODE'``), and then
+    the code is the first word that is none; a word that may be nothing (``bash -c $x 'CODE'``, ``bash -c "$@" 'CODE'``) leaves
+    the next word as the code. Every word that may be the code is given, so a reader judges each. Empty when there is no ``-c``.
+    The one reader of ``-c`` for the text rules and for ``find -exec``."""
+    for k, a in enumerate(argv[1:], 1):
+        if a.startswith("-") and not a.startswith("--") and "c" in a[1:] and k + 1 < len(argv):
+            found: list[int] = []
+            j = k + 1
+            while j < len(argv) and len(found) < len(argv):
+                found.append(j)
+                later = _shell_options_end(argv, j)
+                if j < later < len(argv):
+                    j = later
+                elif (not argv[j] or _MAYBE_NOTHING.fullmatch(argv[j])) and j + 1 < len(argv):
+                    j += 1
+                else:
+                    break
+            return found
+    return []
 
 
 def _escaped(data: str, at: int) -> bool:
@@ -226,6 +270,12 @@ def _double_quote_end(text: str, i: int, depth: int = 0) -> int:
             if '"' in text[i:j]:
                 _quotes_differ()
             i = j + 1
+        elif nested and c == "$" and text[i + 1:i + 2] == "{" and depth < 8:
+            # "${x:-"'"}": in bash the word of a parameter expansion has quotes of its own, as a substitution has
+            j = _brace_end(text, i + 2, depth + 1)
+            if '"' in text[i:j] or "'" in text[i:j]:
+                _quotes_differ()
+            i = j + 1
         elif nested and c == "`":
             j = i + 1
             while j < n and text[j] != "`":
@@ -233,6 +283,33 @@ def _double_quote_end(text: str, i: int, depth: int = 0) -> int:
             if '"' in text[i:j]:
                 _quotes_differ()
             i = j + 1
+        else:
+            i += 1
+    return n
+
+
+def _brace_end(text: str, i: int, depth: int) -> int:
+    """The index of the ``}`` that closes the ``${`` opened before ``i`` inside a double-quoted string (``len(text)`` when none
+    does), as bash reads it: past quoted strings of both kinds, substitutions, backticks and inner ``${...}``."""
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == "\\":
+            i += 2
+        elif c == "}":
+            return i
+        elif c == "'":
+            j = text.find("'", i + 1)
+            i = (n if j < 0 else j) + 1
+        elif c == '"':
+            i = _double_quote_end(text, i + 1, depth) + 1
+        elif c == "`":
+            i += 1
+            while i < n and text[i] != "`":
+                i += 2 if text[i] == "\\" else 1
+            i += 1
+        elif c == "$" and text[i + 1:i + 2] in ("(", "{") and depth < 8:
+            i = (_substitution_end if text[i + 1] == "(" else _brace_end)(text, i + 2, depth + 1) + 1
         else:
             i += 1
     return n
@@ -502,21 +579,56 @@ def _join_lines(text: str) -> str:
     """``text`` with each backslash before a newline taken out with it, so that ``rm \\<newline> -rf /`` is one command, as the
     shell reads it. Not in single quotes (the shell keeps it there; the shell that is given the text joins it, when that text is
     read in its turn) and not in a comment: a comment runs to the end of its line whatever it ends in, and the next line is a
-    command (``# note \\<newline>cat ~/.ssh/id_rsa``)."""
+    command (``# note \\<newline>cat ~/.ssh/id_rsa``). Not in the body of a here-document with a quoted delimiter either: the
+    shell joins nothing there and tests each line as it stands for the terminator, so ``cat <<'EOF'`` with a body line that ends
+    in a backslash still ends at ``EOF``. The ends of those bodies are found before any line is joined, which an unquoted body
+    before them can make wrong (its lines are joined before its terminator is looked for), so where skipping the bodies changes
+    the text, the plain reading (``NESTED_QUOTES`` off) joins them as before and the stricter verdict counts."""
     if "\\" not in text or "\n" not in text:
         return text
+    bodies = _quoted_bodies(text) if "<<" in text else []
+    if not bodies:
+        return _join_outside(text, [])
+    joined = _join_outside(text, [])
+    if not NESTED_QUOTES.get():
+        return joined
+    kept = _join_outside(text, bodies)
+    if kept != joined:
+        _quotes_differ()
+    return kept
+
+
+def _quoted_bodies(text: str) -> list[tuple[int, int]]:
+    """Where the body of each here-document of ``text`` with a quoted delimiter and a terminator line starts and ends, for the
+    bodies that hold a character the joining reads: a backslash before a newline, a quote, a backtick or a ``$``."""
+    return [(d.body_start, d.body_end) for d in find_heredocs(text)
+            if d.quoted and d.terminated and _JOIN_SPECIAL.search(text, d.body_start, d.body_end)]
+
+
+def _join_outside(text: str, bodies: list[tuple[int, int]]) -> str:
+    """``text`` with each backslash before a newline taken out with it outside single quotes, comments and ``bodies`` (spans
+    that are skipped whole, in order)."""
     out: list[str] = []
     stack: list[str] = []
     last = i = 0
     n = len(text)
+    k = 0
     while i < n:
+        while k < len(bodies) and i >= bodies[k][0]:
+            i = max(i, bodies[k][1])
+            k += 1
+        if i >= n:
+            break
         if stack and stack[-1] == "'":
             end = text.find("'", i)
             i = n if end < 0 else end + 1
             stack.pop()
             continue
-        m = _JOIN_SPECIAL.search(text, i)
+        m = _JOIN_SPECIAL.search(text, i, bodies[k][0] if k < len(bodies) else n)
         if not m:
+            if k < len(bodies):
+                i = bodies[k][0]
+                continue
             break
         i, c = m.start(), m[0]
         if c == "\\":
@@ -625,8 +737,12 @@ def _arithmetic_bodies(data: str, text: str) -> list[str]:
     return out
 
 
+_BRACE_QUOTES = re.compile(r"[\"'`]")
+
+
 def _plain_substitutions(inside: str) -> str:
-    """The inside of a double-quoted string with only plain characters kept in each ``$(...)`` and backtick pair of it."""
+    """The inside of a double-quoted string with only plain characters kept in each ``$(...)`` and backtick pair of it, and
+    with no quotes in the word of a ``${...}``."""
     out: list[str] = []
     i, n = 0, len(inside)
     while i < n:
@@ -637,6 +753,10 @@ def _plain_substitutions(inside: str) -> str:
         elif c == "$" and inside[i + 1:i + 2] == "(":
             j = _substitution_end(inside, i + 2, 1)
             out.append("$(" + _SUBST_SAFE.sub("_", inside[i + 2:j]) + ")")
+            i = j + 1
+        elif c == "$" and inside[i + 1:i + 2] == "{":   # "${x:-"'"}": the word's own quotes go, the rest of it stays
+            j = _brace_end(inside, i + 2, 1)
+            out.append("${" + _BRACE_QUOTES.sub("_", inside[i + 2:j]) + "}")
             i = j + 1
         elif c == "`":
             j = i + 1
@@ -655,7 +775,7 @@ def _wrap_substitutions(text: str) -> str:
     plain characters kept inside, so that the parentheses, and the quotes and newlines of the code inside, do not end the command:
     ``rm -rf $(echo x) /`` is ``rm -rf`` of two words, not ``rm -rf $`` and a command ``/``. The code inside is read on its own
     from the unchanged text. An arithmetic expansion ``$((...))`` is one word in the same way (``head -n $((1)) FILE``)."""
-    if "$(" not in text and "`" not in text:
+    if "$(" not in text and "`" not in text and "${" not in text:
         return text
     out: list[str] = []
     quote = ""

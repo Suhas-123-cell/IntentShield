@@ -36,6 +36,7 @@ from .parsing import (
     _FD_WORD,
     _FETCHERS,
     _INTERPRETERS,
+    _MAYBE_NOTHING,
     _SHELLS,
     NESTED_QUOTES,
     PAYLOADS,
@@ -47,10 +48,12 @@ from .parsing import (
     _flatten_continuations,
     _mask_data,
     _normalise,
+    _shell_options_end,
     _stages,
     _substitutions,
     blank_read_payloads,
     payload,
+    shell_code_indexes,
 )
 from .paths import (
     _CLI_SECRETS,
@@ -201,23 +204,6 @@ def _reads_stdin_program(argv: list[str]) -> bool:
     return script is None or script in _STDIN_FILES or script == _FD_WORD or any("s" in x[1:] for x in options)
 
 
-_SHELL_OPTIONS_WITH_VALUE = frozenset({"--rcfile", "--init-file"})
-
-
-def _shell_options_end(args: list[str], start: int = 0) -> int:
-    """The index of the first word of a shell's own words that is no option, as the shell reads them: ``-x`` and ``+x`` are
-    options, ``-o NAME``, ``+O NAME`` and ``--rcfile FILE`` take the next word, ``--`` and ``-`` end the options."""
-    k = start
-    while k < len(args):
-        a = args[k]
-        if a in ("--", "-"):
-            return k + 1
-        if len(a) < 2 or a[0] not in "-+":
-            break
-        k += 2 if a in _SHELL_OPTIONS_WITH_VALUE or not a.startswith("--") and a[-1] in "oO" else 1
-    return min(k, len(args))
-
-
 def _shell_text_hits(name: str, argv: list[str], intent: str, depth: int, state: dict[str, Any], sudo: bool) -> list[Hit]:
     """The text a shell runs: ``bash -c '...'``, ``eval ...``, ``su -c``, and what ``trap 'CMD' SIGNAL`` keeps for later."""
     if name == "alias":   # alias k='rm -rf ~': the text is a command that runs when the name is used
@@ -247,20 +233,9 @@ def _shell_text_hits(name: str, argv: list[str], intent: str, depth: int, state:
         words = [a for a in argv[1:] if a == "-" or not a.startswith("-")]
         code = payload(words[0]) if len(words) > 1 and words[0] != "-" else None
     else:
-        for k, a in enumerate(argv[1:], 1):
-            if a.startswith("-") and not a.startswith("--") and "c" in a[1:] and k + 1 < len(argv):
-                code = payload(argv[k + 1])  # with its newlines: a here-document's body in it is data, as it is bare
-                # bash -c -x 'CODE', sh -c -- 'CODE', bash -c -o pipefail 'CODE': options may follow -c, and the code is the
-                # first word that is none
-                later = _shell_options_end(argv, k + 1)
-                if k + 1 < later < len(argv):
-                    return [*_text_as_code(code, intent, depth, state, sudo),
-                            *_shell_text_hits(name, [argv[0], "-c", *argv[later:]], intent, depth, state, sudo)]
-                # bash -c $x 'CODE', bash -c "$@" 'CODE': a word that may be nothing, and then the next word is the code
-                if (not argv[k + 1] or _MAYBE_NOTHING.fullmatch(argv[k + 1])) and k + 2 < len(argv):
-                    return [*_text_as_code(code, intent, depth, state, sudo),
-                            *_text_as_code(payload(argv[k + 2]), intent, depth, state, sudo)]
-                break
+        # bash -c 'CODE', and with options after -c or a word that may be nothing before the code: every word that may be it
+        # (each with its newlines: a here-document's body in it is data, as it is bare)
+        return [h for j in shell_code_indexes(argv) for h in _text_as_code(payload(argv[j]), intent, depth, state, sudo)]
     return _text_as_code(code, intent, depth, state, sudo) if code else []
 
 
@@ -812,9 +787,6 @@ def _read_feed(stages: list[_Stage], k: int) -> list[str]:
     return words + [w for t in given for w in t.split()]
 
 
-# A first word that may be nothing, or no program, when the command runs: an expansion (``$x``, ``${x}``, ``"$@"``, ``$(echo)``,
-# ``$((1))``), the empty brace list ``{,}``, or the name that stands for a process substitution.
-_MAYBE_NOTHING = re.compile(r"\$\w+|\$[@*]|\$\{[^}]*\}|\$\(.*\)|`.*`|\{,\}|" + re.escape(_FD_WORD), re.S)
 _PLAIN_EXPANSION = re.compile(r"\$\w+|\$[@*]|\$\{[^}]*\}")
 
 

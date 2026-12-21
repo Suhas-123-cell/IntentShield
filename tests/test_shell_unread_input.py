@@ -644,3 +644,104 @@ def test_reading_both_ways_stays_linear():
             assess_shell(unit * count, cwd="/work/proj")
             times.append(time.perf_counter() - started)
         assert times[2] < limit(20) and times[2] < max(times[0], 0.05) * 12, (unit, times)
+
+
+# --- round 15: what a fifth panel found ---------------------------------------------------------------------------------------
+
+_B = 'echo "${x:-"\'"}"'   # a string with a parameter expansion whose own quotes hold an apostrophe
+EXPANSION_QUOTES = [
+    f"{_B}\n{KEY}\n{_B}", f"{_B}; {KEY}; {_B}", f"{_B}\n{_P}\n{_B}", f'echo "${{x#"\'"}}"\n{KEY}\necho "${{x#"\'"}}"',
+    f'echo "${{x//"\'"/y}}"\n{KEY}\necho "${{x//"\'"/y}}"', f'echo "${{x:-${{y:-"\'"}}}}"; {_P}; echo "\'"',
+    f'echo "${{x:-$(echo "\'")}}"; {_P}; echo "\'"', f'echo "${{x:-`echo "\'"`}}"; {_P}; echo "\'"',
+    f'echo "${{x:-$(echo ")")}}"; {_P}',
+]
+EXPANSION_ORDINARY = [
+    'echo "${x:-"default"}" && ls', 'echo "${HOME}/x" \'rm -rf ~\'', 'echo "${x:-a}" && git status',
+    'git commit -m "fix ${x} and \'rm -rf ~\'"', 'echo "${x#"pre"}"; echo "${x%"suf"}"', 'v="${1:-"$(pwd)"}"; echo "$v"',
+]
+
+
+@pytest.mark.parametrize("command", EXPANSION_QUOTES)
+def test_a_command_after_an_expansion_that_holds_a_quote_is_read(command):
+    hit = assess_shell(command, cwd="/work/proj")
+    assert hit is not None and hit.decision == "deny", command
+
+
+@pytest.mark.parametrize("command", EXPANSION_ORDINARY)
+def test_ordinary_commands_with_a_quote_inside_an_expansion_are_allowed(command):
+    assert assess_shell(command, cwd="/work/proj") is None, command
+
+
+def test_the_reading_of_an_expansion_inside_double_quotes_is_linear():
+    for unit in ('echo "${x:-"y"}"; ', 'echo "${x:-"\'"}" ', '"${x:-"', 'echo "${a:-${b:-${c:-"d"}}}" '):
+        times = []
+        for count in (500, 1_000, 2_000):
+            started = time.perf_counter()
+            assess_shell(unit * count, cwd="/work/proj")
+            times.append(time.perf_counter() - started)
+        assert times[2] < limit(20) and times[2] < max(times[0], 0.05) * 12, (unit, times)
+
+
+FIND_SHELL_OPTIONS = [
+    r"find ~ -exec bash -c 'cat {}' \;", r"find ~ -exec bash -c -x 'cat {}' \;",
+    r"find ~ -exec bash -c -o pipefail 'cat {}' \;", r"find ~ -exec bash -c -- 'cat {}' \;",
+    r"find ~ -exec sh -c -e 'cat {}' \;", r"find ~ -exec bash -c $x 'cat {}' \;",
+]
+
+
+@pytest.mark.parametrize("command", FIND_SHELL_OPTIONS)
+def test_find_exec_reads_the_code_of_a_shell_past_its_options(command):
+    hit = assess_shell(command, cwd="/work/proj")
+    assert hit is not None and hit.decision in ("ask", "deny"), command
+
+
+def test_one_reader_of_shell_code():
+    from intentshield.dangerous.parsing import shell_code_indexes
+    assert shell_code_indexes(["bash", "-c", "ls"]) == [2]
+    assert shell_code_indexes(["bash", "-c", "-x", "-o", "pipefail", "ls"]) == [2, 5]
+    assert shell_code_indexes(["bash", "-c", "$x", "ls"]) == [2, 3]
+    assert shell_code_indexes(["bash", "-c", "--", "ls", "a0"]) == [2, 3]
+    assert shell_code_indexes(["bash", "script.sh"]) == []
+    assert shell_code_indexes(["bash", "-c"]) == []
+
+
+def test_the_session_rules_and_the_text_rules_share_one_table_of_shells():
+    from intentshield.dangerous import parsing
+    from intentshield.shell import lexical
+    assert parsing._SHELLS is lexical._SHELLS and parsing._INTERPRETERS is lexical._INTERPRETERS
+
+
+@pytest.mark.parametrize(("command", "said"), [
+    ('rm -rf "$DIR"', "the path is whatever the variable holds"), ("rm -rf $dir", "the path is whatever the variable holds"),
+    ('rm -rf "${DIR}"', "the path is whatever the variable holds"),
+    ("rm -rf ~/$DIR", "this is the home directory"), ('rm -rf "$HOME/$DIR"', "this is the home directory"),
+    ("rm -rf /$DIR", "this is the root directory"), ("rm -rf $DIR/", "this is the root directory"),
+])
+def test_the_reason_for_a_variable_target_says_what_an_empty_one_deletes(command, said):
+    hit = assess_shell(command, cwd="/work/proj")
+    assert hit is not None and hit.decision == "ask" and said in hit.reason, (command, hit)
+
+
+# A body whose delimiter is quoted is plain text: the shell joins no line in it and tests each line as it stands for the
+# terminator, so a body line ending in a backslash does not hide the terminator or what follows it.
+QUOTED_BODY_CONTINUATION = [
+    f'cat <<E"O"F\na b\ncat x \\\nEOF\ncat << EOF\n`{KEY}`\nEOF', f"cat <<'EOF'\nx \\\nEOF\n{KEY}",
+    f"cat <<-'EOF'\n\tx \\\n\tEOF\n{KEY}", f"x=$(cat <<'EOF'\na \\\nEOF\n); {KEY}",
+    f"cat <<\\EOF\nx \\\nEOF\n{KEY}",
+]
+QUOTED_BODY_ORDINARY = [
+    "cat > build.sh <<'EOF'\nmake \\\n  all\nEOF\necho ok", "cat > s.sh <<'EOF'\nmake \\\nEOF\nchmod +x s.sh",
+    "cat <<EOF\na \\\nEOF\nrm -rf ~\nEOF",   # unquoted: the lines are joined first, so the terminator is the last line
+]
+
+
+@pytest.mark.parametrize("command", QUOTED_BODY_CONTINUATION)
+def test_a_command_after_a_quoted_body_that_ends_in_a_backslash_is_read(command):
+    for text in (command, shlex.join(["bash", "-lc", command])):
+        hit = assess_shell(text, cwd="/work/proj")
+        assert hit is not None and hit.decision == "deny", text
+
+
+@pytest.mark.parametrize("command", QUOTED_BODY_ORDINARY)
+def test_continuation_lines_inside_a_body_are_not_commands(command):
+    assert assess_shell(command, cwd="/work/proj") is None, command

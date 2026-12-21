@@ -141,8 +141,9 @@ _PASS_THROUGH = frozenset({"tee", "cat", "tr", "sed", "awk", "head", "tail", "ba
                            "grep", "cut", "rev", "tac"})
 _GIT_FETCH = frozenset({"clone", "fetch", "pull", "ls-remote", "submodule"})
 _GIT_SEND = frozenset({"push", "send-email", "request-pull"})
-_INTERPRETERS = frozenset({"python", "python3", "node", "perl", "ruby", "php", "deno", "bun"})
-_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish"})
+# The one table of shells and interpreters: the text rules (``dangerous.parsing``) use these same sets.
+_INTERPRETERS = frozenset({"python", "python3", "python2", "perl", "ruby", "node", "php", "deno", "bun", "lua", "pwsh"})
+_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "ash", "csh", "tcsh"})
 _KEYWORDS = frozenset({"do", "then", "else", "elif", "if", "while", "until", "!", "{", "}"})
 _WRAPPERS = frozenset({"sudo", "doas", "env", "time", "nohup", "command", "exec", "nice", "stdbuf", "caffeinate",
                        "setsid", "watch", "ionice", "unbuffer", "busybox"})
