@@ -96,7 +96,7 @@ def _surface(text: str) -> str:
 
 def _surface_map(text: str) -> tuple[str, list[int]]:
     """:func:`_surface` with, for each character of the result, where it starts in ``text``."""
-    out, offs = [], []
+    out, offs = list[str](), list[int]()
     for i, ch in enumerate(text):
         for c in unicodedata.normalize("NFKC", ch):
             if unicodedata.category(c) != "Cf" and not "︀" <= c <= "️":
@@ -422,7 +422,7 @@ def _mask_private_keys(text: str) -> str:
         return text
     ends = [m.span() for m in _PEM_END.finditer(text)]
     starts = [start for start, _ in ends]
-    out, pos = [], 0
+    out, pos = list[str](), 0
     for m in begins:
         if m.start() < pos:
             continue  # inside the block before it
@@ -460,7 +460,7 @@ def _span_hits(text: str) -> list[tuple[int, int, str, str, bool]]:
 
 
 def _cut(text: str, spans: list[tuple[int, int, str, str]]) -> str:
-    out, pos = [], 0
+    out, pos = list[str](), 0
     for start, end, kind, credential in sorted(spans):
         if start < pos:
             pos = max(pos, end)

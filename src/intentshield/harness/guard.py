@@ -51,6 +51,7 @@ from .text import _given, _scrub_credentials, _show, _window
 from .verdict import Verdict, _server_of, is_mutation
 
 if TYPE_CHECKING:
+    from intentshield.injection_classifier import InjectionClassifier
     from intentshield.threat_memory import ThreatMemory
 
     from .allowlist import AllowList
@@ -135,7 +136,7 @@ class HarnessGuard(SessionStore):
                 print(f"IntentShield judge not configured: {exc}. Run `intentshield install <harness> --judge "
                       f"{judge.partition(':')[0]}` to store the key, or set it in {env.ENV_FILE}.", file=sys.stderr)
         self.catalog = Path(catalog).expanduser() if catalog else None
-        self.classifier = None
+        self.classifier: InjectionClassifier | None = None
         if classifier:  # imported only when asked for: PyTorch slows every hook start
             from intentshield.injection_classifier import InjectionClassifier
             self.classifier = InjectionClassifier(classifier)
@@ -636,7 +637,7 @@ class HarnessGuard(SessionStore):
         # Scanned without the user's prompts as trusted text: an output repeating a phrase the
         # user once typed ("New task:") is still an instruction.
         findings = scan_output(output)
-        known = [] if findings else self.recall.text_matches(output)
+        known: list[dict[str, Any]] = [] if findings else self.recall.text_matches(output)
         taught = not known
         if any(hit["level"] == "block" for hit in known):  # a trusted pack's block-level rule, not learned
             findings = [hit["name"] for hit in known]
@@ -644,7 +645,7 @@ class HarnessGuard(SessionStore):
             seen = authority_values(output)
             self.db.executemany("INSERT OR IGNORE INTO observed VALUES (?, ?)",
                                 [(session, value) for value in seen | self._joined(seen)])
-        local_hits, findings = (findings, []) if local else ([], findings)
+        local_hits, findings = (findings, list[str]()) if local else (list[str](), findings)
         if not findings:
             text = leaf_text(output)  # what a model reads: JSON escapes would double the judge's tokens
             weak = local_hits or scan_output_collapsed(output) or list(dict.fromkeys(hit["name"] for hit in known)) or (

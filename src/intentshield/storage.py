@@ -6,7 +6,7 @@ from collections.abc import Callable, Sequence
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Generator
 
 from . import translation
 
@@ -173,7 +173,7 @@ class Storage:
         self.initialize()
 
     @contextmanager
-    def connect(self) -> Iterator[sqlite3.Connection]:
+    def connect(self) -> Generator[sqlite3.Connection, None, None]:
         # The gateway opens a connection per call from several threads: WAL lets readers and the
         # writer overlap, and the busy timeout turns a brief lock into a wait, not an error.
         db = sqlite3.connect(self.path, timeout=5)

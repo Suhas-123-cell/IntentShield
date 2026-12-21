@@ -28,7 +28,7 @@ def _strip_toml_block(text: str) -> tuple[str, bool]:
 def strip_json_comments(text: str) -> str:
     """``text`` without ``//`` and ``/* */`` comments and trailing commas (outside strings), as Gemini CLI reads its settings; a
     comment becomes blanks, so the positions in an error message still point at the right place."""
-    out, i, n = [], 0, len(text)
+    out, i, n = list[str](), 0, len(text)
     while i < n:
         c = text[i]
         if c == '"':

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import base64
-import binascii
 import codecs
 import functools
 import ipaddress
@@ -325,7 +324,7 @@ def _decoded_values(text: str) -> list[str]:
             raw = bytes.fromhex(token) if re.fullmatch(r"[0-9a-fA-F]+", token) else base64.b64decode(
                 token.replace("-", "+").replace("_", "/") + "=" * (-len(token) % 4))
             decoded = raw.decode("ascii")
-        except (ValueError, binascii.Error):
+        except ValueError:
             continue
         if decoded.isprintable() and re.search(r"@\w|://|\w/\w|\w\.\w", decoded):
             found.append(decoded)

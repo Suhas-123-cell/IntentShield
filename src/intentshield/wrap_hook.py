@@ -216,7 +216,7 @@ def run_guard(argv: list[str], raw: str, deadline: float | None) -> tuple[int | 
     except subprocess.TimeoutExpired:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
-        except (OSError, PermissionError):
+        except OSError:
             proc.kill()
         proc.communicate()
         return None, "", "", f"the guard did not answer within {deadline:g} s"
@@ -267,7 +267,7 @@ def wrap(harness: str, guard: list[str], raw: str, *, version: str | None = None
     forced = mode or os.getenv("INTENTSHIELD_HARNESS_MODE", "").strip().lower()
     if forced in translation.MODES:
         sem._mode = (forced, "--mode" if mode else "INTENTSHIELD_HARNESS_MODE")
-        sem._chain, sem._checked = [], True
+        sem._chain, sem._checked = list[tuple[str, str]](), True
     elif forced:
         print(f"IntentShield wrap-hook: mode {forced!r} is not one of {translation.MODES}; detecting instead.", file=stderr)
     reply, sent, extra = decide(harness, event, code if code is not None else -1, out, err, sem, on_empty, gemini_ask)
@@ -288,11 +288,12 @@ def wrapped_command(harness: str, guard_command: str | list[str], *, wrapper: st
     exit 126 or 127) is refused too. ``guard_command`` may also be an argv list. ``wrapper`` is the shim's own command (a path
     that is already quoted, or the default)."""
     if not isinstance(guard_command, str):
-        guard_command = shlex.join(str(a) for a in guard_command)
+        guard_command = shlex.join(guard_command)
     parts = [wrapper, "--harness", harness]
     for flag, value in (("--version", version), ("--mode", mode), ("--deadline", deadline), ("--hook-timeout", hook_timeout),
                         ("--on-empty", on_empty)):
         if value is not None:
+            # pyrefly: ignore[unnecessary-type-conversion]  # an int passes for a float and is written as str() writes it
             parts += [flag, shlex.quote(f"{value:g}" if isinstance(value, float) else str(value))]
     if gemini_ask:
         parts.append("--gemini-ask")

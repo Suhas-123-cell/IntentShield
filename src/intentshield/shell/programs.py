@@ -32,7 +32,7 @@ _AWK_RISKY = re.compile(r"[>|@]|\bsystem\b|\bgetline\b|\bENVIRON\b|\bclose\b")  
 def _sed_reads_only(args: list[str]) -> bool:
     """sed that prints text: no -i, no script file, and a script of the simple commands above (``w file`` writes,
     ``e`` and the ``s///e`` flag run a program)."""
-    scripts, plain, i = [], [], 0
+    scripts, plain, i = list[str](), list[str](), 0
     while i < len(args):
         arg = args[i]
         if arg in ("-e", "--expression") and i + 1 < len(args):

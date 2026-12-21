@@ -131,7 +131,7 @@ _EMACS_VALUED = frozenset({"-f", "--funcall", "-funcall", "-l", "--load", "-load
 def _editor_files(name: str, args: list[str]) -> list[str]:
     """The files an editor is given: it may write each of them, with or without batch flags (``vim -es``, ``ed -s``)."""
     if name in ("emacs", "emacsclient"):
-        out, i = [], 0
+        out, i = list[str](), 0
         while i < len(args):
             a = args[i]
             i += 1

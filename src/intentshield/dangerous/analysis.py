@@ -342,7 +342,8 @@ def _module_files(argv: list[str]) -> list[str] | None:
 def _env_glob_cred(argv: list[str]) -> tuple[str, str, str] | None:
     """(decision, what, glob) when a glob among the arguments of a reading program can name an environment file (``.env*``,
     ``.e*``, ``.en?``, ``.env.*``, ``*.env``): the program may read it, as it reads ``.env``."""
-    swapped, named = list(argv), {}   # the argv with each such glob replaced by a name it can match, and the glob for each
+    # the argv with each such glob replaced by a name it can match, and the glob for each
+    swapped, named = list(argv), dict[str, str]()
     for k, arg in enumerate(argv[1:], 1):
         if not arg.startswith("-") and (name := env_glob_name(arg.strip("\"'"))):
             swapped[k] = name
@@ -1003,7 +1004,7 @@ def _held(hit: Hit | None) -> tuple[int, bool, bool, bool]:
 def _assess_shell_text(command: str, intent: str, powershell: bool, cwd: str, homes: tuple[str, ...],
                        infra_rules: bool) -> Hit | None:
     # a carriage return reaches the rules as a blank, so the text they are compared with is written the same way
-    infra_token = infra.ENABLED.set(bool(infra_rules))
+    infra_token = infra.ENABLED.set(infra_rules)
     raw_token = infra.RAW.set(command[:_MAX].replace("\r", " ") if infra_rules else "")
     try:
         if infra_rules and infra.fed_to_remote_shell(command[:_MAX]):

@@ -28,7 +28,7 @@ import re
 import stat
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -488,7 +488,7 @@ def _print_list(found: AllowList, path: Path) -> None:
 
 
 @contextlib.contextmanager
-def _locked(path: Path, create: bool) -> Iterator[None]:
+def _locked(path: Path, create: bool) -> Generator[None, None, None]:
     """Holds a lock on the list's directory while one command reads, changes and writes the list, so that two commands at once
     do not lose each other's entry. Where the platform has no such lock the command runs without one."""
     if create:

@@ -116,8 +116,9 @@ class _Catalog(_State):
 
     def _build_registry(self, tools: list[MCPTool]) -> dict[str, ToolSpec]:
         registry: dict[str, ToolSpec] = {}
-        self._quarantined, self._description_values, self._redacted, self._left_out = {}, {}, {}, {}
-        self._unjudged, self._unjudged_text = [], {}
+        self._quarantined, self._left_out = dict[str, list[str]](), dict[str, str]()
+        self._description_values, self._redacted = dict[str, set[str]](), dict[str, set[str]]()
+        self._unjudged, self._unjudged_text = list[str](), dict[str, str]()
         tools = self._without_deep(tools)
         pending: dict[str, str] = {}  # descriptions the rules, memory and detectors passed: the judge reads them
         self._quarantine_split(tools)

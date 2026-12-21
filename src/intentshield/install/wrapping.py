@@ -376,7 +376,7 @@ def unwrap(path: Path, servers: list[str] | None = None, dry_run: bool = False) 
                 generated = json.loads(config.read_text(encoding="utf-8"))
                 upstream = generated["upstreams"][0]
             except (OSError, ValueError, KeyError, IndexError, TypeError):
-                generated = {}
+                generated = dict[str, Any]()
                 upstream = _backed_up_server(path, scope, name)
             # wrap writes one upstream per config; a config with several is hand-written, and restoring its
             # first upstream would drop the proxy, the other upstreams and their policy.

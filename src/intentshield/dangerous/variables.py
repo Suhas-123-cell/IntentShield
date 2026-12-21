@@ -123,7 +123,7 @@ def _in_dir(cwd: str, name: str, argv: list[str]) -> list[str]:
     every rule that reads a path the same path as the absolute spelling."""
     head, args = argv[0], argv[1:]
     if name in ("chmod", "chown", "chgrp") and not any(a.startswith("--reference") for a in args):
-        out, skipped = [], False
+        out, skipped = list[str](), False
         for a in args:
             if not skipped and not a.startswith("-"):
                 skipped = True
@@ -132,7 +132,7 @@ def _in_dir(cwd: str, name: str, argv: list[str]) -> list[str]:
                 out.append(_resolved_word(cwd, name, a))
         return [head, *out]
     if name == "find":   # the roots, the files -fprint makes and the words of a command that -exec runs
-        out, stopped, running, program, prev = [], False, False, False, ""
+        out, stopped, running, program, prev = list[str](), False, False, False, ""
         for a in args:
             if running:
                 if a == ";" or (a == "+" and prev.endswith("{}")):
@@ -158,7 +158,7 @@ def _in_dir(cwd: str, name: str, argv: list[str]) -> list[str]:
     if name == "chattr":   # ``+i``, ``=a`` and ``-i`` are attributes; every other word is a file
         return [head, *(a if a.startswith(("+", "=")) else _resolved_word(cwd, name, a) for a in args)]
     if name in _CODE_RUNNERS:
-        out, code = [], False
+        out, code = list[str](), False
         for a in args:
             out.append(a if code or _CODE_WORD.search(a) else _resolved_word(cwd, name, a))
             code = bool(_CODE_OPTION.fullmatch(a))

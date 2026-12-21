@@ -625,7 +625,7 @@ def _read(command: str, depth: int, env: dict[str, str] | None, loops: frozenset
             i = _redirect(token, pieces, i, w, found)
         elif token in ("<(", ">("):  # process substitution: the commands inside run, their output is a file
             w.groups.append((w.argv, w.piped_in, found.fetches))
-            w.argv, w.piped_in, w.carried, w.net_stream = [], False, None, False
+            w.argv, w.piped_in, w.carried, w.net_stream = list[str](), False, None, False
             i += 1
         elif token in _OPERATORS or (token and set(token) <= _PUNCTUATION):
             _end_stage(token, w, found, depth, values, loopvars)

@@ -146,7 +146,8 @@ def _norm(path: str) -> str:
 def _ends_in_glob(path: str) -> bool:
     """The last part of ``path`` is a glob alone (``~/*``, ``/etc/.*``, ``/[a-z]*``): every name in the directory before it."""
     p = path.strip().strip("\"'")
-    return bool(_GLOB_TAIL.search(p)) or (lambda parts: bool(parts[1]) and _glob_only(parts[2]))(p.rpartition("/"))
+    _, slash, last = p.rpartition("/")
+    return bool(_GLOB_TAIL.search(p)) or (bool(slash) and _glob_only(last))
 
 
 def _protected(path: str) -> bool:
@@ -634,7 +635,7 @@ def _without_name_patterns(name: str, args: list[str]) -> list[str]:
     ``--include=*.py``, ``-g '!.ssh'``): they say which names to skip or keep, and are not a path that is read."""
     if name not in _SEARCHER_NAMES:
         return args
-    out, i = [], 0
+    out, i = list[str](), 0
     while i < len(args):
         a = args[i]
         if a.startswith("--") and len(a) > 2 and (head := a[2:].partition("="))[0] in _NAME_PATTERN_LONG:

@@ -158,7 +158,7 @@ _SHELL_WORDS = frozenset({"-s", "-i", "--shell", "--login"})   # sudo -s, sudo -
 
 def _read_runner(spec: _Runner, words: list[str]) -> tuple[list[str], list[str]]:
     """The words of ``words`` that are left after the options and operands of ``spec``, and the shell text its options carried."""
-    argv, code, supplied = list(words), [], False
+    argv, code, supplied = list(words), list[str](), False
     longs = tuple(n for n in (*spec.valued, *spec.pairs, *spec.code, *spec.unless) if n.startswith("--"))
     names = spec.valued | spec.pairs | spec.code | spec.unless
 
@@ -315,7 +315,7 @@ def _osascript_unread(argv: list[str]) -> list[str]:
     """Why the script ``osascript`` is given runs a shell command that is not read: it comes in on the standard input, it runs the
     command through ``do script``, ``doShellScript`` or ``write text``, or it builds the text of ``do shell script`` from parts.
     A script in a file is not read either, and not asked about."""
-    scripts, files, i = [], [], 0
+    scripts, files, i = list[str](), list[str](), 0
     while i < len(argv):
         a = argv[i]
         if a == "-e" and i + 1 < len(argv):
@@ -469,7 +469,7 @@ def _unwrap(stage: _Stage) -> tuple[_Stage, list[tuple[str, str]]]:
             else:
                 inner.extend(("code", c) for c in _osascript_codes(argv))
                 inner.extend(("note", why) for why in _osascript_unread(argv))
-            argv = []
+            argv = list[str]()
             break
         if name in _RUNNERS:
             argv, code = _read_runner(_RUNNERS[name], argv)
@@ -478,7 +478,7 @@ def _unwrap(stage: _Stage) -> tuple[_Stage, list[tuple[str, str]]]:
             if (_RUNNERS[name].shell or _RUNNERS[name].string) and ";" in argv:
                 # the words are joined with spaces and run by a shell, which reads a word ``;`` as the end of a command
                 inner.append(("code", " ".join(shlex.quote(a) if re.search(r"\s", a) else a for a in argv)))
-                argv = []
+                argv = list[str]()
             continue
         argv, shell_words = _skip_flags(name, argv)
         if argv and argv[0] == "--":
@@ -490,7 +490,7 @@ def _unwrap(stage: _Stage) -> tuple[_Stage, list[tuple[str, str]]]:
         if shell_words and argv:   # sudo -s rm -rf /: the shell is given the words as one command line
             # sudo puts a backslash before the characters the shell reads as syntax, so a word that is an operator stays a word
             inner.append(("code", " ".join(shlex.quote(a) if a in _OPERATOR_WORDS else a for a in argv)))
-            argv = []
+            argv = list[str]()
     else:
         rest = _strip_keywords(argv)
         while rest and _ASSIGN.match(rest[0]):

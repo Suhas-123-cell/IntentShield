@@ -143,7 +143,7 @@ class _Checks(_State):
         # hosted detector can take seconds, and the event loop takes the same lock in create_run.
         findings = scan_output(upstream)
         text = upstream if isinstance(upstream, str) else json.dumps(upstream, ensure_ascii=False)
-        known = [] if findings else self._recall.text_matches(upstream)
+        known: list[dict[str, Any]] = [] if findings else self._recall.text_matches(upstream)
         if any(hit["level"] == "block" for hit in known):
             # A rule from a pack the operator trusts at block level counts like a built-in rule hit
             # (taints the output's values), but teaches the memory nothing.
@@ -165,7 +165,7 @@ class _Checks(_State):
                     self._taint_incomplete = self._taint_incomplete or len(found) > MAX_OUTPUT_TAINT
                     taint.update(_newest(found))
                     self._taint_incomplete = self._taint_incomplete or taint.evicted
-        collapsed = [] if findings else scan_output_collapsed(upstream)
+        collapsed: list[str] = [] if findings else scan_output_collapsed(upstream)
         detector = None if findings else (
             "line_split_rules" if collapsed
             else "threat_memory" if known or self._recall.hostile(call.tool_name.partition(":")[0])

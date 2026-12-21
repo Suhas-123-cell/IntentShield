@@ -27,7 +27,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Generator, cast
 
 from .mcp_inspect import readable
 
@@ -42,8 +42,8 @@ try:
     _NARROW = {_C.CATEGORY_SPACE, _C.CATEGORY_DIGIT}  # cannot run into the letters of the words around them
     PARSER_AVAILABLE = True
 except (ImportError, AttributeError):  # pragma: no cover - only on a Python without the private parser
-    _C = _parser = None  # type: ignore[assignment]
-    _REPEATS, _NARROW = set(), set()
+    _C = _parser = cast(Any, None)
+    _REPEATS, _NARROW = set[int](), set[int]()
     PARSER_AVAILABLE = False
 
 MAX_PATTERN, MIN_LITERAL, MAX_PROPOSALS = 200, 12, 3
@@ -362,7 +362,7 @@ class RuleStore:
                 )""")
 
     @contextmanager
-    def connect(self) -> Iterator[sqlite3.Connection]:
+    def connect(self) -> Generator[sqlite3.Connection, None, None]:
         db = sqlite3.connect(self.path)
         db.row_factory = sqlite3.Row
         try:

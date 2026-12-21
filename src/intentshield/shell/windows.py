@@ -175,7 +175,7 @@ def _unquoted(text: str, ends: bool = True) -> list[str]:
 def _statements(text: str) -> tuple[list[int], list[int]]:
     """Where the statements of ``text`` start and end: split at a newline, ``;``, ``&&``, ``||`` and a lone ``&``;
     not inside a quoted string on one line (so ``python3 -c "a; b"`` is one), and not at ``|``."""
-    starts, ends = [0], []
+    starts, ends = [0], list[int]()
     if len(text) > 30_000:  # a very long text: the plain split, which costs a match for each separator only
         for m in _STATEMENT.finditer(text):
             ends.append(m.start())

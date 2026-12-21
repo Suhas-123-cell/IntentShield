@@ -58,7 +58,7 @@ def path_risk(path: str) -> bool:
 
 def _git(argv: list[str]) -> tuple[str, list[str], list[str]]:
     """(subcommand, its arguments, the ``-c k=v`` settings) of a git command."""
-    args, settings, i = argv[1:], [], 0
+    args, settings, i = argv[1:], list[str](), 0
     while i < len(args):
         a = args[i]
         if a == "-c" and i + 1 < len(args):
@@ -194,7 +194,7 @@ def _discard_hit(sub: str, args: list[str], flags: list[str]) -> Hit | None:
 
 
 def _rm_hit(argv: list[str], sudo: bool) -> Hit | None:
-    flags, targets, done = [], [], False
+    flags, targets, done = list[str](), list[str](), False
     for a in argv[1:]:
         if not done and a == "--":
             done = True
@@ -508,7 +508,7 @@ _FETCH_LONG = ("--data", "--data-binary", "--data-raw", "--data-urlencode", "--d
 
 def _data_files(name: str, argv: list[str]) -> list[str]:
     """Files a curl or wget command sends: ``-d @f``, ``-F x=@f``, ``-T f``, ``--post-file f``."""
-    out, args = [], [_canon(a, _FETCH_LONG) for a in argv[1:]]
+    out, args = list[str](), [_canon(a, _FETCH_LONG) for a in argv[1:]]
     for i, a in enumerate(args):
         val = None
         if a in _CURL_DATA and i + 1 < len(args):

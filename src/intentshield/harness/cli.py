@@ -12,7 +12,7 @@ import threading
 import time
 from contextlib import closing
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from intentshield import translation
 
@@ -69,7 +69,7 @@ def _is_zero(text: str) -> bool:
 
 
 # (variable, the command-line flags that take its place, true when its value loosens the guard, what it does)
-_LOOSENING_ENV = (
+_LOOSENING_ENV: tuple[tuple[str, tuple[str, ...], Callable[[str], bool], str], ...] = (
     ("INTENTSHIELD_HOOK_REVIEW", ("--review",), lambda v: v.strip().lower() == "never",
      "turns off the asks before state-changing calls"),
     ("INTENTSHIELD_HOOK_TRANSLATE", ("--no-translate",), lambda v: v.strip().lower() in _OFF,
@@ -225,7 +225,7 @@ def main(argv: list[str] | None = None) -> None:
             if event.get("hook_event_name") in translation.CALL_EVENTS:
                 for note in guard.translation.overrides():   # a project's settings can set these: never silently
                     print(f"IntentShield: {note} replaces what the hook would detect", file=sys.stderr)
-        loosened = []
+        loosened: list[str] = []
         if event.get("hook_event_name") in translation.CALL_EVENTS:
             loosened = loosening_env(sys.argv[2:] if argv is None else argv[1:])
             for note in loosened:

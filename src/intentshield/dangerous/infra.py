@@ -20,7 +20,7 @@ script, a Makefile target, a migration file or SQL in a file (``psql -f``) is no
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -40,7 +40,7 @@ RAW: ContextVar[str] = ContextVar("intentshield_infra_raw", default="")
 
 
 @contextmanager
-def elsewhere() -> Iterator[None]:
+def elsewhere() -> Generator[None, None, None]:
     """While the command of a remote shell is read (``ssh host 'psql ...'``): a database it names no server for is that host's."""
     token = _IN_CLUSTER.set(True)
     try:
@@ -67,7 +67,7 @@ def _line_hosts(assigns: list[str]) -> tuple[str, ...]:
 
 
 @contextmanager
-def line_variables(assigns: list[str]) -> Iterator[None]:
+def line_variables(assigns: list[str]) -> Generator[None, None, None]:
     """While one command and what it starts is read: the servers its own variables name, added to those of the commands around
     it (``PGHOST=h bash -c 'psql ...'``, ``export PGHOST=h; psql <<SQL``)."""
     token = _LINE_HOSTS.set((*_LINE_HOSTS.get(), *_line_hosts(assigns)))
@@ -762,7 +762,7 @@ def _statement(text: str, kept: list[str] | None = None, first: int = 0, mysql: 
     Every other quoted word stays empty, because it may be a value and a value may be a secret; so does a double-quoted word
     for a MySQL client (``mysql``), where double quotes mark a string."""
     if kept:
-        out, at = [], 0
+        out, at = list[str](), 0
         for k, m in enumerate(_EMPTIED.finditer(text), first):
             original = kept[k] if k < len(kept) else ""
             name = (original[:1] == "`" or original[:1] == '"' and not mysql) and original[-1:] == original[:1] \

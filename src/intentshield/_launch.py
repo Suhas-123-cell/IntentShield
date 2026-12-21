@@ -9,7 +9,7 @@ import contextlib
 import importlib
 import os
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from typing import Any, TextIO, cast
 
 # The packages intentshield-mcp depends on (import name -> name on PyPI). Only these are explained: any other missing module is a
@@ -75,7 +75,7 @@ class _KeepsGoingOnClosedPipe:
 
 
 @contextlib.contextmanager
-def closed_pipe_ok() -> Iterator[None]:
+def closed_pipe_ok() -> Generator[None, None, None]:
     """Run the body with a stdout that survives a closed pipe quietly (see ``_KeepsGoingOnClosedPipe``)."""
     stdout = sys.stdout
     if stdout is None:  # pythonw has none

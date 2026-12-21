@@ -124,7 +124,7 @@ def real_path(arg: str, cwd: str = "") -> str | None:
             target = target[alias.end():] or "/"   # /tmp/x is /private/tmp/x on macOS, and the same place
         if target != written and _norm(target) != _norm(written):
             result = target
-    except (OSError, ValueError, RuntimeError, UnicodeError):
+    except (OSError, ValueError, RuntimeError):
         result = None
     if seen is not None:
         seen.paths[key] = result

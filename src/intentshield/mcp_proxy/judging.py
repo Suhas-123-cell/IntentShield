@@ -30,10 +30,12 @@ class _Judging(_State):
         if judge is None:
             return
         with self._lock:
+            # pyrefly: ignore[unnecessary-type-conversion]  # a judge may be a stand-in whose counters are of any type
             total = int(getattr(judge, "errors", 0) or 0)
             new, self._judge_errors_seen = total - self._judge_errors_seen, total
             if new <= 0:
                 return
+            # pyrefly: ignore[unnecessary-type-conversion]
             detail = str(getattr(judge, "last_error", "") or "")[:200]
             log = _mono() - self._judge_error_logged >= 60
             if log:
@@ -133,6 +135,7 @@ class _Judging(_State):
         # The transparent run's "intent" is a label, not the user's request, which this proxy never sees.
         intent = "" if run_id == self._transparent_run else (
             self._service().storage.get_run(run_id) or {}).get("user_intent", "")
+        # pyrefly: ignore[unnecessary-type-conversion]
         unread = int(getattr(self._judge, "unread", 0) or 0)
         try:
             flagged = self._judge.output(intent, tool, text)
@@ -142,6 +145,7 @@ class _Judging(_State):
         self._note_judge_errors(run_id)
         # This call's own count (same thread): the shared total also moves with every other result being judged.
         stats = getattr(self._judge, "call_stats", None)
+        # pyrefly: ignore[unnecessary-type-conversion]
         skipped = stats()[1] if stats else int(getattr(self._judge, "unread", 0) or 0) - unread
         if not flagged and skipped > 0:  # a long result's least suspect parts went unread: say so in the log
             self._service().storage.add_event(run_id, "MCP_JUDGE_PARTIAL", {"tool_name": tool, "skipped": skipped})

@@ -5,7 +5,6 @@ import argparse
 import errno
 import sys
 import textwrap
-import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -123,7 +122,7 @@ def run(args: argparse.Namespace) -> int:
             unwrap(args.config, args.servers, dry_run=args.dry_run)
         else:
             return 2
-    except (OSError, ValueError, KeyError, IndexError, tomllib.TOMLDecodeError) as exc:
+    except (OSError, ValueError, KeyError, IndexError) as exc:
         print(f"intentshield {args.command}: {_explain(exc)}", file=sys.stderr)
         return 1
     return 0

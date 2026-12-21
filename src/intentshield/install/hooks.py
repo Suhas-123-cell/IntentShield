@@ -41,7 +41,7 @@ _EPHEMERAL = re.compile(r"/(?:archive-v\d+|builds-v\d+|environments-v\d+|\.cache
 
 def ephemeral_location(path: str) -> bool:
     """True when ``path`` lies in the cache of a run-once launcher (uvx, pipx run, npx)."""
-    return bool(_EPHEMERAL.search(str(path).replace("\\", "/")))
+    return bool(_EPHEMERAL.search(path.replace("\\", "/")))
 
 
 def _refuse_ephemeral(path: str, what: str, dry_run: bool, allowed: bool) -> None:

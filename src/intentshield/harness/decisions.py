@@ -22,7 +22,7 @@ import sqlite3
 import stat
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
@@ -183,7 +183,7 @@ def _kept(text: Any, limit: int) -> str:
         text = text[:_MASKED_CHARS]
     text = _PRIVATE_KEY.sub("[private_key]", text)  # before the scan below, which would mask the header line only
     try:
-        masked = str(credentials._masked_text(text))
+        masked = credentials._masked_text(text)
     except Exception:  # a text the scan cannot read is not kept at all
         return ""
     for pattern in _SECRET_PATTERNS:
@@ -413,7 +413,7 @@ except ImportError:  # Windows: no lock file; the file's identity is still check
 
 
 @contextmanager
-def _aside_lock(path: Path) -> Iterator[None]:
+def _aside_lock(path: Path) -> Generator[None, None, None]:
     """One hook at a time moves a damaged log: hooks of parallel tool calls start together, and a second one that saw the damage
     must find the first one's new file healthy instead of moving it. A lock that cannot be had (no ``fcntl``, a directory that
     cannot be written, another hook that holds it for over a second) leaves the check of the file's identity (``_set_aside``) as

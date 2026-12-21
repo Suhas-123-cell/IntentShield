@@ -149,5 +149,5 @@ def _builtin_call(guard: HarnessGuard, session: str, tool: str, arguments: dict[
         values = [arguments.get(k) for k in (field_name, "command", "patch", "diff")]
         # Codex may pass the command as a list: ["apply_patch", "*** Begin Patch ..."]
         pieces = [x for v in values for x in (v if isinstance(v, list) else [v]) if isinstance(x, str)]
-        return _patch_verdict(guard, session, label, "\n".join(str(x) for x in pieces))
+        return _patch_verdict(guard, session, label, "\n".join(pieces))
     return None

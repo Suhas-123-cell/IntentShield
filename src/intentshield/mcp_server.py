@@ -25,10 +25,10 @@ import os
 import posixpath
 import re
 import sys
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
 # pyrefly: ignore [missing-import]
 from dotenv import load_dotenv
@@ -49,7 +49,7 @@ if TYPE_CHECKING:
 try:  # Keep the core gateway importable when the optional MCP SDK is absent.
     from mcp.server import MCPServer
 except ImportError as exc:  # pragma: no cover - depends on the installed extras
-    MCPServer = None  # type: ignore[assignment,misc]
+    MCPServer = cast(Any, None)  # type: ignore[misc]
     _MCP_IMPORT_ERROR: ImportError | None = exc
 else:
     _MCP_IMPORT_ERROR = None
@@ -211,7 +211,7 @@ def create_mcp_server(
 
     mcp_server = _require_mcp()
     gateway = service or IntentShieldService.default(
-        database_path or str(os.getenv("INTENTSHIELD_DB") or default_database())
+        database_path or os.getenv("INTENTSHIELD_DB") or default_database()
     )
     facade = IntentShieldMCPFacade(gateway)
     server = mcp_server(
@@ -281,7 +281,7 @@ def create_proxy_mcp_server(config: Any) -> Any:
     runtime = MCPProxyRuntime(config)
 
     @asynccontextmanager
-    async def lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
+    async def lifespan(_server: Any) -> AsyncGenerator[dict[str, Any], None]:
         async with runtime:
             yield {"runtime": runtime}
 
@@ -410,7 +410,7 @@ def create_transparent_mcp_server(config: Any, runtime: Any = None) -> Any:
         temporary.replace(path)
 
     @asynccontextmanager
-    async def lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
+    async def lifespan(_server: Any) -> AsyncGenerator[dict[str, Any], None]:
         async with runtime:
             if config.tool_catalog_dir:
                 write_catalog([tool for tool, _ in await runtime.transparent_tools()])
@@ -433,7 +433,8 @@ def create_transparent_mcp_server(config: Any, runtime: Any = None) -> Any:
             await ctx.session.send_tool_list_changed()
         found = [{"name": name, "summary": (visible[name].description or "").split(". ")[0][:160]}
                  for name, _ in ranked]
-        reply = {"tools": found} if found else {"tools": [], "note": "No tool matched; describe the task in other words."}
+        reply: dict[str, Any] = (
+            {"tools": found} if found else {"tools": [], "note": "No tool matched; describe the task in other words."})
         return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(reply))])
 
     async def call_tool(ctx: Any, params: Any) -> Any:

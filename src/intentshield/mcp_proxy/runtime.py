@@ -336,7 +336,7 @@ class MCPProxyRuntime(_Catalog, _Checks, _Judging, _Approvals):
         try:
             call = ToolCall(tool_name=name, arguments=arguments, schema_hash="transparent")
         except ValidationError as exc:  # over a size limit: a tool error that names it, not an opaque protocol error
-            why = "; ".join(str(e.get("msg", "")).removeprefix("Value error, ") for e in exc.errors()) or "invalid arguments"
+            why = "; ".join(e.get("msg", "").removeprefix("Value error, ") for e in exc.errors()) or "invalid arguments"
             raise MCPRemoteToolError(f"IntentShield did not send this call to {name}: {why} (limits: 256 KiB of JSON, "
                                      "16 levels of nesting, 10,000 items). Send smaller arguments.") from exc
         call = self._redact(call)

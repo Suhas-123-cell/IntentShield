@@ -236,7 +236,7 @@ def tune(index: ExemplarIndex, rows: list[tuple[str, bool, str]], max_fpr: float
     best: tuple[dict[str, float], int, dict[str, dict[str, Any]]] | None = None
     best_recall = -1.0
     for k in ks:
-        thresholds, stats, caught = {}, {}, 0
+        thresholds, stats, caught = dict[str, float](), dict[str, dict[str, Any]](), 0
         for kind in KINDS:
             scores = [(ExemplarIndex.vote(*n, k, index.sizes()), inj) for n, inj, kd in found if kd == kind]
             benign = [s for s, inj in scores if not inj]

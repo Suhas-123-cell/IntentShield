@@ -169,14 +169,14 @@ def record_version(harness: str, version: str, binary: str, home: Path | None = 
     try:
         data = json.loads(cache.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        data = {}
+        data = dict[str, Any]()
     if not isinstance(data, dict):  # a file that holds a list or null is no record
-        data = {}
+        data = dict[str, Any]()
     try:
         st = os.stat(binary)
         stamp = {"size": st.st_size, "mtime": st.st_mtime}
     except OSError:
-        stamp = {}
+        stamp = dict[str, float]()
     data[harness] = {"version": version, "binary": binary, "checked": time.time(), **stamp, **({"path": path} if path else {})}
     tmp = cache.with_name(f"{cache.name}.{os.getpid()}.tmp")
     try:
@@ -690,7 +690,7 @@ def resolve(harness: str, event: dict[str, Any] | None = None, home: Path | None
     sem = Semantics(harness, version, event or {}, note, classes, home)
     if env is not None:  # tests: no process lookup
         sem._mode = detect_mode(harness, event or {}, env, [])
-        sem._chain, sem._checked = [], True
+        sem._chain, sem._checked = list[tuple[str, str]](), True
     return sem
 
 

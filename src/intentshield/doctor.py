@@ -152,11 +152,11 @@ def _last_runs(db: Path) -> Runs | None:
             try:
                 dirs = conn.execute("SELECT harness, cwd, last FROM harness_dirs").fetchall()
             except sqlite3.Error:  # written by hooks of an earlier version
-                dirs = []
+                dirs = list[tuple[str, str, float]]()
             try:
                 piped = dict(conn.execute("SELECT harness, last FROM harness_piped").fetchall())
             except sqlite3.Error:  # hooks of an earlier version kept no such record
-                piped = {}
+                piped = dict[str, float]()
             return Runs(events, dirs, piped)
     except sqlite3.Error:  # a database from before the hooks recorded runs
         return None
@@ -430,7 +430,7 @@ def _check_harness(report: Report, harness: str, path: Path, runs: Runs | None, 
     subject = f"{harness} ({path})"
     try:
         hooks = _hooks(harness, path)
-    except (OSError, ValueError, tomllib.TOMLDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         why = str(exc).replace("install <harness>", f"install {harness}")
         if isinstance(exc, OSError):
             why += "; make the file readable by you, or move it aside, then run `intentshield doctor` again"
@@ -704,14 +704,14 @@ def _check_database_versions(report: Report, db: Path) -> None:
 def installed_hook_argvs(home: Path, cwd: Path) -> list[tuple[str, list[str]]]:
     """(harness, command line) of every installed IntentShield hook in the user's and the project's settings files, in the order
     of ``install.HARNESSES``. A settings file that cannot be read is skipped: the check of that harness says why."""
-    found = []
+    found: list[tuple[str, list[str]]] = []
     for harness in install.HARNESSES:
         scopes = ("user",) if harness == "codex" else ("user", "project")
         paths = [install.settings_path(harness, scope, home, cwd) for scope in scopes]
         for path in dict.fromkeys(paths):
             try:
                 handlers = [h for hooks in _hooks(harness, path).values() for h in hooks] if path.exists() else []
-            except (OSError, ValueError, tomllib.TOMLDecodeError):
+            except (OSError, ValueError):
                 continue
             found += [(harness, _argv_of(h["command"])) for h in handlers]
     return found

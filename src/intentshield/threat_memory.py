@@ -89,7 +89,7 @@ from dataclasses import asdict, dataclass, field, is_dataclass
 from datetime import UTC, datetime
 from functools import cached_property, lru_cache
 from pathlib import Path
-from typing import Any, Callable, Collection, Iterable, Iterator
+from typing import Any, Callable, Collection, Generator, Iterable
 from urllib.parse import urlsplit
 
 from . import translation
@@ -354,7 +354,7 @@ def gate(words: list[str], benign: Iterable[frozenset[int]], containment: float 
 
 
 def sentences(text: str) -> list[tuple[int, int]]:
-    spans, start = [], 0
+    spans, start = list[tuple[int, int]](), 0
     for match in _BOUNDARY.finditer(text):
         spans.append((start, match.start()))
         start = match.end()
@@ -436,7 +436,7 @@ class ThreatMemory:
         return db
 
     @contextmanager
-    def _write(self) -> Iterator[sqlite3.Connection]:
+    def _write(self) -> Generator[sqlite3.Connection, None, None]:
         db = self._connect()
         try:
             db.execute("BEGIN IMMEDIATE")
@@ -616,6 +616,7 @@ class ThreatMemory:
         rules = [_RULES[name] for name in names if name in _RULES]
         if not rules:
             return {"learned": False, "reason": "no built-in rule among the findings"}
+        # pyrefly: ignore[unnecessary-type-conversion]  # callers may pass any value: odd input never raises
         source, run_key = str(source)[:200], str(run_key)[:200]
         norm, trusted = readable(as_text(text)), as_text(trusted) if trusted else ""
         folded = " ".join(_normalize(trusted).lower().split())
@@ -658,7 +659,7 @@ class ThreatMemory:
         for a, b in spans:
             chars[a:b] = " " * (b - a)
         blanked = "".join(chars)
-        candidates, seen, matched = [], set(), set(hit)
+        candidates, seen, matched = list[Any](), set(), set(hit)
         for block in blocks[:MAX_BLOCKS]:
             for source_text in (norm, blanked):
                 excerpt = " ".join(source_text[parts[j][0]:parts[j][1]].strip() for j in block)
@@ -842,6 +843,7 @@ class ThreatMemory:
     def _decide(self, item_id: str, status: str) -> dict[str, Any]:
         with self._write() as db:
             for table in ("threat_indicators", "threat_fingerprints"):
+                # pyrefly: ignore[unnecessary-type-conversion]  # an operator id may arrive as any value
                 row = db.execute(f"SELECT * FROM {table} WHERE id=?", (str(item_id),)).fetchone()
                 if row is None:
                     continue
@@ -913,7 +915,7 @@ class ThreatMemory:
         if not isinstance(rows, list) or not isinstance(texts, list):
             raise ValueError("a feed is a JSON object with an 'indicators' list")
         name, now = str(data.get("name") or "feed")[:200], self.clock()
-        imported, skipped, prints = [], [], []
+        imported, skipped, prints = list[str](), list[dict[str, Any]](), list[dict[str, Any]]()
         state = self._cache()
         with self._write() as db:
             for item in rows[:10_000]:
@@ -929,7 +931,7 @@ class ThreatMemory:
                                     "reason": reason})
                     continue
                 value = value.removeprefix("www.") if kind == "domain" else value
-                provenance = {k: v if isinstance(v, (int, float)) else str(v)[:500] for k, v in item.items()
+                provenance = {k: v if isinstance(v, (int, float)) else v[:500] for k, v in item.items()
                               if k not in ("value", "kind", "status") and isinstance(v, (str, int, float))}
                 # An exact indicator is also stored as a call's value for it reads: a feed's "http://x.example/a/"
                 # would otherwise never meet the "https://x.example/a" a call to it is looked up as.
@@ -1135,7 +1137,7 @@ def main(argv: list[str] | None = None) -> None:
                 result = method(getattr(args, field_name))
             else:
                 result = {"list": memory.items, "stats": memory.stats, "export": memory.export}[args.command]()
-    except (KeyError, ValueError, OSError, sqlite3.Error, rule_packs.PackError) as exc:
+    except (KeyError, ValueError, OSError, sqlite3.Error) as exc:
         print(json.dumps({"error": f"{type(exc).__name__}: {exc}"}))
         sys.exit(1)
     print(json.dumps(result, indent=2, default=lambda o: asdict(o) if is_dataclass(o) and not isinstance(o, type) else str(o)))

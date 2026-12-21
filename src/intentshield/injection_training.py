@@ -106,7 +106,7 @@ def main(argv: list[str] | None = None) -> None:
     model.eval()
 
     def scored(items: list[dict[str, Any]]) -> list[tuple[str, str, float]]:
-        out = []
+        out: list[tuple[str, str, float]] = []
         with torch.no_grad():
             for chunk, encoded in batches(items, shuffle=False):
                 probabilities = torch.softmax(model(**encoded).logits, dim=-1)[:, 1].tolist()

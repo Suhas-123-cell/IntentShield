@@ -112,7 +112,7 @@ def _git_sub(args: list[str]) -> tuple[str, list[str], list[str]]:
     """The git subcommand, its arguments, and the configuration given before it (``-c name=value``, or
     ``env:name=VARIABLE`` for ``--config-env``), which can name a program to run; git's other global options
     (``-C dir``, ``--git-dir=x``) are skipped."""
-    i, configs = 0, []
+    i, configs = 0, list[str]()
     while i < len(args) and args[i].startswith("-"):
         arg = args[i]
         if arg == "-c" or arg == "--config-env":
@@ -158,7 +158,7 @@ def _has_option(args: list[str], long: tuple[str, ...], short: str) -> bool:
 
 def _positionals(args: list[str], valued: str = "") -> list[str]:
     """Arguments that are neither options nor the values of the ``valued`` short options."""
-    found, skip = [], False
+    found, skip = list[str](), False
     for arg in args:
         if skip:
             skip = False

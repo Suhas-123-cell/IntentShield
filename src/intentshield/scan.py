@@ -43,7 +43,7 @@ import stat
 import sys
 import tempfile
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from dataclasses import dataclass, field
 from itertools import islice
 from pathlib import Path
@@ -330,7 +330,7 @@ def upstream_config(server: Server) -> dict[str, Any] | None:
 
 
 @contextlib.contextmanager
-def _server_stderr() -> Iterator[Any]:
+def _server_stderr() -> Generator[Any, None, None]:
     """Collects what the servers started inside it write to stderr (their file descriptor 2 is this process's), so the reason
     a server did not start can be shown instead of lost in the terminal. Yields a callable returning the text so far."""
     try:

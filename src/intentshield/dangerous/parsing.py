@@ -376,7 +376,7 @@ def _mask_data(text: str) -> str:
         end_word()
         cmds.append((runs[0], spans))
         nxt.append(piped)
-        spans, runs[0] = [], False
+        spans, runs[0] = list[tuple[int, int]](), False
 
     while i < n:
         c = text[i]
@@ -431,7 +431,7 @@ _ANSI_SIMPLE = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "e": "\x1
 
 def _decode_ansi_c(match: re.Match[str]) -> str:
     """``$'\\x72m'`` is the word ``rm`` to bash: the quoted text with its escapes decoded, as a plain single-quoted word."""
-    body, out, i = match[1], [], 0
+    body, out, i = match[1], list[str](), 0
     while i < len(body):
         c = body[i]
         if c != "\\" or i + 1 >= len(body):
@@ -1070,7 +1070,7 @@ class _StageBuilder:
         if argv or self.redirects:
             self.stages.append(_Stage(argv, self.redirects, self.piped, self.pipeline, fed=self.fed))
             self.count += 1
-        self.argv, self.redirects, self.piped, self.fed = [], [], False, []
+        self.argv, self.redirects, self.piped, self.fed = list[str](), list[tuple[str, str]](), False, list[_Stage]()
 
     def word(self, token: str) -> None:
         if token in ("case", "esac") and not _strip_keywords(self.argv):
@@ -1088,7 +1088,8 @@ class _StageBuilder:
             self.opened.append((self.stages, before, self.redirects, self.piped, self.pipeline, self.fed))
             self.fresh += _MAX_STAGES + 1   # its pipelines are numbered apart from every other
             self.count += 1                 # so that a text of nothing but open substitutions still ends at the limit
-            self.stages, self.argv, self.redirects, self.piped, self.pipeline, self.fed = [], [], [], False, self.fresh, []
+            self.stages, self.argv, self.redirects = list[_Stage](), list[str](), list[tuple[str, str]]()
+            self.piped, self.pipeline, self.fed = False, self.fresh, list[_Stage]()
             self.cases.append(0)
             return
         closes = token == ")" and bool(self.opened) and not self.cases[-1]   # in a case, ``)`` ends a pattern

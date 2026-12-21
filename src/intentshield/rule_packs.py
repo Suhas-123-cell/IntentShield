@@ -239,7 +239,7 @@ def compile_pack(pack: Any, verified_by: str | None) -> LoadedPack:
         level = entry.get("level", default)
         return level if trusted and level in LEVELS else "review"
 
-    rules, seen = [], set()
+    rules, seen = list[tuple[str, str, str, re.Pattern[str]]](), set()
     for entry in entries["rules"][:MAX_RULES]:
         entry = entry if isinstance(entry, dict) else {}
         rule_id, target = entry.get("id"), entry.get("target", "output")
@@ -352,7 +352,7 @@ class PackSet:
             try:
                 paths = sorted(self.directory.glob("*.json"))
             except OSError:
-                paths = []
+                paths = list[Path]()
             for path in paths:
                 try:
                     stat = path.stat()

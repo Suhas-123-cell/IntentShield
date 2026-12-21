@@ -327,7 +327,7 @@ def _installs_elsewhere(harness: str, path: Path, home: Path | None) -> list[str
     try:
         recorded = [Path(p) for p in json.loads(records._installs_path(home).read_text(encoding="utf-8"))]
     except (OSError, ValueError, TypeError):
-        recorded = []
+        recorded = list[Path]()
     lines = []
     for other in dict.fromkeys([usual, *(p for p in recorded if p.name == path.name)]):
         try:

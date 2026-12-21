@@ -32,7 +32,7 @@ def link_hit(name: str, argv: list[str]) -> Hit | None:
     symbolic = any(_is_opt(a, "--symbolic") or (not a.startswith("--") and "s" in a[1:]) for a in flags)
     if not symbolic:
         return None
-    operands, into, skip = [], False, False
+    operands, into, skip = list[str](), False, False
     for a in args:
         if skip:
             skip = False
@@ -70,7 +70,8 @@ _LISTS_ONLY_LONG = ("files-with-matches", "files-without-match", "count", "quiet
 
 def _search_operands(name: str, args: list[str]) -> tuple[list[str], bool, bool]:
     """(the path operands, a recursive flag was given, the search only lists names or counts) of a searcher's arguments."""
-    valued, paths, flags, pattern_given, only_names, recursive = _VALUED_SHORT.get(name, ""), [], True, False, False, False
+    valued, paths, flags = _VALUED_SHORT.get(name, ""), list[str](), True
+    pattern_given, only_names, recursive = False, False, False
     positional: list[str] = []
     i = 0
     while i < len(args):
@@ -180,7 +181,7 @@ def _matches(kind: str, pattern: str, sample: str) -> bool:
 def _pattern_tests(args: list[str]) -> tuple[list[tuple[str, str]], bool]:
     """(the name tests of a ``find`` that are not negated, True when a negated one is there): ``-name 'id_*'`` is a test that a
     key can pass, ``! -name 'id_*'`` is one that keeps keys out."""
-    tests, negated = [], False
+    tests, negated = list[tuple[str, str]](), False
     for k, a in enumerate(args):
         if a in _NAME_TESTS and k + 1 < len(args):
             if k and args[k - 1] in _NEGATIONS:

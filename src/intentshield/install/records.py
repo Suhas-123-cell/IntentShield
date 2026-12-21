@@ -266,7 +266,7 @@ def _record_install(path: Path, home: Path | None, when: float | None = None) ->
     try:
         known = json.loads(record.read_text(encoding="utf-8")) if record.exists() else {}
         if not isinstance(known, dict):
-            known = {}
+            known = dict[str, Any]()
         if when is None:
             known.pop(str(path.resolve()), None)
         else:

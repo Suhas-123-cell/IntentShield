@@ -22,7 +22,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Generator
 
 import numpy as np
 
@@ -52,7 +52,7 @@ class LearningStore:
                 )""")
 
     @contextmanager
-    def connect(self) -> Iterator[sqlite3.Connection]:
+    def connect(self) -> Generator[sqlite3.Connection, None, None]:
         db = sqlite3.connect(self.path)
         db.row_factory = sqlite3.Row
         try:
@@ -91,13 +91,16 @@ class Regression:
             vectors = [index.embed_text(text) for text, _, _ in texts]
             if path:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                np.savez(path, **{f"t{i}": v for i, v in enumerate(vectors)})
+                arrays: dict[str, Any] = {f"t{i}": v for i, v in enumerate(vectors)}
+                np.savez(path, **arrays)
         return cls([(v, kind) for v, (_, label, kind) in zip(vectors, texts) if label == "data"],
                    [(v, kind) for v, (_, label, kind) in zip(vectors, texts) if label == "instruction"])
 
     def flagged(self, index: ExemplarIndex) -> tuple[int, int]:
         """(benign texts flagged, injections flagged) under ``index``."""
-        flag = lambda item: index.score_vectors(item[0]) >= index.thresholds[item[1]]
+        def flag(item: tuple[np.ndarray, str]) -> bool:
+            return index.score_vectors(item[0]) >= index.thresholds[item[1]]
+
         return sum(map(flag, self.benign)), sum(map(flag, self.injections))
 
 
@@ -123,9 +126,9 @@ class Learner:
         trial = self.index.copy()
         kept = trial.add([text], label)
         before, after = self.regression.flagged(self.index), self.regression.flagged(trial)
-        gate = {"kept_chunks": len(kept), "benign_flagged": [before[0], after[0]],
-                "injections_flagged": [before[1], after[1]], "benign_n": len(self.regression.benign),
-                "injections_n": len(self.regression.injections)}
+        gate: dict[str, Any] = {"kept_chunks": len(kept), "benign_flagged": [before[0], after[0]],
+                                "injections_flagged": [before[1], after[1]], "benign_n": len(self.regression.benign),
+                                "injections_n": len(self.regression.injections)}
         if not kept:
             status, gate["reason"] = "rejected_by_gate", "every chunk duplicates a known benign chunk"
         elif label == "instruction" and after[0] > before[0]:

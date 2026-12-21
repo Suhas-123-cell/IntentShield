@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -83,7 +83,7 @@ class SessionStore:
             # Written by a newer release, which may have changed what this tidying reads: the old rows stay, the hook goes on.
 
     @contextmanager
-    def _tx(self) -> Iterator[None]:
+    def _tx(self) -> Generator[None, None, None]:
         """One immediate transaction; rolled back if the body raises, so a reused guard never sits
         inside a half-done write."""
         self.db.execute("BEGIN IMMEDIATE")
