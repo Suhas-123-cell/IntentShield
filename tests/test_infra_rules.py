@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import json
+import shlex
 import time
 from pathlib import Path
 
@@ -853,3 +854,57 @@ def test_the_allow_command_says_which_option_a_rule_belongs_to_and_refuses_a_gra
     assert not code and "The rules ask about it because" in out and "a rule of --infra-rules" in out
     code, _, err = run(["allow", "command", "terraform destroy -auto-approve", "--file", file], capsys)
     assert code == 1 and "a reason the allow list does not relax" in err
+
+
+# --- round 15: the statement a reason quotes ------------------------------------------------------------------------------
+
+@pytest.mark.parametrize(("command", "shown"), [
+    ("psql -c 'DROP TABLE \"Users\"'", 'DROP TABLE "Users"'),
+    ("mysql -e 'DROP TABLE `orders`'", "DROP TABLE `orders`"),
+    ("psql -c 'DROP TABLE \"a\"; DROP TABLE \"b\"'", 'DROP TABLE "a"'),
+    ("sqlite3 app.db 'DELETE FROM \"events\"'", 'DELETE FROM "events"'),
+])
+def test_a_quoted_name_is_shown_in_the_reason(command, shown):
+    hit = dangerous.assess_shell(command, cwd="/w/project", infra_rules=True)
+    assert hit is not None and f"`{shown}`" in hit.reason, (command, hit)
+
+
+@pytest.mark.parametrize("command", [
+    "psql -c \"UPDATE users SET password = 'hunter2-secret'\"",
+    "mysql -e 'UPDATE users SET token = \"tok-secret-value\"'",
+    "mysql -e 'UPDATE t SET name = \"tok-secret-value\" WHERE 1=1'",
+    "psql -c \"DROP TABLE x; UPDATE t SET v = 'hunter2-secret'\"",
+])
+def test_a_string_value_stays_empty_in_the_reason(command):
+    hit = dangerous.assess_shell(command, cwd="/w/project", infra_rules=True)
+    assert hit is not None and hit.decision == "ask", (command, hit)
+    assert "secret" not in hit.reason, hit.reason
+
+
+_VALUE_SHAPES = ['UPDATE t SET a = "x" || "SeCrEt99"', 'UPDATE t SET a = "x" + "SeCrEt99"', 'UPDATE t SET pw = "a" "SeCrEt99"',
+                 'UPDATE t SET pw = _utf8 "SeCrEt99"', 'UPDATE t SET pw = BINARY "SeCrEt99"',
+                 'UPDATE t SET pw = "x" REGEXP "SeCrEt99"',
+                 'UPDATE t SET pw = CONCAT("a", "SeCrEt99")', 'DELETE FROM t WHERE "SeCrEt99"', 'UPDATE t SET pw = `SeCrEt99`',
+                 'UPDATE t SET a = TRIM(BOTH "x" FROM "SeCrEt99")', 'UPDATE t SET a = SUBSTRING("x" FROM "SeCrEt99")',
+                 'UPDATE t SET a = b FROM "SeCrEt99"']
+
+
+@pytest.mark.parametrize("client", ["mysql -e", "mariadb -e", "psql -c", "sqlite3 app.db"])
+@pytest.mark.parametrize("sql", _VALUE_SHAPES)
+def test_a_quoted_word_where_a_value_may_stand_is_never_shown(client, sql):
+    hit = dangerous.assess_shell(f"{client} {shlex.quote(sql)}", cwd="/w/project", infra_rules=True)
+    assert hit is None or "SeCrEt" not in hit.reason, (client, sql, hit)
+
+
+def test_a_double_quoted_word_is_not_shown_for_mysql_where_it_is_a_string():
+    hit = dangerous.assess_shell("mysql -e 'DROP TABLE \"Users\"'", cwd="/w/project", infra_rules=True)
+    assert hit is not None and "Users" not in hit.reason
+
+
+
+@pytest.mark.parametrize("dialect", ["", "mysql", "postgres"])
+@pytest.mark.parametrize("sql", _VALUE_SHAPES)
+def test_a_quoted_value_in_an_mcp_tools_sql_is_never_shown(sql, dialect):
+    from intentshield.dangerous.infra import assess_sql
+    hit = assess_sql(sql, "the tool", dialect)
+    assert hit is None or "SeCrEt" not in hit.reason, (sql, dialect, hit)

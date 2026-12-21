@@ -644,21 +644,26 @@ def _quote_end(sql: str, i: int, escapes: bool) -> int:
     return n
 
 
-def bare_sql(sql: str, escapes: bool = False, dollars: bool = True, tight: bool = False, depth: int = 0) -> str:
+def bare_sql(sql: str, escapes: bool = False, dollars: bool = True, tight: bool = False, depth: int = 0,
+             kept: list[str] | None = None) -> str:
     """``sql`` with its string literals, quoted names and comments emptied, so that a keyword inside one is not read as a
     statement and a ``WHERE`` in a comment does not count. One pass. Servers differ in three things, and each is a switch:
     ``escapes``, a backslash escapes the next character of a string (MySQL, a Postgres ``E''`` string); ``dollars``, ``$tag$
     ... $tag$`` quotes text (Postgres), which is emptied unless the word before says the server runs it (``DO``, ``AS``,
     ``EXECUTE``); ``tight``, ``--`` starts a comment only before a blank and ``#`` always does (MySQL), where otherwise ``--``
     always does and ``#`` only before a blank. The rules read SQL every way that differs (``_bare_readings``) and keep the
-    strictest verdict. A MySQL comment that the server runs (``/*! ... */``) is kept as code."""
+    strictest verdict. A MySQL comment that the server runs (``/*! ... */``) is kept as code. ``kept``, when given, gets the
+    text of each emptied string or name, in the order of the empty pairs written in its place."""
     out: list[str] = []
     i, n = 0, len(sql)
     while i < n:
         c = sql[i]
         if c in "'\"`":
             out.append(c + c)
-            i = _quote_end(sql, i, escapes)
+            end = _quote_end(sql, i, escapes)
+            if kept is not None:
+                kept.append(sql[i:end])
+            i = end
         elif c == "-" and sql.startswith("--", i) and (not tight or sql[i + 2:i + 3] in ("", " ", "\t", "\n", "\r")):
             j = sql.find("\n", i)
             i = n if j < 0 else j
@@ -679,9 +684,11 @@ def bare_sql(sql: str, escapes: bool = False, dollars: bool = True, tight: bool 
             j = sql.find(tag[0], tag.end())
             body = sql[tag.end():n if j < 0 else j]
             if _word_before(out) in _CODE_BEFORE_DOLLARS:
-                out.append(" " + bare_sql(body, escapes, depth < 2, tight, depth + 1) + " ")
+                out.append(" " + bare_sql(body, escapes, depth < 2, tight, depth + 1, kept) + " ")
             else:
                 out.append("''")
+                if kept is not None:
+                    kept.append("''")
             i = n if j < 0 else j + len(tag[0])
         else:
             out.append(c)
@@ -696,19 +703,20 @@ _POSTGRES_CLIENTS = frozenset({"psql", "pgcli", "cockroach"})   # dollar quotes;
 _MYSQL_CLIENTS = frozenset({"mysql", "mariadb", "mycli"})       # no dollar quotes; ``--`` needs a blank, ``#`` does not
 
 
-def _bare_readings(sql: str, dialect: str = "") -> list[str]:
+def _bare_readings(sql: str, dialect: str = "") -> list[tuple[str, list[str]]]:
     """``sql`` emptied of strings and comments in each way that the server may read it (at most eight). ``dialect``
     ("postgres" or "mysql", from the client's name) settles dollar quotes and comments; without one, and for a backslash
-    everywhere, both ways are read."""
-    out: list[str] = []
+    everywhere, both ways are read. Each comes with the strings and names it emptied (see ``bare_sql``)."""
+    out: list[tuple[str, list[str]]] = []
     both_dollars = (True, False) if "$" in sql else (True,)
     both_tight = (False, True) if _TIGHT_COMMENT.search(sql) else (False,)
     for escapes in ((False, True) if "\\" in sql else (False,)):
         for dollars in ((True,) if dialect == "postgres" else (False,) if dialect == "mysql" else both_dollars):
             for tight in ((False,) if dialect == "postgres" else (True,) if dialect == "mysql" else both_tight):
-                reading = bare_sql(sql, escapes, dollars, tight)
-                if reading not in out:
-                    out.append(reading)
+                kept: list[str] = []
+                reading = bare_sql(sql, escapes, dollars, tight, kept=kept)
+                if all(reading != seen for seen, _ in out):
+                    out.append((reading, kept))
     return out
 
 
@@ -738,28 +746,54 @@ def _every_row(statement: str) -> str:
     return "true" if _SQL_EVERY_ROW.match(statement, where.start()) else ""
 
 
-def _statement(text: str) -> str:
+_EMPTIED = re.compile(r"''|\"\"|``")
+# The only places where a quoted word is shown in a reason: right after a word that names an object (``DROP TABLE "Users"``,
+# ``DELETE FROM `orders```, ``IF EXISTS "t"``). Anywhere else a quoted word may be a value (``SET a = "x" || "secret"`` is a
+# string in MySQL), and a value may be a secret.
+_NAME_BEFORE = re.compile(r"\b(?:TABLE|SCHEMA|DATABASE|INDEX|VIEW|SEQUENCE|COLLECTION|DELETE\s+FROM|INTO|UPDATE|TRUNCATE|EXISTS"
+                          r"|ONLY|ON)$", re.I)   # not ``FROM`` alone: ``TRIM(x FROM "y")`` and ``UPDATE ... FROM`` take a value
+_SHOWN_NAME = re.compile(r"[\w$ .-]{1,64}")
+
+
+def _statement(text: str, kept: list[str] | None = None, first: int = 0, mysql: bool = False) -> str:
+    """The statement as the reason shows it, its blanks made single and cut to 60 characters. A name in double quotes or
+    backticks right after a word that names an object (``DROP TABLE "Users"``, see ``_NAME_BEFORE``) is given back from
+    ``kept`` (``first`` is the index there of the statement's first emptied pair), if it is made of the characters of a name.
+    Every other quoted word stays empty, because it may be a value and a value may be a secret; so does a double-quoted word
+    for a MySQL client (``mysql``), where double quotes mark a string."""
+    if kept:
+        out, at = [], 0
+        for k, m in enumerate(_EMPTIED.finditer(text), first):
+            original = kept[k] if k < len(kept) else ""
+            name = (original[:1] == "`" or original[:1] == '"' and not mysql) and original[-1:] == original[:1] \
+                and _SHOWN_NAME.fullmatch(original[1:-1]) is not None and _NAME_BEFORE.search(text[:m.start()].rstrip())
+            out.append(text[at:m.start()] + (original if name else m[0]))
+            at = m.end()
+        text = "".join(out) + text[at:]
     return " ".join(text.split())[:60]
 
 
-def _one_sql_hit(bare: str, client: str, where: str) -> Hit | None:
+def _one_sql_hit(bare: str, client: str, where: str, kept: list[str] | None = None, dialect: str = "") -> Hit | None:
     softer: Hit | None = None
+    first = 0
+    mysql = client in _MYSQL_CLIENTS or dialect == "mysql"
     for part in bare.split(";"):
         statement = " ".join(part.split())
+        before, first = first, first + len(_EMPTIED.findall(part))
         if _SQL_OBJECT.search(statement):
-            shown = _statement(statement)
+            shown = _statement(statement, kept, before, mysql)
             if where == "elsewhere":
                 return _grave(f"{client} is given `{shown}`, which drops or empties a database object on a server that is not "
                               "shown to be this machine (another host, or one named by a variable or a tool that is not "
                               "read).")
             softer = softer or _ask(f"{client} is given `{shown}`, which drops or empties a database object.")
         elif softer is None and _SQL_DROP.search(statement):
-            softer = _ask(f"{client} is given `{_statement(statement)}`, which drops part of a database.")
+            softer = _ask(f"{client} is given `{_statement(statement, kept, before, mysql)}`, which drops part of a database.")
         elif softer is None and (every := _every_row(statement)) and (
                 _SQL_DELETE.search(statement) or _SQL_UPDATE.search(statement) or _SQL_DELETE_BARE.match(statement)):
             how = "has no WHERE" if every == "no" else "has a WHERE that is always true"
-            softer = _ask(f"{client} is given `{_statement(statement)}`, which {how} and so changes or deletes every row of "
-                          "the table.")
+            shown = _statement(statement, kept, before, mysql)
+            softer = _ask(f"{client} is given `{shown}`, which {how} and so changes or deletes every row of the table.")
     return softer
 
 
@@ -779,7 +813,7 @@ def _sql_hit(sql: str, client: str, where: str, dialect: str | None = None) -> H
     ask."""
     if dialect is None:
         dialect = "postgres" if client in _POSTGRES_CLIENTS else "mysql" if client in _MYSQL_CLIENTS else ""
-    return _strictest(_one_sql_hit(bare, client, where) for bare in _bare_readings(sql, dialect))
+    return _strictest(_one_sql_hit(bare, client, where, kept, dialect) for bare, kept in _bare_readings(sql, dialect))
 
 
 def _typed_sql_hit(texts: Iterable[str], client: str, where: str) -> Hit | None:
