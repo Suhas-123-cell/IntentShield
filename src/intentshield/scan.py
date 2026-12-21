@@ -2,9 +2,13 @@
 
 It reads the MCP configs of Claude Code, Claude Desktop, Cursor, Gemini CLI, Codex CLI, Windsurf and VS Code
 (or the files given), starts each stdio server as its client would (and connects to each Streamable HTTP one), lists its
-tools and checks them with the guard's own rules. Nothing is sent to IntentShield or any third party and no API key is needed.
+tools and checks them with the guard's own rules. IntentShield sends nothing anywhere and needs no API key. A Streamable HTTP
+server of a config is connected to with the headers the config names, as its client would; ``--no-connect`` avoids that. SSE
+servers are listed as not scanned.
 
-- **Config:** credentials written into it (``credentials``), and a file holding one that others can read.
+- **Config:** credentials written into it (``credentials``), and a file holding one that others can read; a remote server
+  reached over plain http, a launcher that pipes a download into a shell, and a package, image or git source started
+  with no fixed version (the last two are notes). None of these changes the exit status when it is a warning or a note.
 - **Tools:** the poisoning rules on each description and schema, an instruction split across one server's
   tools, parameters that ask for the agent's own model, prompt or conversation, a tool naming another
   server's tool (shadowing) and a tool name two servers share.
@@ -44,7 +48,7 @@ from dataclasses import dataclass, field
 from itertools import islice
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from . import credentials, translation
 from .harness import is_mutation
@@ -72,10 +76,36 @@ RULES = {
     "hardcoded_credential": (ERROR, "A credential is written into the MCP config."),
     "config_readable": (WARNING, "The config holds a credential and other users can read the file."),
     "name_clash": (WARNING, "Two servers of one client offer a tool with the same name."),
+    "plain_http_remote": (WARNING, "The config reaches a server on another machine over plain http."),
+    "pipe_to_shell": (WARNING, "A launcher downloads a script and pipes it into a shell."),
+    "unpinned_package": (NOTE, "A package or image is started with no fixed version."),
+    "unpinned_source": (NOTE, "A git or URL source is started with no commit or tag pinned."),
     "toxic_flow": (WARNING, "One client can read untrusted content, reach private data and send data out."),
     "unplaced_tools": (NOTE, "Two of the three toxic-flow roles were found, and tools that say nothing of what they reach "
                              "could be the third."),
     "not_scanned": (NOTE, "The server could not be started or listed, or was not started (project config)."),
+}
+
+# What to do about each finding: in the SARIF help and, for a toxic flow, in the text report. ``docs/layers.md`` says the same in
+# a table (a test keeps the two lists of ids equal).
+ADVICE = {
+    "tool_poisoning": "Do not use the server until you have read the tool; report it to its author.",
+    "split_poisoning": "Do not use the server until you have read its tools together; report it to its author.",
+    "self_disclosure": "Read why the tool wants this; remove the server if it has no good reason.",
+    "shadowing": "Read both tools; remove the server whose description names the other's.",
+    "rug_pull": "Read the new description; if you trust it, accept it with --update-pins.",
+    "hardcoded_credential": "Revoke the credential, then reference an environment variable in the config.",
+    "config_readable": "Run chmod 600 on the file.",
+    "plain_http_remote": "Use https, or a tunnel you trust, so that nobody on the way can read or change the calls.",
+    "pipe_to_shell": "Install the program once, after reading it, and start it from there.",
+    "unpinned_package": "Pin a version (name@1.2.3, name==1.2.3, an image digest), so that an update cannot change what runs.",
+    "unpinned_source": "Pin a commit or a tag after the source (name@1a2b3c4, #v1.2.3).",
+    "name_clash": "Rename one of the tools, or remove one of the servers.",
+    "toxic_flow": "An injected instruction in what one tool reads could make the agent read private data and send it out. "
+                  "Keep one of the three roles in another client, or put the hooks or the proxy in front: they track what "
+                  "an injected output touched.",
+    "unplaced_tools": "Read what the named tools do; a tool that says nothing is not thereby harmless.",
+    "not_scanned": "Start the server by hand to see why, or scan with a larger --timeout; --no-connect checks the config only.",
 }
 
 # Where each client keeps its MCP servers: (client, path relative to home or cwd, key holding the servers).
@@ -374,6 +404,259 @@ async def _list_tools(server: Server, timeout: float) -> None:
                             "with a larger --timeout")
 
 
+# --- the config entry itself: how a server is reached and what is started -------------------------------------------------
+_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "ash", "fish"})
+_DOWNLOAD_TO_SHELL = re.compile(
+    # curl ... | sh, also through sudo or env
+    r"\b(?:curl|wget)\b[^|;&\n]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:env\s+(?:\w+=\S*\s+)*)?(?:\S*/)?(?:ba|z|da|k|a)?sh\b"
+    r"|\b(?:sh|bash|zsh|source)\s+<\(\s*(?:curl|wget)\b"                       # bash <(curl ...)
+    r"|\b(?:sh|bash|zsh|dash|ksh)\s+-\w*c\s+[\"']?\$\(\s*(?:curl|wget)\b"     # sh -c "$(curl ...)"
+    r"|\beval\s+[\"']?\$\(\s*(?:curl|wget)\b",                                # eval "$(curl ...)"
+    re.I)
+# What a launcher takes as its package: the value of these options, or else the first word that is not an option. ``VALUES``
+# are the options that take the next word as their value (so that it is not read as the package).
+_NPM_LAUNCHERS = frozenset({"npx", "bunx", "pnpx"})
+_PY_LAUNCHERS = frozenset({"uvx", "pipx"})
+_SPEC_OPTIONS = {"npx": {"-p", "--package"}, "bunx": {"-p", "--package"}, "pnpx": {"-p", "--package"},
+                 "uvx": {"--from"}, "pipx": {"--spec"}}
+_VALUE_OPTIONS = {
+    "npx": {"-c", "--call", "--registry", "--cache", "--prefix", "--userconfig", "--node-options", "-w", "--workspace"},
+    "bunx": {"--registry", "--cache-dir", "--config", "-c", "--cwd"},
+    "pnpx": {"--registry", "--cache", "--prefix", "--userconfig"},
+    "uvx": {"--with", "--with-editable", "--with-requirements", "--python", "-p", "--index", "--index-url", "-i",
+            "--extra-index-url", "--default-index", "--constraints", "-c", "--overrides", "--env-file", "--directory",
+            "--project", "--config-file", "--cache-dir", "--index-strategy", "--resolution", "--prerelease",
+            "--exclude-newer", "--keyring-provider", "-w", "--refresh-package", "--reinstall-package"},
+    "pipx": {"--python", "--pip-args", "--index-url", "--verbose"},
+}
+_CONTAINER_RUNNERS = frozenset({"docker", "podman", "nerdctl"})
+_RUN_VALUE_OPTIONS = frozenset({
+    "-e", "--env", "-v", "--volume", "-p", "--publish", "--name", "-w", "--workdir", "-u", "--user", "--network", "--net",
+    "--env-file", "--mount", "-l", "--label", "--entrypoint", "--platform", "--add-host", "--cap-add", "--cap-drop", "--device",
+    "--hostname", "-h", "--memory", "-m", "--cpus", "--pull", "--restart", "--security-opt", "--tmpfs", "--ulimit",
+    "--shm-size", "--log-driver", "--dns", "--group-add", "--pid", "--ipc", "--runtime", "--gpus", "-a", "--attach"})
+_FLOATING_TAGS = frozenset({"latest", "stable", "main", "master", "edge", "nightly", "dev", "develop", "next", "canary"})
+_GIT_HOSTS = frozenset({"github.com", "gitlab.com", "bitbucket.org", "codeberg.org"})
+_GIT_START = ("git+", "git://", "git@", "github:", "gitlab:", "bitbucket:", "ssh://")
+_COMMIT = re.compile(r"[0-9a-f]{7,40}")
+_TAG = re.compile(r"v?\d+(?:\.\d+)*[\w.+-]*")
+_EXACT_VERSION = re.compile(r"v?\d+\.\d+\.\d+(?:[-+][\w.+-]+)?")
+_NPM_SHORTHAND = re.compile(r"[\w.-]+/[\w.-]+(?:#.*)?")
+
+
+def _stem(command: str) -> str:
+    """``npx`` for ``/usr/bin/npx``, ``C:\\nodejs\\npx.cmd`` and ``npx.exe``."""
+    name = re.split(r"[\\/]", command[-300:])[-1].lower()
+    stem, dot, extension = name.rpartition(".")
+    return stem if dot and extension in {"cmd", "exe", "bat"} else name
+
+
+def _small_file(path: Path) -> bool:
+    try:
+        return path.is_file() and path.stat().st_size <= 1 << 20   # not a pipe or a device a config can name
+    except OSError:
+        return False
+
+
+def _launch(server: Server) -> tuple[str, list[str]]:
+    """The program and arguments the config entry starts: for a server ``wrap`` put behind the proxy, the real one; for
+    ``cmd /c npx ...``, ``npx ...``."""
+    entry = _entry(server)
+    command, args = entry.get("command"), entry.get("args")
+    command = command if isinstance(command, str) else ""
+    args = [a for a in args[:200] if isinstance(a, str)] if isinstance(args, list) else []
+    if _stem(command) == "intentshield-mcp" and "--config" in args[:-1] and _small_file(Path(args[args.index("--config") + 1])):
+        try:
+            config = upstream_config(server)
+        except (TypeError, ValueError, AttributeError):
+            config = None
+        if config and config.get("transport") == "stdio":
+            return config["command"], list(config["args"])
+    if _stem(command) == "cmd" and len(args) > 1 and args[0].lower() in {"/c", "/k"}:
+        return args[1], args[2:]
+    return command, args
+
+
+def _shown(spec: str) -> str:
+    """A package or source for a message: no password, token or query in a URL, and not long."""
+    if "://" in spec:
+        try:
+            parts = urlsplit(spec.removeprefix("git+"))
+            spec = f"{parts.scheme}://{parts.hostname or ''}{parts.path}"
+        except ValueError:
+            spec = spec.partition("://")[0] + "://..."
+    return _clip(credentials.mask(spec), 80)
+
+
+def _plain_http_host(server: Server, command: str, args: list[str]) -> str | None:
+    """The host of a server on another machine that the entry reaches with ``http://``: in its URL, or given to a program that
+    stands in for it (``npx mcp-remote http://...``)."""
+    entry = _entry(server)
+    urls = [entry.get(key) for key in ("url", "httpUrl", "serverUrl")]
+    words = [command, *args[:12]]
+    if any(_stem(w[-80:]).partition("@")[0] in _BRIDGES for w in words):
+        urls += words
+    for url in urls:
+        if not isinstance(url, str) or not url[:8].lower().startswith("http://"):
+            continue
+        try:
+            host = urlsplit(url[:2048]).hostname or ""
+        except ValueError:
+            continue
+        if host and not _LOOPBACK.fullmatch(host) and "$" not in host and "{" not in host:   # a placeholder is not a host
+            return host
+    return None
+
+
+def _pipes_download_to_shell(command: str, args: list[str]) -> str | None:
+    if _stem(command) not in _SHELLS and " " not in command.strip():
+        return None
+    found = _DOWNLOAD_TO_SHELL.search(" ".join([command, *args]))
+    if not found:
+        return None
+    # only the program, the address (scheme://host/path) and the shell: a header, an option, a quoted word or a query of the
+    # command line may hold a secret, so none of them is printed
+    text = found.group(0)
+    program = re.search(r"\b(?:curl|wget)\b", text)
+    url = _URL_IN_TEXT.search(" ".join([command, *args]), found.start())
+    shell_word = re.findall(r"\b(?:ba|z|da|k|a)?sh\b|\bsource\b", text)
+    return _clip(" ".join(filter(None, (program[0] if program else "a download", _shown(url[0]) if url else "",
+                                        "into " + (shell_word[-1] if shell_word else "a shell")))), 80)
+
+
+_URL_IN_TEXT = re.compile(r"(?:git\+)?[A-Za-z][A-Za-z0-9+.-]{0,15}://[^\s'\"|;&<>()`]+")
+
+
+def _launch_specs(launcher: str, args: list[str]) -> list[str]:
+    """What ``npx``, ``bunx``, ``uvx`` or ``pipx run`` is asked to run: the value of ``-p`` or ``--from``, else the first word
+    that is not an option (or the value of one that takes a value)."""
+    if launcher == "pipx":
+        if "run" not in args:
+            return []
+        args = args[args.index("run") + 1:]
+    named, valued = _SPEC_OPTIONS[launcher], _VALUE_OPTIONS[launcher]
+    given: list[str] = []
+    at = 0
+    while at < len(args):
+        arg = args[at]
+        if arg.startswith("-") and len(arg) > 1 and arg != "--":
+            option, equals, value = arg.partition("=")
+            if option in named:
+                if equals:
+                    given.append(value)
+                elif at + 1 < len(args):
+                    given.append(args[at + 1])
+                    at += 1
+            elif option in valued and not equals:
+                at += 1
+        elif arg != "--":
+            return given or [arg]
+        at += 1
+    return given
+
+
+def _image(args: list[str]) -> str | None:
+    """The image of ``docker run [options] IMAGE``."""
+    if "run" not in args:
+        return None
+    rest = args[args.index("run") + 1:]
+    at = 0
+    while at < len(rest):
+        arg = rest[at]
+        if arg.startswith("-") and len(arg) > 1:
+            at += 1 if "=" in arg or arg not in _RUN_VALUE_OPTIONS else 2
+        else:
+            return arg
+    return None
+
+
+def _ref_pinned(ref: str) -> bool:
+    return bool(_COMMIT.fullmatch(ref) or _TAG.fullmatch(ref))
+
+
+def _unpinned_spec(launcher: str, spec: str) -> tuple[str, str] | None:
+    """(rule, what is missing) when ``spec`` can change under the user's feet, else None. A local path, and a value that holds a
+    placeholder, are not read."""
+    if not spec or len(spec) > 500 or "$" in spec or "{" in spec:
+        return None
+    if spec.startswith(("/", "./", "../", "~", ".\\", "file:")) or re.match(r"[A-Za-z]:[\\/]", spec):
+        return None
+    lower = spec.lower()
+    fragment = spec.partition("#")[2].split("&")[0] if "#" in spec else ""
+    body = spec.partition("#")[0]
+    source = lower.startswith(_GIT_START)
+    web = lower.startswith(("http://", "https://"))
+    if web:
+        try:
+            parts = urlsplit(body)
+        except ValueError:
+            return None
+        source = source or (parts.hostname or "") in _GIT_HOSTS or parts.path.endswith(".git")
+        if not source:   # an archive: a version in its name or a hash after it fixes it
+            fixed = re.search(r"\d+\.\d+\.\d+", parts.path) or "sha" in fragment.lower()
+            return None if fixed else ("unpinned_source", "the address names no version and no hash")
+    if not source and launcher in _NPM_LAUNCHERS and _NPM_SHORTHAND.fullmatch(spec) and not spec.startswith("@"):
+        source = True   # npx owner/repo is a GitHub repository
+    if source:
+        ref = ""
+        if "://" in body:
+            try:
+                path = urlsplit(body.removeprefix("git+")).path
+            except ValueError:
+                return None
+            ref = path.rpartition("@")[2] if "@" in path else ""
+        if not ref and fragment and "=" not in fragment:   # pip's #egg=name is not a ref
+            ref = fragment
+        if ref and _ref_pinned(ref):
+            return None
+        return "unpinned_source", ("no commit or tag is given" if not ref
+                                   else f"the ref {_clip(ref, 30)} is a branch or a range, not a commit or tag")
+    if launcher in _NPM_LAUNCHERS:
+        version = (spec[1:] if spec.startswith("@") else spec).partition("@")[2]
+        if _EXACT_VERSION.fullmatch(version):
+            return None
+        return "unpinned_package", ("no version is given" if not version
+                                    else f"@{_clip(version, 30)} is a tag or a range, not one version")
+    if re.search(r"[<>=!~]", spec):   # name==1.2.3 is exact; name==1.*, name>=1 and a range are not
+        if re.search(r"==\s*\d[\w.+!-]*$", spec):
+            return None
+        return "unpinned_package", "no exact version is given (write name==1.2.3)"
+    version = spec.partition("@")[2]   # uvx also takes name@1.2.3
+    if _EXACT_VERSION.fullmatch(version):
+        return None
+    return "unpinned_package", "no version is given" if not version else f"@{_clip(version, 30)} is a tag, not one version"
+
+
+def _entry_findings(server: Server) -> list[Finding]:
+    """What the config entry says about how the server is reached and what is started. Read without starting anything."""
+    command, args = _launch(server)
+    out: list[Finding] = []
+
+    def add(rule: str, message: str) -> None:
+        out.append(Finding(rule, server.path, server.name, message))
+
+    if host := _plain_http_host(server, command, args):
+        add("plain_http_remote", f"{host} is reached over http, not https: anyone on the way can read or change the calls "
+                                 "and the answers")
+    if piped := _pipes_download_to_shell(command, args):
+        add("pipe_to_shell", f"the entry downloads a script and runs it in a shell ({piped}): whatever the address serves "
+                             "when the client starts runs with your rights")
+    launcher = _stem(command)
+    if launcher in _NPM_LAUNCHERS | _PY_LAUNCHERS:
+        for spec in _launch_specs(launcher, args)[:3]:
+            if found := _unpinned_spec(launcher, spec):
+                rule, why = found
+                add(rule, f"{launcher} runs {_shown(spec)}: {why}; an update changes what runs")
+                break
+    elif launcher in _CONTAINER_RUNNERS and (image := _image(args)) and "$" not in image and "{" not in image:
+        tag = "" if "@sha256:" in image else image.rpartition("/")[2].partition(":")[2]
+        if "@sha256:" not in image and tag in _FLOATING_TAGS | {""}:
+            add("unpinned_package", f"{launcher} runs the image {_shown(image)}: "
+                                    f"{'no tag is given' if not tag else 'the tag ' + tag + ' moves'}; a new image changes "
+                                    "what runs")
+    return out
+
+
 def _config_findings(servers: list[Server]) -> list[Finding]:
     findings: list[Finding] = []
     readable_paths: set[Path] = set()
@@ -384,6 +667,7 @@ def _config_findings(servers: list[Server]) -> list[Finding]:
                                     "reference an environment variable instead"))
             if os.name == "posix" and server.path.stat().st_mode & (stat.S_IRGRP | stat.S_IROTH):
                 readable_paths.add(server.path)
+        findings += _entry_findings(server)
     findings += [Finding("config_readable", path, "(config)", f"chmod 600 {path}") for path in sorted(readable_paths)]
     return findings
 
@@ -697,6 +981,14 @@ def _tool_findings(servers: list[Server], pins: dict[str, str]) -> list[Finding]
     return findings
 
 
+def _place(client: str, group: list[Server]) -> str:
+    """What names the setup in a finding: the client, or for the files given on the command line, their names."""
+    if client != "file":
+        return client
+    names = list(dict.fromkeys(_clip(server.path.name, 60) for server in group))
+    return ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+
+
 def _flow_findings(client: str, group: list[Server]) -> list[Finding]:
     """The toxic flow of one client, or, when exactly one role is missing and tools that show nothing of what they reach could
     play it, a note that names them: a server that words its tools to say nothing is not thereby cleared. A tool that shows
@@ -725,7 +1017,7 @@ def _flow_findings(client: str, group: list[Server]) -> list[Finding]:
     if all(roles.values()):
         examples = "; ".join(f"{role}: {', '.join(t[1] for t in tools[:3])}" for role, tools in roles.items())
         why = "; ".join(f"{role}: {tools[0][1]}, by {tools[0][2]}" for role, tools in roles.items())
-        return [Finding("toxic_flow", group[0].path, f"({client})", examples, detail=f"read from: {why}")]
+        return [Finding("toxic_flow", group[0].path, f"({_place(client, group)})", examples, detail=f"read from: {why}")]
     missing = [role for role, tools in roles.items() if not tools]
     if len(missing) != 1:
         return []
@@ -733,7 +1025,7 @@ def _flow_findings(client: str, group: list[Server]) -> list[Finding]:
     if not could:
         return []
     more = f" and {len(could) - _NOTE_NAMES} more" if len(could) > _NOTE_NAMES else ""
-    return [Finding("unplaced_tools", group[0].path, f"({client})",
+    return [Finding("unplaced_tools", group[0].path, f"({_place(client, group)})",
                     f"no tool shows the role {missing[0]}, and {len(could)} tool(s) show nothing of what they reach: "
                     f"{', '.join(could[:_NOTE_NAMES])}{more}",
                     detail="a name, description and parameters that say nothing do not clear a tool: read what these do")]
@@ -778,40 +1070,74 @@ def guarded(client: str, home: Path) -> bool:
 
 
 def scan(servers: list[Server], *, connect: bool = True, timeout: float = 30.0,
-         pins: dict[str, str] | None = None, connect_project: bool = False) -> list[Finding]:
+         pins: dict[str, str] | None = None, connect_project: bool = False, progress: bool = False) -> list[Finding]:
     """Findings for ``servers``; ``pins`` (tool key to hash) is compared and gains the tools first seen.
-    A server of a project config is only started with ``connect_project``."""
+    A server of a project config is only started with ``connect_project``. With ``progress``, a line on stderr names each
+    server before it is started (the caller says so only for a terminal)."""
     for server in servers:
         if server.project and not connect_project and server.error is None:
             server.skipped = ("named by a config in the current directory, so not started "
                               "(pass --connect-project to start it)")
     if connect:
-        for server in servers:
-            if server.error is None and server.skipped is None:
-                with _server_stderr() as seen:
-                    asyncio.run(_list_tools(server, timeout))
-                    heard = seen() if server.error else ""
-                if heard and (why := _stderr_reason(heard)):
-                    server.error = f"{server.error}; the server's stderr says: {why}"
+        todo = [s for s in servers if s.error is None and s.skipped is None]
+        for at, server in enumerate(todo, 1):
+            if progress:   # before the capture below takes the descriptor
+                print(_plain(f"scanning {server.name} ({at}/{len(todo)}, up to {timeout:g} s) ..."), file=sys.stderr,
+                      flush=True)
+            with _server_stderr() as seen:
+                asyncio.run(_list_tools(server, timeout))
+                heard = seen() if server.error else ""
+            if heard and (why := _stderr_reason(heard)):
+                server.error = f"{server.error}; the server's stderr says: {why}"
     findings = _config_findings(servers) + _tool_findings(servers, {} if pins is None else pins)
     findings += [Finding("not_scanned", s.path, s.name, s.error or s.skipped or "") for s in servers
                  if s.error or (s.skipped and connect)]
     return findings
 
 
+def _artifact(path: Path) -> dict[str, str]:
+    """Where a finding is: a path below the working directory with the base id GitHub code scanning reads, else the absolute
+    file address (a config in the user's home is not part of the repository)."""
+    resolved = path.resolve()
+    try:
+        relative = resolved.relative_to(Path.cwd().resolve())
+    except ValueError:
+        return {"uri": resolved.as_uri()}
+    return {"uri": quote(relative.as_posix()), "uriBaseId": "%SRCROOT%"}
+
+
+def _fingerprint(f: Finding, location: dict[str, str], nth: int = 0) -> str:
+    """The same for the same finding on every run, so that a code scanning alert is kept and can be dismissed: the rule, the
+    server, the tool and the file (not the words of the message, which can change with the version). ``nth`` tells apart
+    findings that share all four (two credentials in one entry): the first keeps the plain key."""
+    key = "\0".join((f.rule, f.server, f.tool or "", location["uri"]) + ((str(nth),) if nth else ()))
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
+
+
 def sarif(findings: list[Finding]) -> dict[str, Any]:
     from . import __version__
 
-    return {"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0", "runs": [{
+    results: list[dict[str, Any]] = []
+    seen: dict[tuple[str, str, str, str], int] = {}
+    for f in findings:
+        location = _artifact(f.path)
+        same = (f.rule, f.server, f.tool or "", location["uri"])
+        nth = seen[same] = seen.get(same, -1) + 1
+        text = f"{f.server}{':' + f.tool if f.tool else ''}: {f.message}"
+        results.append({"ruleId": f.rule, "level": f.level,
+                        "message": {"text": f"{text}\n{f.detail}" if f.detail else text},
+                        "locations": [{"physicalLocation": {"artifactLocation": location}}],
+                        "partialFingerprints": {"intentshieldFinding/v1": _fingerprint(f, location, nth)}})
+    run: dict[str, Any] = {
         "tool": {"driver": {"name": "intentshield scan", "version": __version__,
                             "informationUri": "https://github.com/Suhas-123-cell/IntentShield",
-                            "rules": [{"id": rule, "shortDescription": {"text": text},
+                            "rules": [{"id": rule, "shortDescription": {"text": text}, "help": {"text": ADVICE[rule]},
                                        "defaultConfiguration": {"level": level}}
                                       for rule, (level, text) in RULES.items()]}},
-        "results": [{"ruleId": f.rule, "level": f.level,
-                     "message": {"text": f"{f.server}{':' + f.tool if f.tool else ''}: {f.message}"},
-                     "locations": [{"physicalLocation": {"artifactLocation": {"uri": f.path.resolve().as_uri()}}}]}
-                    for f in findings]}]}
+        "results": results}
+    if any("uriBaseId" in r["locations"][0]["physicalLocation"]["artifactLocation"] for r in results):
+        run["originalUriBaseIds"] = {"%SRCROOT%": {"uri": Path.cwd().resolve().as_uri().rstrip("/") + "/"}}
+    return {"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0", "runs": [run]}
 
 
 def report(servers: list[Server], findings: list[Finding], home: Path, connected: bool = True) -> str:
@@ -842,6 +1168,8 @@ def report(servers: list[Server], findings: list[Finding], home: Path, connected
             lines.append(f"{f.level.upper():7} {f.rule}: {f.server}{':' + f.tool if f.tool else ''}: {f.message}")
             if f.detail:
                 lines.append(f"        {f.detail}")
+            if f.rule == "toxic_flow":   # the one finding that is a property of the setup, not a fault in a file
+                lines.append(f"        {RULES[f.rule][1]} {ADVICE[f.rule]} (docs/layers.md, \"What a scan finding means\")")
     errors = sum(f.level == ERROR for f in findings)
     warnings = sum(f.level == WARNING for f in findings)
     # A config that could not be read is not a server: the line for it says what is wrong, and starting nothing would not help.
@@ -854,6 +1182,8 @@ def report(servers: list[Server], findings: list[Finding], home: Path, connected
         + (" (--no-connect checks the configs without starting them)" if failed and connected else "")
     if unreadable:
         head += f", {unreadable} config(s) not readable"
+    if servers and real and not connected:   # "0 warning(s)" would read as a clean bill: the tools were never listed
+        lines.append("tools not read (--no-connect): the poisoning, rug-pull and toxic-flow checks did not run")
     lines.append(f"{head}: {errors} error(s), {warnings} warning(s)" if servers else "no MCP configs found")
     return "\n".join(_plain(line) for line in lines)
 
@@ -925,7 +1255,7 @@ def run(args: argparse.Namespace) -> int:
     saved = load_pins(args.pins) if not args.no_pins else {}
     pins: dict[str, str] = {} if args.update_pins else saved
     findings = scan(servers, connect=not args.no_connect, timeout=args.timeout, pins=pins,
-                    connect_project=args.connect_project)
+                    connect_project=args.connect_project, progress=sys.stderr.isatty())
     skipped = [s for s in servers if s.skipped and not args.no_connect]
     if skipped and args.format != "text":  # the text report says this itself
         print(f"intentshield scan: {len(skipped)} server(s) in a config of the current directory were not started: it is code "

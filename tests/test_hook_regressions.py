@@ -413,8 +413,8 @@ def test_guarded_reads_the_hooks_structure_not_the_text(tmp_path: Path):
 
 def test_sarif_accepts_a_relative_config_path():
     finding = scan.Finding("hardcoded_credential", Path("mcp.json"), "s", "x")
-    uri = scan.sarif([finding])["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
-    assert uri == (Path.cwd() / "mcp.json").as_uri()
+    where = scan.sarif([finding])["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]
+    assert where == {"uri": "mcp.json", "uriBaseId": "%SRCROOT%"}   # a path below the working directory, named relative to it
 
 
 # 5. wrap local-scope servers -------------------------------------------------------------------------------------
