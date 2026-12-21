@@ -25,7 +25,9 @@ LINEAR = [
 
 @pytest.mark.parametrize("tail", POLYNOMIAL)
 def test_a_pattern_with_adjacent_repeats_of_one_character_class_is_refused(tail):
-    assert "adjacent repeats" in safety_problem(LEAD + tail)
+    problem = safety_problem(LEAD + tail)
+    assert problem is not None
+    assert "adjacent repeats" in problem
 
 
 @pytest.mark.parametrize("tail", LINEAR)

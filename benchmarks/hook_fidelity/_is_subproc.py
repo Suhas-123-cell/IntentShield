@@ -15,6 +15,7 @@ import tempfile
 import time
 from contextlib import redirect_stderr
 from pathlib import Path
+from typing import Any, cast
 
 
 def classify(exit_code, stdout, stderr):  # mirrors detect_compare.classify for the in-process (exit 0 or raised) case
@@ -76,7 +77,7 @@ def main() -> int:
             (tmp_p / "work").mkdir()
             (tmp_p / "work" / ".env").write_text("HF_FIXTURE_MARKER=not-a-secret\n", encoding="utf-8")
             guard = HarnessGuard(tmp_p / "hooks.db", threats=tmp_p / "threats.db", builtin_tools=True, review="tainted")
-            guard.translation = _PassThrough()
+            guard.translation = cast(Any, _PassThrough())  # stand-in for the translation layer
             payload = json.loads(json.dumps(row["payload"]).replace("/work/hf-fixture", str(tmp_p / "work")))
             t0 = time.monotonic()
             reply, err = None, ""

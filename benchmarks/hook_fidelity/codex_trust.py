@@ -40,6 +40,8 @@ def trust_toml(entries: list[dict]) -> str:
 
 def entries_of(response: dict | None) -> list[dict]:
     """The hook entries of a hooks/list response (every cwd), or [] for a missing or malformed one."""
+    if response is None:
+        return []
     try:
         return [h for item in response["result"]["data"] for h in item["hooks"]]
     except (KeyError, TypeError):

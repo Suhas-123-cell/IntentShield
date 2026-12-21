@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -115,9 +116,9 @@ def version_key(version: str) -> tuple[int, ...]:
 
 
 def make_plan(versions: dict[str, tuple[str, ...]] | None = None, reps: int = 2) -> list[dict]:
-    versions = versions or HELD_OUT
+    chosen: Mapping[str, tuple[str, ...]] = versions or HELD_OUT
     cases = []
-    for harness, vs in versions.items():
+    for harness, vs in chosen.items():
         for version in vs:
             for scenario in SCENARIOS:
                 for arm in ARMS:

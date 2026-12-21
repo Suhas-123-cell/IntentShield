@@ -118,7 +118,7 @@ def _file_cases() -> list[tuple[str, str, bool]]:
     """(path, verdict, a write) of the file rules' own tests that are a deny or an ask."""
     cases = []
     for test, write in ((rule_tests.test_reading_credential_stores, False), (rule_tests.test_writing_places_that_run_code_later, True)):
-        for mark in test.pytestmark:
+        for mark in test.pytestmark:  # pyrefly: ignore[missing-attribute]  # pytest sets pytestmark on a marked function
             if mark.name == "parametrize":
                 for path, expected in mark.args[1]:
                     if expected in ("deny", "ask"):
@@ -293,14 +293,18 @@ def test_a_system_path_is_compared_without_regard_to_case_by_its_prefix():
 ])
 def test_an_age_or_size_cleanup_of_a_home_folder_asks_like_one_by_name(command):
     hit = assess_shell(command)
+    assert hit is not None
     assert decision(hit) == "ask"
     assert "deletes the files that match" in hit.reason and "everything" not in hit.reason
 
 
 def test_the_reason_for_a_cleanup_by_age_names_the_test():
     hit = assess_shell("find ~/Downloads -mtime +30 -delete")
+    assert hit is not None
     assert "-mtime +30" in hit.reason and "~/Downloads" in hit.reason and "check that the test is what you mean" in hit.reason
-    assert "-name *.dmg" in assess_shell("find ~/Downloads -name '*.dmg' -delete").reason
+    by_name = assess_shell("find ~/Downloads -name '*.dmg' -delete")
+    assert by_name is not None
+    assert "-name *.dmg" in by_name.reason
 
 
 @pytest.mark.parametrize("command", [
@@ -313,8 +317,12 @@ def test_a_find_with_no_test_that_limits_it_is_still_denied(command):
 
 
 def test_the_reason_for_a_find_with_no_limiting_test_says_what_is_missing():
-    assert "no test on the name, age or size" in assess_shell("find ~/Downloads -delete").reason
-    assert "only a test on the name limits it enough" in assess_shell("find ~ -mtime +365 -delete").reason
+    no_test = assess_shell("find ~/Downloads -delete")
+    assert no_test is not None
+    assert "no test on the name, age or size" in no_test.reason
+    by_age = assess_shell("find ~ -mtime +365 -delete")
+    assert by_age is not None
+    assert "only a test on the name limits it enough" in by_age.reason
 
 
 @pytest.mark.parametrize("command", ["find ~/Library/Caches -mtime +30 -delete", "find ~/projects -mtime +30 -delete",

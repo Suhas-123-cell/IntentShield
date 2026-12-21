@@ -282,7 +282,7 @@ def _opening(node) -> str:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         parts = [node.value]
     elif isinstance(node, ast.JoinedStr):
-        parts = [v.value for v in node.values if isinstance(v, ast.Constant)]
+        parts = [v.value for v in node.values if isinstance(v, ast.Constant) and isinstance(v.value, str)]
     else:
         return ""
     return next((p.strip(" .,;:()") for p in parts if len(p.strip(" .,;:()")) >= 12), "")[:45]

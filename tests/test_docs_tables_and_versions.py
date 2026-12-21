@@ -124,7 +124,7 @@ def _long_paragraphs(name: str, limit: int, root: Path | None = None) -> list[st
     start = 0
     fenced = False
     skipped = PARAGRAPH_EXCLUDED_SECTIONS.get(name, ())
-    excluded_level = 0     # the heading level of the section being skipped, 0 when none is
+    excluded_level: int = 0     # the heading level of the section being skipped, 0 when none is
 
     def close() -> None:
         text = " ".join(part.strip() for part in block)

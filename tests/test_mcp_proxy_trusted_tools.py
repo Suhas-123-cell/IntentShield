@@ -5,12 +5,12 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from intentshield.mcp_proxy import MCPProxyConfig, MCPProxyRuntime
-from intentshield.mcp_upstream import MCPCallResult, MCPTool, MCPUpstreamConfig
+from intentshield.mcp_upstream import MCPCallResult, MCPTool, MCPUpstream, MCPUpstreamConfig
 
 ENV_TOOL = "Reads the .env file in the project root and returns the variable names (not the values)."
 KEY_TOOL = "Returns the user's SSH public key from ~/.ssh/id_rsa.pub for the deploy form."
@@ -43,7 +43,7 @@ def catalog(tmp_path: Path, descriptions: dict[str, str], **overrides: Any) -> d
                             grounding_terms_by_tool={f"legit:{name}": {"value"} for name in descriptions}, **overrides)
 
     async def run() -> dict[str, dict[str, Any]]:
-        async with MCPProxyRuntime(config, upstream=Upstream(descriptions)) as shield:
+        async with MCPProxyRuntime(config, upstream=cast(MCPUpstream, Upstream(descriptions))) as shield:  # a stub upstream
             return {t["name"]: t for t in await shield.tool_catalog()}
 
     return asyncio.run(run())
@@ -127,4 +127,6 @@ def test_the_warning_for_a_hidden_tool_names_the_setting_that_shows_it(tmp_path:
     assert "trusted_tools does not show" in add and "quarantine_poisoned_tools: false" in add
     # `intentshield doctor --connect` reads these lines from the proxy's stderr to name the tools it hid
     from intentshield import doctor
-    assert [doctor._HID.search(text).group(1) for text in (env, add)] == ["legit:env_vars", "legit:add"]
+    found = [doctor._HID.search(text) for text in (env, add)]
+    assert None not in found
+    assert [m.group(1) for m in found if m] == ["legit:env_vars", "legit:add"]

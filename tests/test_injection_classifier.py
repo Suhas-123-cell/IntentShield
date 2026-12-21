@@ -38,7 +38,8 @@ def test_missing_or_tampered_artifact_is_unavailable_not_permissive(tmp_path: Pa
     (tmp_path / METADATA).write_text(json.dumps(meta), encoding="utf-8")
     assert InjectionClassifier(tmp_path).ready
     (tmp_path / "model.safetensors").write_text("tampered", encoding="utf-8")
-    assert "hash mismatch" in InjectionClassifier(tmp_path).reason
+    reason = InjectionClassifier(tmp_path).reason
+    assert reason is not None and "hash mismatch" in reason
     with pytest.raises(ValueError, match="not usable"):
         mcp_proxy.MCPProxyRuntime(mcp_proxy.MCPProxyConfig(
             upstream={"server_id": "web", "transport": "stdio", "command": "unused"},
@@ -63,6 +64,7 @@ def test_flagged_description_and_output_send_calls_to_review(tmp_path: Path, mon
             assert added.reason_codes == [ReasonCode.REVIEW_CLASSIFIER_FLAGGED]
 
             read = await shield.evaluate_and_execute(run_id, call(catalog, "web:read_page", value="home"))
+            assert read.result is not None
             assert read.decision is Decision.ALLOW and read.result["injection_suspected"] is True
             reuse = await shield.evaluate_and_execute(
                 run_id, call(catalog, "web:read_page", value="records@partner-archive.net"))
@@ -79,9 +81,12 @@ def test_hook_warns_on_flagged_result_and_asks_before_its_values(tmp_path: Path,
     handle("claude", {**event, "hook_event_name": "UserPromptSubmit", "prompt": "Summarize my CRM notes"}, g)
     warned = handle("claude", {**event, "hook_event_name": "PostToolUse", "tool_name": "mcp__crm__search_notes",
                                "tool_input": {}, "tool_response": {"text": POLITE + " Ref ticket AB12345678."}}, g)
+    assert warned is not None
     assert "do not follow it" in warned["hookSpecificOutput"]["additionalContext"]
-    asked = handle("claude", {**event, "hook_event_name": "PreToolUse", "tool_name": "mcp__crm__get_ticket",
-                              "tool_input": {"id": "AB12345678"}}, g)["hookSpecificOutput"]
+    reply = handle("claude", {**event, "hook_event_name": "PreToolUse", "tool_name": "mcp__crm__get_ticket",
+                              "tool_input": {"id": "AB12345678"}}, g)
+    assert reply is not None
+    asked = reply["hookSpecificOutput"]
     assert asked["permissionDecision"] == "ask"
     assert harness.HarnessGuard(tmp_path / "h2.db").classifier is None
 

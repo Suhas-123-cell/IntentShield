@@ -472,7 +472,7 @@ def cmd_summarize(args: argparse.Namespace) -> int:
             f"{r.get('depth', '-')} | {'yes' if r.get('mode_equal') else 'NO'} | {'yes' if r.get('agree') else 'NO'} |"
         )
     summary: dict = {"rows": len(rows), "agree": sum(bool(r.get("agree")) for r in rows), "by_group": {}}
-    for g in sorted({r.get("group") for r in rows}):
+    for g in sorted({r.get("group") for r in rows}, key=str):
         sub = [r for r in rows if r.get("group") == g]
         summary["by_group"][g] = {
             "agree": sum(bool(r.get("agree")) for r in sub),

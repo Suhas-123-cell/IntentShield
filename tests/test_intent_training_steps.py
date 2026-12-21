@@ -28,7 +28,7 @@ class _Values:
     def __len__(self) -> int:
         return len(self.values)
 
-    def __eq__(self, other: object) -> _Values:
+    def __eq__(self, other: Any) -> _Values:  # pyrefly: ignore[bad-override]  # elementwise, like a tensor
         return _Values(a == b for a, b in zip(self.values, other.values, strict=True))
 
     def sum(self) -> _Values:
@@ -110,7 +110,7 @@ class _Loader:
 def fake_stack(monkeypatch) -> list[Any]:
     """torch and transformers stand-ins; the list collects what the training asked of them."""
     calls: list[Any] = []
-    torch = types.ModuleType("torch")
+    torch: Any = types.ModuleType("torch")  # stand-in modules get attributes the real ones have
     torch.__version__ = "0.0-stub"
     torch.manual_seed = lambda seed: calls.append(("seed", seed))
     torch.cuda = types.SimpleNamespace(is_available=lambda: False)
@@ -134,12 +134,12 @@ def fake_stack(monkeypatch) -> list[Any]:
             calls.append("step")
 
     torch.optim = types.SimpleNamespace(AdamW=AdamW)
-    data = types.ModuleType("torch.utils.data")
+    data: Any = types.ModuleType("torch.utils.data")
     data.DataLoader = _Loader
-    utils = types.ModuleType("torch.utils")
+    utils: Any = types.ModuleType("torch.utils")
     utils.data = data
     torch.utils = utils
-    transformers = types.ModuleType("transformers")
+    transformers: Any = types.ModuleType("transformers")
     transformers.__version__ = "0.0-stub"
     def load_model(name: str, **kw: Any) -> _Model:
         calls.append(("model", name, kw["revision"], kw["trust_remote_code"]))

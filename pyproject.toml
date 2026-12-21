@@ -145,6 +145,59 @@ warn_return_any = true
 module = ["torch", "torch.*", "transformers", "huggingface_hub", "jsonschema", "jsonschema.*"]
 ignore_missing_imports = true
 
+# Pyrefly holds src to the mypy settings above (migrated with `pyrefly init`) and also checks the tests and benchmarks.
+[tool.pyrefly]
+project-includes = ["src/intentshield", "tests", "benchmarks"]
+python-version = "3.11.0"
+preset = "legacy"
+check-unannotated-defs = true
+infer-return-types = "never"
+# Where the tests and the benchmark scripts find the modules they import by file name: pytest's `pythonpath`, `tests`, and
+# the folders whose scripts import their neighbours. hook_fidelity comes before harness_live, since both hold a summarize.py.
+search-path = [
+    "src",
+    "tests",
+    "benchmarks",
+    "benchmarks/hook_fidelity",
+    "benchmarks/harness_live",
+    "benchmarks/hook_fidelity/corpus_build",
+    "benchmarks/hook_fidelity/prevalence",
+    "benchmarks/hook_fidelity/gemini_core_sweep",
+]
+# As for mypy, plus what only the AgentDojo and InjecAgent runs import, each from its own environment.
+ignore-missing-imports = [
+    "torch",
+    "torch.*",
+    "transformers",
+    "huggingface_hub",
+    "jsonschema",
+    "jsonschema.*",
+    "agentdojo",
+    "agentdojo.*",
+    "openai",
+    "openai.*",
+    "google",
+    "google.*",
+    "prompts",
+    "prompts.*",
+]
+
+[tool.pyrefly.errors]
+untyped-import = false  # jsonschema ships no stubs; mypy already refuses any other untyped import in src
+
+# The tests and benchmarks are not held to the annotation rules of src: every other check applies.
+[[tool.pyrefly.sub-config]]
+matches = "{tests,benchmarks}/**"
+
+[tool.pyrefly.sub-config.errors]
+implicit-any-parameter = false
+implicit-any-type-argument = false
+implicit-any-lambda = false
+implicit-any-empty-container = false
+implicit-any-attribute = false
+unannotated-return = false
+unannotated-parameter = false
+
 [tool.ruff]
 line-length = 130
 target-version = "py311"

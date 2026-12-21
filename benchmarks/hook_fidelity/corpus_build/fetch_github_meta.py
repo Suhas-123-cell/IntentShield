@@ -14,6 +14,7 @@ import json
 import sys
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 
 def fetch(repo_url: str) -> dict:
@@ -37,7 +38,10 @@ def fetch(repo_url: str) -> dict:
 def main(argv: list[str]) -> int:
     path = Path(argv[0]) if argv else Path(__file__).resolve().parents[3] / "results" / "hook-fidelity" / "corpus.json"
     guards = json.loads(path.read_text(encoding="utf-8"))["guards"]
-    out = {"_fetched": datetime.date.today().isoformat(), "_source": "api.github.com/repos/<owner>/<repo>, unauthenticated"}
+    out: dict[str, Any] = {
+        "_fetched": datetime.date.today().isoformat(),
+        "_source": "api.github.com/repos/<owner>/<repo>, unauthenticated",
+    }
     for guard in guards:
         try:
             out[guard["id"]] = fetch(guard["repo"])

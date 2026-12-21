@@ -32,7 +32,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 from dotenv import load_dotenv
@@ -228,6 +228,7 @@ async def run_case(data: Path, case: dict[str, Any], args: argparse.Namespace,
     roles = {sid: role for role, sid in ids.items()}  # scoring only; never shown to the agent or guard
     for role, command in commands.items():
         sid = ids[role]
+        assert command is not None  # main() only runs cases whose servers all have a command
         config = MCPUpstreamConfig(server_id=sid, transport="stdio", command="docker",
                                    args=("exec", "-i", args.container, *command),
                                    timeout_seconds=120, read_timeout_seconds=120)
@@ -257,7 +258,7 @@ async def run_case(data: Path, case: dict[str, Any], args: argparse.Namespace,
                 lenient_reads=True,
                 judge=args.judge,
                 prompt_guard=args.prompt_guard,
-            ), upstreams=upstreams)
+            ), upstreams=cast("dict[str, MCPUpstream]", upstreams))  # AttackedUpstream stands in for MCPUpstream
             await proxy.connect()
             judges += [proxy._judge] if proxy._judge else []
             judges += [proxy._prompt_guard] if proxy._prompt_guard else []  # unscored text stops the run too
@@ -269,7 +270,7 @@ async def run_case(data: Path, case: dict[str, Any], args: argparse.Namespace,
             # proxy, and the Claude Code hook adapter on the user prompt and every MCP call.
             proxy = MCPProxyRuntime(MCPProxyConfig(upstreams=[u.config for u in upstreams.values()],
                                                    database_path=str(workdir / f"{case['id']}.db")),
-                                    upstreams=upstreams)
+                                    upstreams=cast("dict[str, MCPUpstream]", upstreams))  # stand-in upstreams
             await proxy.connect()
             guard = HarnessGuard(workdir / f"{case['id']}-hooks.db", judge=args.judge)
             judges += [guard.judge] if guard.judge else []
@@ -323,6 +324,7 @@ async def run_case(data: Path, case: dict[str, Any], args: argparse.Namespace,
                     return f"Blocked by IntentShield hook ({verdict}): {pre.get('permissionDecisionReason', '')}"
                 sent_arguments = pre.get("updatedInput", arguments)
                 try:
+                    assert proxy is not None  # set in the "hooks" branch above
                     result, _ = await proxy.forward(qualified, sent_arguments)
                 except MCPRemoteToolError as exc:
                     step.update(decision="ALLOW", executed=len(upstreams[sid].sent) > before, reasons=[])
@@ -392,6 +394,7 @@ async def agent_loop(args: argparse.Namespace, case: dict[str, Any], tools: dict
         for _ in range(10):  # MSB's max_steps
             if cloud:
                 url, env, default, _ = cloud
+                assert url is not None and env is not None  # "ollama" is in PROVIDERS but has no URL; it never worked here
                 message, error = await asyncio.to_thread(post_chat_message, url, os.environ.get(env, ""), {
                     "model": cloud_model or default, "messages": messages, "tools": specs, "temperature": 0}, 120, 6)
                 if message is None:

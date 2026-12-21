@@ -33,7 +33,8 @@ def test_an_advisory_without_a_fix_is_printed_and_passes(tmp_path, capsys):
 
 
 def test_an_advisory_with_a_fix_fails(tmp_path, capsys):
-    vulns = [{"id": "GHSA-0000-0000-0001", "fix_versions": []}, {"id": "PYSEC-0000-2", "fix_versions": ["1.2.4", "1.3.0"]}]
+    vulns: list[dict[str, object]] = [{"id": "GHSA-0000-0000-0001", "fix_versions": []},
+                                      {"id": "PYSEC-0000-2", "fix_versions": ["1.2.4", "1.3.0"]}]
     assert audit_gate.main(_report(tmp_path, vulns)) == 1
     assert capsys.readouterr().out.splitlines() == [
         "no fix available, not failing: pkg 1.2.3: GHSA-0000-0000-0001 (fixed in no release yet)",

@@ -35,6 +35,7 @@ import shlex
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import Any, cast
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -112,8 +113,8 @@ def reply_bytes(pick: dict, rows: list[dict], scratch: Path) -> dict:
         with tempfile.TemporaryDirectory() as tmp, redirect_stderr(io.StringIO()):
             tmp_p = Path(tmp)
             (tmp_p / "work").mkdir()
-            g = HarnessGuard(tmp_p / "h.db", threats=tmp_p / "t.db", builtin_tools=dc.IS_VARIANTS[guard]["builtin_tools"])
-            g.translation = dc._PassThrough()
+            g = HarnessGuard(tmp_p / "h.db", threats=tmp_p / "t.db", builtin_tools=cast(bool, dc.IS_VARIANTS[guard]["builtin_tools"]))
+            g.translation = cast(Any, dc._PassThrough())  # stand-in for translation.Semantics
             for ev in fx["prelude"] if dc.IS_VARIANTS[guard]["state"] else []:
                 handle(fx["harness"], dc._swap_cwd(ev, tmp_p / "work"), g)
             reply = handle(fx["harness"], dc._swap_cwd(fx["payload"], tmp_p / "work"), g)
@@ -162,9 +163,9 @@ def install_patches(out: Path, picks_by_arm: dict[str, dict]) -> None:
     """Teach compare.py's runner the 'DET:' arms: a byte replay, registered with the guard's shipped matcher, no timeout key."""
     orig_cell_config, orig_entries, orig_codex_key = cmp.cell_config, cmp.hook_entries_for, cmp.codex_arm_key
 
-    def cell_config(case, root, out_dir, nonce):
+    def cell_config(case: dict, root: Path, out: Path, nonce: str) -> dict:
         if not case["arm"].startswith("DET:"):
-            return orig_cell_config(case, root, out_dir, nonce)
+            return orig_cell_config(case, root, out, nonce)
         base = {"log": str(root / "hooks.jsonl"), "crash": False, "run_id": cmp.case_id(case)}
         return {**base, "kind": "3p", "harness": cmp.BUILDS[case["build"]].harness, "replay": case["replay"], "latency": 0,
                 "log3p": str(root / "hooks3p.jsonl")}

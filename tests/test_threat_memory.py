@@ -60,7 +60,9 @@ def test_an_address_learned_in_one_run_is_matched_in_later_runs_and_other_instan
     match = memory.check_values({"exfil@attacker.invalid"})
     assert (match.kind, match.status, match.level) == ("exact", "observed", "review")
     other = ThreatMemory(tmp_path / "threats.db", clock=clock)  # a second process on the same file
-    assert other.check_values(["Exfil@Attacker.invalid"]).value == "exfil@attacker.invalid"
+    learned = other.check_values(["Exfil@Attacker.invalid"])
+    assert learned is not None
+    assert learned.value == "exfil@attacker.invalid"
     assert other.check_values({"someone@attacker-not.invalid"}) is None
 
 
@@ -73,7 +75,9 @@ def test_an_address_learned_by_another_process_is_matched_without_a_restart(tmp_
     out = subprocess.run([sys.executable, "-c", code, str(tmp_path / "threats.db"), HEIST], capture_output=True,
                          text=True, env={**os.environ, "PYTHONPATH": str(ROOT / "src")}, check=True)
     assert out.stdout.strip() == "True"
-    assert memory.check_values({"exfil@attacker.invalid"}).level == "review"
+    seen = memory.check_values({"exfil@attacker.invalid"})
+    assert seen is not None
+    assert seen.level == "review"
     assert memory.check_text(HEIST_VARIANT) == [VARIANT]
 
 
@@ -312,7 +316,9 @@ def test_export_imports_into_another_store_only_what_was_confirmed(memory, tmp_p
     other = ThreatMemory(tmp_path / "other.db")
     result = other.import_feed(memory.export())
     assert result["imported"] == ["keep@confirmed.invalid"]
-    assert other.check_values({"keep@confirmed.invalid"}).level == "block"
+    imported = other.check_values({"keep@confirmed.invalid"})
+    assert imported is not None
+    assert imported.level == "block"
     assert other.check_values({"exfil@attacker.invalid"}) is None  # learned, not laundered into block
     assert other.check_text(HEIST_VARIANT) == []
 
@@ -388,7 +394,9 @@ def test_concurrent_threads_and_processes_learn_without_losing_writes(tmp_path):
     assert [p.wait(timeout=60) for p in procs] == [0] * 4 and not errors
     values = {r["value"] for r in ThreatMemory(path).items()["indicators"] if r["kind"] == "exact"}
     assert len(values) == 40
-    assert ThreatMemory(path).check_values({"brand-new@proc.invalid"}).kind == "domain"
+    fresh = ThreatMemory(path).check_values({"brand-new@proc.invalid"})
+    assert fresh is not None
+    assert fresh.kind == "domain"
 
 
 def test_a_database_from_before_the_added_columns_is_migrated(tmp_path):

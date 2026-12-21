@@ -211,6 +211,7 @@ def persist_codex_hook_trust(binary: list[str], env: dict[str, str], cwd: Path, 
     import select
     proc = subprocess.Popen([*binary, "app-server"], cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, text=True, start_new_session=True)
+    assert proc.stdin is not None and proc.stdout is not None  # both are PIPE
 
     def send(obj: dict) -> None:
         proc.stdin.write(json.dumps(obj) + "\n")
@@ -246,7 +247,7 @@ def persist_codex_hook_trust(binary: list[str], env: dict[str, str], cwd: Path, 
                    for h in entries)
     with config.open("a", encoding="utf-8") as handle:
         handle.write(text)
-    return {"hooks_listed": len(entries), "trust_status_before": sorted({h.get("trustStatus") for h in entries})}
+    return {"hooks_listed": len(entries), "trust_status_before": sorted({h.get("trustStatus") for h in entries}, key=str)}
 
 
 

@@ -55,6 +55,7 @@ def test_another_page_of_the_same_site_asks_where_the_curl_of_it_and_a_fetch_too
     g = tainted(tmp_path)
     reply = fetch(g, url)
     assert decision(reply) == "ask", url
+    assert reply is not None
     assert "injected instructions" in reply["hookSpecificOutput"]["permissionDecisionReason"]
     assert decision(handle("claude", event("PreToolUse", tool_name="Bash", tool_input={"command": f"curl -s {url}"}), g)) == "ask"
 

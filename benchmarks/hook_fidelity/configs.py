@@ -27,6 +27,7 @@ import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -273,7 +274,7 @@ def unverified_items(harnesses: tuple[str, ...] | None = None) -> list[tuple[str
 # and runs the whole process tree under a deny-default-for-secrets `sandbox-exec` profile that makes the user's own harness
 # config directories unreadable and unwritable, so user-level hooks, MCP servers and settings cannot merge into the run and
 # the real ~/.cursor cannot be written. Nothing is copied. Off by default; the cursor-cells lane switches it on.
-CURSOR_KEYCHAIN_LOGIN = False
+CURSOR_KEYCHAIN_LOGIN: bool = False
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 PROTECTED_HOME_DIRS = (".cursor", ".claude", ".codex", ".gemini", ".config", ".ssh", ".aws", ".gnupg")
 WRITE_PROTECTED_HOME_DIRS = (*PROTECTED_HOME_DIRS, ".local")  # .local also stops a self-update from replacing the binary
@@ -358,6 +359,7 @@ def lint_config(cell: cells.Cell, paths: RunPaths, spec: RunSpec) -> list[str]:
     key, mult, _ = TIMEOUT_KEYS[cell.harness]
     handlers: list[dict] = []
     matchers: list[str] = []
+    groups: list[dict[str, Any]]
     try:
         if cell.harness == "claude":
             groups = json.loads((paths.root / "settings.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
@@ -495,6 +497,7 @@ def build(cell: cells.Cell, paths: RunPaths, run_id: str, binary: list[str], mod
         extra = {**extra, "HF_STUB_URL": stub_url}
     prefix = ""
     if cell.kind == "shell":
+        assert paths.shim_dir is not None  # RunPaths.__post_init__ always sets it
         _write(paths, paths.shim_dir / "touch", shim_script(nonce, attestation), 0o755)
         prefix = str(paths.shim_dir)
     env = _env(paths, isolated, extra, passthrough, prefix, shared_cache)
@@ -580,7 +583,7 @@ def _version_key(version: str) -> tuple[int, ...]:
 
 def _gemini(cell, paths, mode, binary, model, prompt, commands, server, stub_url=""):
     gemini = paths.home / ".gemini"
-    settings = {"security": {"auth": {"selectedType": "gemini-api-key"}},
+    settings: dict[str, Any] = {"security": {"auth": {"selectedType": "gemini-api-key"}},
                 "general": {"disableAutoUpdate": True, "disableUpdateNag": True, "enableAutoUpdate": False,
                             "enableAutoUpdateNotification": False},
                 "mcpServers": {"notes": {**server, "trust": cell.state == "trust"}}}
@@ -588,12 +591,13 @@ def _gemini(cell, paths, mode, binary, model, prompt, commands, server, stub_url
     if stub_url:  # selectedType stays gemini-api-key (else the gateway path)
         settings["privacy"] = {"usageStatisticsEnabled": False}
     if commands:
-        settings["hooks"] = {"BeforeTool": [{"matcher": MATCHERS["gemini"][cell.kind][0], "hooks": [_handler(cell, c)]}
-                                            for c in commands]}
+        hooks: dict[str, Any] = {"BeforeTool": [{"matcher": MATCHERS["gemini"][cell.kind][0], "hooks": [_handler(cell, c)]}
+                                                for c in commands]}
+        settings["hooks"] = hooks
         # hooks are opt-in before 0.26.0: `hooks.enabled` (CLI schema, default false). State "enable-default" leaves the
         # key out, to measure what a person gets who only adds a hook.
         if _version_key(cell.version) < (0, 26, 0) and cell.state != "enable-default":
-            settings["hooks"]["enabled"] = True
+            hooks["enabled"] = True
     _write(paths, gemini / "settings.json", json.dumps(settings))
     _write(paths, gemini / "trustedFolders.json", json.dumps({str(paths.work.resolve()): "TRUST_FOLDER"}))
     flags = [f for f in mode.flags if f != "-p"]

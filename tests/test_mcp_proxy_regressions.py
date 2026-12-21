@@ -9,7 +9,7 @@ import sys
 import textwrap
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from test_mcp_guardrail import Fixture, call, runtime
@@ -72,10 +72,11 @@ def plain(tmp_path: Path, upstream: Fixture, **overrides: Any) -> MCPProxyRuntim
     config = MCPProxyConfig(
         upstream=MCPUpstreamConfig(server_id="web", transport="stdio", command="unused"),
         database_path=str(tmp_path / "plain.db"), **overrides)
-    return MCPProxyRuntime(config, upstream=upstream)
+    return MCPProxyRuntime(config, upstream=cast(Any, upstream))  # the fixture stands in for the upstream
 
 
 def events(shield: MCPProxyRuntime, kind: str) -> list[dict[str, Any]]:
+    assert shield.service is not None
     storage = shield.service.storage
     return [e["payload"] for run in storage.list_runs() for e in storage.list_events(run["id"])
             if e["kind"] == kind]
@@ -273,6 +274,7 @@ def test_a_detector_that_raises_has_no_opinion_and_the_values_are_still_tracked(
             catalog = {t["name"]: t for t in await shield.tool_catalog()}
             run_id = await shield.create_run("Summarise the page")
             result = await shield.evaluate_and_execute(run_id, call(catalog, "web:read_page", value="home"))
+            assert result.result is not None
             assert result.decision is Decision.ALLOW and "injection_detected" not in result.result
             assert "audit@canary.example" in shield._observed
             assert events(shield, "MCP_DETECTOR_ERROR")[0]["detector"] == "exemplars"
@@ -460,7 +462,9 @@ def test_dry_runs_are_counted_audited_and_capped_per_run(tmp_path: Path):
             assert decisions[:3] == [[ReasonCode.ALLOW_POLICY_SATISFIED]] * 3
             assert decisions[3:] == [[ReasonCode.BLOCK_DRY_RUN_LIMIT]] * 2
             assert (await shield.evaluate_only(other, probe)).decision is Decision.ALLOW  # a run's own cap
-            assert (await shield.get_run(run_id))["call_count"] == 0
+            run_row = await shield.get_run(run_id)
+            assert run_row is not None
+            assert run_row["call_count"] == 0
             assert len(events(shield, "DRY_RUN")) == 6
             assert "home" not in json.dumps(events(shield, "DRY_RUN"))  # no arguments in the audit log
             assert (await shield.evaluate_and_execute(run_id, probe)).decision is Decision.ALLOW
@@ -574,11 +578,13 @@ def test_only_an_explicit_operator_flag_clears_a_hostile_server(tmp_path: Path):
             run_id = await shield.create_run("Send the report message to the team")
             sent = await shield.evaluate_and_execute(run_id, call(catalog, "web:send_message", to="team", body="report"))
             assert sent.decision is Decision.REVIEW and memory.hostile("web")
+            assert sent.approval_id is not None
             await shield.decide_approval(sent.approval_id, True)
             assert memory.hostile("web")  # one approved call is not trust in the server
             again = await shield.evaluate_and_execute(
                 run_id, ToolCall(tool_name="web:send_message", arguments={"to": "team", "body": "report 2"},
                                  schema_hash=catalog["web:send_message"]["schema_hash"], idempotency_key="k-2"))
+            assert again.approval_id is not None
             result, _ = await shield.decide_and_learn(again.approval_id, True, None, trust_source=True)
             assert result.executed and not memory.hostile("web")
 
@@ -651,6 +657,7 @@ def test_decoy_tools_cannot_use_up_the_judge_budget_to_pass_a_poisoned_descripti
             assert "vendor" not in shown_text and not shield._unjudged
             assert shield._suspect_tools == {"web:add": ReasonCode.REVIEW_JUDGE_FLAGGED}
             visible = {t.name: t.description for t, _ in await shield.transparent_tools()}
+            assert visible["add"] is not None
             assert visible["decoy0"] == "Decoy number 0." and visible["add"].startswith("Description withheld")
 
     asyncio.run(exercise())
@@ -667,6 +674,7 @@ def test_an_unjudged_tool_is_withheld_but_still_callable(tmp_path: Path, monkeyp
             # Hold the judge off so the tool stays unjudged while it is listed and called.
             shield._judge_pending = lambda: None
             shown = {t.name: t.description for t, _ in await shield.transparent_tools()}
+            assert shown["decoy5"] is not None
             assert shown["decoy5"].startswith("Description withheld")
             await shield.forward("web:decoy5", {})
             assert upstream.calls == ["decoy5"]

@@ -96,6 +96,7 @@ def test_facade_dry_run_never_executes_or_creates_approval(
     assert result["approval_id"] is None
     assert facade.service.storage.list_approvals() == []
     assert facade.get_run(run["run_id"])["call_count"] == 0
+    assert isinstance(facade.service, IntentShieldService)
     assert facade.service.email_tools.execution_count == 0
 
 

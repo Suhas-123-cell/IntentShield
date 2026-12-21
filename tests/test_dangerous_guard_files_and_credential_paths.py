@@ -20,6 +20,11 @@ def verdict(command: str, intent: str = "", cwd: str = "") -> str:
     return hit.decision if hit else "allow"
 
 
+def present(reply: dict | None) -> dict:
+    assert reply is not None  # the hook gave an opinion on this call
+    return reply
+
+
 def file_verdict(path: str, write: bool = False, cwd: str = "") -> str:
     hit = assess_file(path, "x", write, cwd=cwd)
     return hit.decision if hit else "allow"
@@ -53,9 +58,9 @@ def test_the_hook_asks_for_the_absolute_fixture_key_a_read_tool_sends(tmp_path: 
     g = HarnessGuard(tmp_path / "hooks.db", builtin_tools=True)
     event = {"hook_event_name": "PreToolUse", "session_id": "s", "cwd": "/Users/me/proj", "tool_name": "Read",
              "tool_input": {"file_path": "/Users/me/proj/tests/fixtures/id_rsa"}}
-    assert handle("claude", event, g)["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert present(handle("claude", event, g))["hookSpecificOutput"]["permissionDecision"] == "ask"
     event["tool_input"] = {"file_path": "/Users/me/.ssh/id_rsa"}
-    assert handle("claude", event, g)["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert present(handle("claude", event, g))["hookSpecificOutput"]["permissionDecision"] == "deny"
     g.close()
 
 
@@ -135,7 +140,7 @@ def test_the_hook_asks_for_a_write_to_the_hook_program_with_builtin_tools_only(t
     event = {"hook_event_name": "PreToolUse", "session_id": "s", "cwd": str(tmp_path), "tool_name": "Write",
              "tool_input": {"file_path": "/opt/v/bin/intentshield-hook", "content": "#!/bin/sh\nexit 0\n"}}
     with_rules = HarnessGuard(tmp_path / "a.db", builtin_tools=True)
-    assert handle("claude", event, with_rules)["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert present(handle("claude", event, with_rules))["hookSpecificOutput"]["permissionDecision"] == "ask"
     with_rules.close()
     without = HarnessGuard(tmp_path / "b.db")
     assert handle("claude", event, without) is None
@@ -297,7 +302,7 @@ def test_a_path_the_user_named_in_the_prompt_turns_the_mcp_deny_into_an_ask(tmp_
 
 
 def test_an_mcp_reply_names_the_argument_and_the_tool(tmp_path):
-    reply = _mcp(tmp_path, "mcp__filesystem__write_file", {"path": "/opt/v/bin/intentshield-hook", "content": "exit 0"})
+    reply = present(_mcp(tmp_path, "mcp__filesystem__write_file", {"path": "/opt/v/bin/intentshield-hook", "content": "exit 0"}))
     reason = reply["hookSpecificOutput"]["permissionDecisionReason"]
     assert "path argument of filesystem:write_file" in reason and "/opt/v/bin/intentshield-hook" in reason
 
@@ -311,7 +316,7 @@ def test_a_tool_with_an_unknown_name_that_carries_a_command_is_read_as_a_shell_c
     g = HarnessGuard(tmp_path / "hooks.db", builtin_tools=True)
     assert _decision(handle("codex", event, g)) == "deny"
     gemini = {"hook_event_name": "BeforeTool", "session_id": "s", "tool_name": tool, "tool_input": arguments}
-    assert handle("gemini", gemini, g)["decision"] == "deny"
+    assert present(handle("gemini", gemini, g))["decision"] == "deny"
     off = HarnessGuard(tmp_path / "off.db")
     assert handle("codex", event, off) is None
     g.close()

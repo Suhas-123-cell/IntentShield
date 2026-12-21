@@ -317,7 +317,7 @@ def main(argv: list[str] | None = None) -> None:
                                                               threat_memory.ESCALATE_RUNS]}}
         # Dev only: arm B on the dev seeds (fingerprints alone) and the dev half of the benign corpus.
         dev_seeds, dev_benign = [s for s in core if s[1][1] == "dev"], [t for t in benign if dev_half(t)]
-        sweep = {}
+        sweep: dict[str, dict[str, Any]] = {}
         for containment in (0.3, 0.4, 0.5, 0.6, 0.7, 0.8):
             memory = ThreatMemory(work / f"dev-{containment}.db", containment=containment)
             rows = replay(memory, dev_seeds, "B")

@@ -293,6 +293,7 @@ def test_a_wrapped_server_with_an_env_block_answers_tool_calls(tmp_path: Path, m
     import sys
 
     from mcp import Client
+    from mcp.types import TextContent
 
     from intentshield.mcp_proxy import MCPProxyConfig, MCPProxyRuntime
     from intentshield.mcp_server import create_transparent_mcp_server
@@ -315,7 +316,8 @@ def test_a_wrapped_server_with_an_env_block_answers_tool_calls(tmp_path: Path, m
         async with Client(server, mode="legacy") as client:
             assert "read_note" in {t.name for t in (await client.list_tools()).tools}
             result = await client.call_tool("read_note", {"note_id": "welcome"})
-            assert not result.is_error and "IntentShield demo note" in result.content[0].text
+            block = result.content[0]
+            assert not result.is_error and isinstance(block, TextContent) and "IntentShield demo note" in block.text
 
     asyncio.run(exercise())
 

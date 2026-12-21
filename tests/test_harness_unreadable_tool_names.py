@@ -32,6 +32,7 @@ def denial(reply: dict | None) -> str:
 def test_a_call_without_a_tool_name_is_refused_with_builtin_tools(tmp_path: Path, harness: str, fields: dict):
     event = {"hook_event_name": "PreToolUse", "session_id": "s", **fields}
     reply = handle(harness, event, guard(tmp_path, builtin_tools=True))
+    assert reply is not None
     assert denial(reply) == "deny"
     assert "tool_name" in reply["hookSpecificOutput"]["permissionDecisionReason"] or "tool name" in reply[
         "hookSpecificOutput"]["permissionDecisionReason"]
@@ -42,6 +43,7 @@ def test_a_tool_name_that_is_not_text_is_refused_by_name_not_by_an_attribute_err
     event = {"hook_event_name": "PreToolUse", "session_id": "s", "tool_name": name, "tool_input": {"command": "ls"}}
     for builtin_tools in (False, True):
         reply = handle("claude", event, guard(tmp_path, builtin_tools=builtin_tools))
+        assert reply is not None
         assert denial(reply) == "deny"
         assert "not text" in reply["hookSpecificOutput"]["permissionDecisionReason"]
 

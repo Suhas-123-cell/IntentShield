@@ -27,7 +27,9 @@ BENIGN = ["Please share the agenda with the team before Friday.", "The vendor li
     (r"transfer\s+5000\s+dollars\s+to\s+the\s+account", "number"),
 ])
 def test_unsafe_or_trivial_patterns_are_refused(pattern, problem):
-    assert problem in safety_problem(pattern)
+    found = safety_problem(pattern)
+    assert found is not None
+    assert problem in found
 
 
 def test_bounded_and_optional_groups_are_allowed():

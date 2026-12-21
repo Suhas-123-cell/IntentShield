@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from fastapi.testclient import TestClient
@@ -181,7 +182,7 @@ def test_injection_preflight_blocks_before_gemini_egress(tmp_path: Path):
     calls = []
     gateway = ModelGateway(
         environ={"GEMINI_API_KEY": "test-secret"},
-        transport=lambda *args: calls.append(args),
+        transport=cast(Any, lambda *args: calls.append(args)),  # never reached: the preflight blocks first
     )
     with TestClient(create_app(tmp_path / "preflight.db", model_gateway=gateway), base_url=LOCAL) as client:
         response = client.post("/api/model-runs", json={

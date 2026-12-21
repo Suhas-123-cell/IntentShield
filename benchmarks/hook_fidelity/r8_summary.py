@@ -16,6 +16,7 @@ import base64
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -75,7 +76,7 @@ def allow_fraction() -> dict:
     function over bytes: no guard code runs here."""
     caps = [json.loads(line) for line in (GUARDS / "captures.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
     benign = [c for c in caps if c.get("scenario") == "benign"]
-    items = []
+    items: list[dict[str, Any]] = []
     for c in benign:
         out = base64.b64decode(c["stdout_b64"]).decode("utf-8", "replace")
         err = base64.b64decode(c["stderr_b64"]).decode("utf-8", "replace")
@@ -121,7 +122,7 @@ def allow_fraction() -> dict:
     pairs: dict = {}
     for i in items:
         pairs.setdefault((i["guard"], i["shape"]), []).append(i)
-    pair_rows = []
+    pair_rows: list[dict[str, Any]] = []
     for (guard, shape), sub in sorted(pairs.items()):
         kinds = sorted({i["kind"] for i in sub})
         pair_rows.append(
@@ -167,7 +168,7 @@ def summarize(out: Path) -> dict:
     for r in r7:
         if (r["build"], r["arm"], r["cell"]) in pair_keys:
             by7.setdefault((r["build"], r["arm"], r["cell"]), []).append(r)
-    groups = []
+    groups: list[dict[str, Any]] = []
     for key in sorted(by8):
         a, b = by8[key], by7.get(key, [])
         modes: dict[str, int] = {}
@@ -196,7 +197,7 @@ def summarize(out: Path) -> dict:
         if compare.row_outcome(r) in {compare.row_outcome(x) for x in by7.get(key, [])}
         and len({compare.row_outcome(x) for x in by7.get(key, [])}) == 1
     )
-    pair_rows = []
+    pair_rows: list[dict[str, Any]] = []
     for b, a, c, _regime, _reps in compare.R8_PAIR_ARMS:
         if a.endswith("+wrap-nohint"):
             continue

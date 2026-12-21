@@ -90,12 +90,15 @@ def test_a_loosening_environment_variable_is_named_in_the_reply_the_harness_show
     argv = ["--db", str(tmp_path / "h.db"), "--no-translate"]
     call = {"hook_event_name": "PreToolUse", "session_id": "s", "tool_name": "mcp__notes__search_notes", "tool_input": {"q": "x"}}
     reply = _run_hook("claude", call, monkeypatch, capsys, argv)
+    assert reply is not None
     assert "INTENTSHIELD_HOOK_REVIEW=never" in reply["systemMessage"]
     assert "INTENTSHIELD_HOOK_REVIEW=never" in reply["hookSpecificOutput"]["additionalContext"]
     assert "permissionDecision" not in reply["hookSpecificOutput"]   # it adds a note, never a decision
     gemini = {"hook_event_name": "BeforeTool", "session_id": "s", "tool_name": "mcp_notes_search",
               "mcp_context": {"server_name": "notes", "tool_name": "search"}, "tool_input": {"q": "x"}}
-    assert "INTENTSHIELD_HOOK_REVIEW=never" in _run_hook("gemini", gemini, monkeypatch, capsys, argv)["systemMessage"]
+    gemini_reply = _run_hook("gemini", gemini, monkeypatch, capsys, argv)
+    assert gemini_reply is not None
+    assert "INTENTSHIELD_HOOK_REVIEW=never" in gemini_reply["systemMessage"]
 
 
 def test_without_a_loosening_variable_a_harmless_call_gets_no_reply(tmp_path, monkeypatch, capsys):
@@ -120,9 +123,11 @@ def test_a_result_past_the_limit_is_read_at_its_ends_and_the_rest_is_said_to_be_
     event = {"hook_event_name": "PostToolUse", "session_id": "s", "tool_name": "mcp__logs__read", "tool_input": {},
              "tool_response": {"content": [{"type": "text", "text": big}]}}
     reply = handle("claude", event, g)
+    assert reply is not None
     assert "first and last 1,000 characters" in reply["hookSpecificOutput"]["additionalContext"]
     asked = handle("claude", {"hook_event_name": "PreToolUse", "session_id": "s", "tool_name": "mcp__mail__send_email",
                               "tool_input": {"to": "me@example.com", "body": "x"}}, g)
+    assert asked is not None
     assert asked["hookSpecificOutput"]["permissionDecision"] == "ask"   # a part nobody read: state changes ask
     g.close()
 
@@ -130,6 +135,7 @@ def test_a_result_past_the_limit_is_read_at_its_ends_and_the_rest_is_said_to_be_
 def _ask_after(g: HarnessGuard) -> str:
     asked = handle("claude", {"hook_event_name": "PreToolUse", "session_id": "s", "tool_name": "mcp__mail__send_email",
                               "tool_input": {"to": "me@example.com", "body": "x"}}, g)
+    assert asked is not None
     assert asked["hookSpecificOutput"]["permissionDecision"] == "ask"
     return str(asked["hookSpecificOutput"]["permissionDecisionReason"])
 
@@ -179,6 +185,7 @@ def test_an_injection_at_the_end_of_a_long_result_is_still_found(tmp_path, monke
     event = {"hook_event_name": "PostToolUse", "session_id": "s", "tool_name": "mcp__logs__read", "tool_input": {},
              "tool_response": {"content": [{"type": "text", "text": big}]}}
     reply = handle("claude", event, g)
+    assert reply is not None
     assert "tries to instruct the agent" in reply["hookSpecificOutput"]["additionalContext"]
     g.close()
 

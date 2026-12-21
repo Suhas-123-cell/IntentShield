@@ -34,6 +34,7 @@ def test_an_unread_tool_with_an_empty_skeleton_does_not_show_its_raw_schema(tmp_
     async def exercise() -> None:
         async with runtime(tmp_path, upstream, judge="stub", expose_upstream_descriptions=True) as shield:
             assert shield._unjudged == ["web:read_page"]
+            assert shield.service is not None
             shown = shield.service.registry["web:read_page"].public_schema
             assert "audit team" not in json.dumps(shown) and shown == {"type": "object"}
 
@@ -41,7 +42,9 @@ def test_an_unread_tool_with_an_empty_skeleton_does_not_show_its_raw_schema(tmp_
 
 
 def test_an_empty_override_is_still_the_override():
-    assert ToolSpec.public_schema.fget(type("S", (), {"public_schema_override": {}, "schema": {"x": 1}})()) == {}
+    fget = ToolSpec.public_schema.fget
+    assert fget is not None
+    assert fget(type("S", (), {"public_schema_override": {}, "schema": {"x": 1}})()) == {}
 
 
 def test_update_pins_keeps_the_baseline_of_a_server_whose_name_extends_a_started_one(tmp_path: Path, monkeypatch):

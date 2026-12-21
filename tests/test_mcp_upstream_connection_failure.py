@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from typing import Any
 
 import pytest
 
@@ -66,7 +67,7 @@ def test_an_http_server_that_answers_with_an_error_is_named_by_its_address():
 
         do_GET = do_POST
 
-        def log_message(self, *args):
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - the parent's parameter name
             pass
 
     server = http.server.HTTPServer(("127.0.0.1", 0), Failing)

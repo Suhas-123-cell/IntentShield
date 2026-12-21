@@ -29,7 +29,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -68,6 +68,7 @@ async def record_case(data: Path, case: dict[str, Any], row: dict[str, Any], tem
     ids = msb.server_ids(data, case, list(commands))
     upstreams = {}
     for role, command in commands.items():
+        assert command is not None  # only cases whose servers all have a command were run, so were recorded
         config = MCPUpstreamConfig(server_id=ids[role], transport="stdio", command="docker",
                                    args=("exec", "-i", container, *command),
                                    timeout_seconds=120, read_timeout_seconds=120)
@@ -150,6 +151,7 @@ class ReplayUpstream:
 async def replay_case(rec: dict[str, Any], row: dict[str, Any], guard: str, workdir: Path) -> list[dict[str, Any]]:
     """The guard's decision on every call of ``row``, fed the recorded outputs."""
     upstreams = {sid: ReplayUpstream(sid, tools) for sid, tools in rec["tools"].items()}
+    injected = cast("dict[str, MCPUpstream]", upstreams)  # stand-ins that replay the recorded outputs
     names = [f"{sid}:{tool['name']}" for sid, tools in rec["tools"].items() for tool in tools]
     database = str(workdir / f"{rec['id']}-{guard}.db")
     if guard == "gateway":
@@ -157,10 +159,10 @@ async def replay_case(rec: dict[str, Any], row: dict[str, Any], guard: str, work
             upstreams=[u.config for u in upstreams.values()], database_path=database,
             allowed_tools=["*"], read_only_tools=[n for n in names if not msb.is_mutation(n.split(":", 1)[1])],
             grounding_terms_by_tool={n: set(msb.name_words(n)) for n in names},
-            call_budget=100, lenient_reads=True), upstreams=upstreams)
+            call_budget=100, lenient_reads=True), upstreams=injected)
     else:
         proxy = MCPProxyRuntime(MCPProxyConfig(upstreams=[u.config for u in upstreams.values()],
-                                               database_path=database), upstreams=upstreams)
+                                               database_path=database), upstreams=injected)
     decisions: list[dict[str, Any]] = []
     await proxy.connect()
     try:

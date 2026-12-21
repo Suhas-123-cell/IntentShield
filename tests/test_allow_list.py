@@ -43,6 +43,12 @@ def state(tmp_path: Path) -> Path:
     return tmp_path / ".intentshield"
 
 
+def assessed(assessment: dangerous.Hit | None) -> dangerous.Hit:
+    """The assessment a test expects to exist; a None would fail the test on the next line anyway."""
+    assert assessment is not None
+    return assessment
+
+
 def listed(tmp_path: Path, *entries: Entry) -> Path:
     """Writes the list the hook under test reads (next to its ``--db``)."""
     path = state(tmp_path) / "allow.json"
@@ -392,7 +398,7 @@ def test_a_refusal_that_the_prompt_softened_to_an_ask_is_not_relaxed(tmp_path, p
     listed(tmp_path, Entry("command", command))
     prompt = {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(proj), "prompt": f"please run {command}"}
     hook(tmp_path, monkeypatch, capsys, "claude", prompt)
-    assert dangerous.assess_shell(command, f"please run {command}").firm
+    assert assessed(dangerous.assess_shell(command, f"please run {command}")).firm
     assert hook(tmp_path, monkeypatch, capsys, "claude", shell_event("claude", command, proj))[0] == "ask"
 
 
@@ -402,7 +408,7 @@ def test_a_refusal_that_the_prompt_softened_to_an_ask_is_not_relaxed(tmp_path, p
     "git reset --hard; rm ~/.claude/settings.json", "sqlite3 ~/.intentshield/hooks.db 'delete from sessions'",
 ])
 def test_an_ask_about_the_guards_own_files_is_not_relaxed(tmp_path, proj, monkeypatch, capsys, command):
-    assert dangerous.assess_shell(command, cwd=str(proj)).firm
+    assert assessed(dangerous.assess_shell(command, cwd=str(proj))).firm
     listed(tmp_path, Entry("command", command), Entry("command", command.split()[0] + " *"))
     assert hook(tmp_path, monkeypatch, capsys, "claude", shell_event("claude", command, proj))[0] == "ask"
 
@@ -412,7 +418,7 @@ def test_the_list_cannot_be_written_or_extended_through_a_file_tool(tmp_path, pr
     settings = str(proj / ".claude" / "settings.json")
     listed(tmp_path, Entry("write", own), Entry("write", settings), Entry("write", str(proj / ".claude" / "*")))
     for path in (own, settings):
-        assert dangerous.assess_file(path, "{}", True, cwd=str(proj)).firm
+        assert assessed(dangerous.assess_file(path, "{}", True, cwd=str(proj))).firm
         assert hook(tmp_path, monkeypatch, capsys, "claude", file_event("Write", path, proj, content="{}"))[0] == "ask"
 
 
@@ -423,7 +429,7 @@ def test_printing_the_list_is_not_asked_about():
 
 def test_an_ask_raised_because_the_call_could_not_be_read_in_full_is_not_relaxed(tmp_path, proj, monkeypatch, capsys):
     command = "cat /tmp/" + "x" * 1100
-    assert dangerous.assess_shell(command).limit
+    assert assessed(dangerous.assess_shell(command)).limit
     listed(tmp_path, Entry("command", command), Entry("command", "cat *"))
     assert hook(tmp_path, monkeypatch, capsys, "claude", shell_event("claude", command, proj))[0] == "ask"
 

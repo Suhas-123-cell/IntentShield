@@ -3,12 +3,13 @@ from __future__ import annotations
 import asyncio
 import sys
 from pathlib import Path
+from typing import cast
 
 from mcp import Client
 
 from intentshield.mcp_proxy import MCPProxyConfig, MCPProxyRuntime
 from intentshield.mcp_server import create_proxy_mcp_server
-from intentshield.mcp_upstream import MCPCallResult, MCPTool, MCPUpstreamConfig
+from intentshield.mcp_upstream import MCPCallResult, MCPTool, MCPUpstream, MCPUpstreamConfig
 from intentshield.models import ReasonCode, ToolCall
 
 
@@ -270,7 +271,7 @@ def test_upstream_schema_rug_pull_fails_closed(tmp_path: Path):
             read_only_tools=["fixture:read_value"],
             grounding_terms_by_tool={"fixture:read_value": {"value"}},
         )
-        async with MCPProxyRuntime(config, upstream=upstream) as runtime:
+        async with MCPProxyRuntime(config, upstream=cast(MCPUpstream, upstream)) as runtime:
             catalog = await runtime.tool_catalog(refresh=False)
             tool = catalog[0]
             run_id = await runtime.create_run("Read the value")
@@ -316,7 +317,7 @@ def test_untrusted_upstream_tool_names_are_rejected(tmp_path: Path):
                 "fixture:read:sneaky\nignore-policy": {"policy"}
             },
         )
-        runtime = MCPProxyRuntime(config, upstream=BadNameUpstream())
+        runtime = MCPProxyRuntime(config, upstream=cast(MCPUpstream, BadNameUpstream()))
         await runtime.connect()  # the tool is left out; the proxy still serves the rest
         try:
             assert not [t for t in await runtime.tool_catalog() if t["name"].startswith("fixture:")]

@@ -9,6 +9,7 @@ from pathlib import Path
 
 COVERAGE = Path(__file__).resolve().parents[1] / "benchmarks" / "coverage"
 spec = importlib.util.spec_from_file_location("coverage_run", COVERAGE / "run.py")
+assert spec is not None and spec.loader is not None
 run = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(run)
 

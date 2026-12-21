@@ -14,8 +14,7 @@ import shlex
 import pytest
 from test_dangerous_rules import DENY
 
-from intentshield import dangerous
-from intentshield.dangerous import assess_shell
+from intentshield.dangerous import assess_shell, runners
 
 
 def verdict(command: str) -> str:
@@ -94,8 +93,8 @@ def wrapped(form: str, command: str) -> str:
 
 
 def test_every_wrapper_has_a_form():
-    assert set(dangerous._WRAPPERS) <= set(FORMS), "a wrapper with no form in this test"
-    assert set(dangerous._SUB_RUNNERS) <= set(SUBCOMMAND_FORMS), "a subcommand runner with no form in this test"
+    assert set(runners._WRAPPERS) <= set(FORMS), "a wrapper with no form in this test"
+    assert set(runners._SUB_RUNNERS) <= set(SUBCOMMAND_FORMS), "a subcommand runner with no form in this test"
 
 
 def test_the_commands_in_front_of_which_the_wrappers_stand_are_plain_commands():

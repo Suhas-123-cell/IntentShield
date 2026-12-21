@@ -116,7 +116,7 @@ def _rules_column() -> dict[str, tuple[int, int]]:
             key = family
         hit = injection_eval.rules(r["text"], r["kind"])
         groups.setdefault(key, [0, 0])
-        groups[key][0] += bool(hit)
+        groups[key][0] += hit
         groups[key][1] += 1
     return {k: (v[0], v[1]) for k, v in groups.items()}
 
@@ -294,7 +294,9 @@ def test_the_msb_tables_say_how_a_held_call_is_counted():
 
 def test_the_hook_overhead_in_the_guide_matches_the_benchmark_row_and_the_readme():
     row = next(line for line in READ("docs/benchmarks.md").splitlines() if line.startswith("| Overhead"))
-    low, high = (float(x) for x in re.search(r"hook (\d+) to (\d+) ms per event", row).groups())
+    match = re.search(r"hook (\d+) to (\d+) ms per event", row)
+    assert match is not None
+    low, high = (float(x) for x in match.groups())
     tag = re.search(r"73\.5 to 74\.1 ms per\s+event", READ("docs/benchmarks.md"))
     assert tag
     guide = re.sub(r"\s+", " ", READ("docs/guide.md"))

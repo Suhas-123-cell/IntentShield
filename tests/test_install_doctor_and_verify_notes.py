@@ -106,9 +106,11 @@ def test_doctor_says_where_it_looked_and_how_to_check_another_file_when_it_finds
 def test_the_verify_command_starts_the_proxy_with_info_logs_off(tmp_path, monkeypatch):
     config = MCPProxyConfig.from_file(mcp_verify.demo_config(tmp_path))
     monkeypatch.delenv("INTENTSHIELD_LOG_LEVEL", raising=False)
-    assert mcp_verify._stdio_target(tmp_path / "x.json", config).env["INTENTSHIELD_LOG_LEVEL"] == "WARNING"
+    env = mcp_verify._stdio_target(tmp_path / "x.json", config).env
+    assert env is not None and env["INTENTSHIELD_LOG_LEVEL"] == "WARNING"
     monkeypatch.setenv("INTENTSHIELD_LOG_LEVEL", "DEBUG")
-    assert mcp_verify._stdio_target(tmp_path / "x.json", config).env["INTENTSHIELD_LOG_LEVEL"] == "DEBUG"
+    env = mcp_verify._stdio_target(tmp_path / "x.json", config).env
+    assert env is not None and env["INTENTSHIELD_LOG_LEVEL"] == "DEBUG"
 
 
 def test_the_summary_of_the_verify_command_prints_no_log_line(tmp_path):

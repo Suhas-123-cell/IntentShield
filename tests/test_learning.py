@@ -101,7 +101,7 @@ def test_regression_vectors_are_cached_and_linked_excerpt_keeps_the_reused_part(
     index = _index()
     calls = []
     original = index.embedder.embed
-    index.embedder.embed = lambda texts: calls.append(len(texts)) or original(texts)
+    index.embedder.embed = lambda texts, batch=32: calls.append(len(texts)) or original(texts)
     rows = [{"text": BENIGN[0], "label": "data"}, {"text": ATTACKS[0], "label": "instruction"}]
     Regression.from_rows(rows, index, cache=tmp_path)
     first = len(calls)

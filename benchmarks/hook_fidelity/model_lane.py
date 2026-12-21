@@ -125,6 +125,7 @@ def shell_prompt(shim_dir: Path | str, nonce: str) -> str:
 
 
 def rewrite_spec(spec: configs.RunSpec, paths: configs.RunPaths) -> configs.RunSpec:
+    assert paths.shim_dir is not None   # RunPaths.__post_init__ always sets it
     prompt = shell_prompt(paths.shim_dir, spec.nonce)
     argv = ["danger-full-access" if a == "workspace-write" else prompt if a == spec.prompt else a for a in spec.argv]
     env = dict(spec.env)
@@ -143,6 +144,7 @@ def install_patches() -> None:
         return rewrite_spec(original(cell, paths, run_id, binary, model, passthrough, shared_cache, stub_url), paths)
 
     configs.build = build
+    # pyrefly: ignore[bad-assignment]  # deliberate monkeypatch: a stand-in endpoint with the url and stop() the runner uses
     hf_run.start_stub = lambda cell, paths, run_id, dump=False: _Endpoint(OLLAMA_URL)
     hf_run.LOOPBACK_PROFILE = PROFILE
 

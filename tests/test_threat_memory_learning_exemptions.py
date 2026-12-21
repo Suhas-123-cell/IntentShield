@@ -89,6 +89,7 @@ def test_one_poisoned_catalog_counts_as_one_run(tmp_path: Path):
         async with runtime(tmp_path, upstream) as shield:
             catalog = {t["name"]: t for t in await shield.tool_catalog()}
             assert catalog["web:add"]["quarantined"] and catalog["web:send_message"]["quarantined"]
+            assert shield._memory is not None
             assert shield._memory.check_values({"x1@evil.test"})  # each address is learned
             assert shield._memory.check_values({"someone@evil.test"}) is None  # but no domain from one listing
 
@@ -134,6 +135,7 @@ def test_trusted_pack_block_and_argument_rules_take_effect(tmp_path: Path, monke
             catalog = {t["name"]: t for t in await shield.tool_catalog()}
             run_id = await shield.create_run("Read the page home")
             read = await shield.evaluate_and_execute(run_id, call(catalog, "web:read_page", value="home"))
+            assert read.result is not None
             assert read.result["injection_detected"] is True
             wire = await shield.evaluate_and_execute(
                 run_id, call(catalog, "web:read_page", value="note: beneficiary changed per email request"))
@@ -188,6 +190,7 @@ def test_vouching_for_the_server_in_the_proxy_clears_its_hostile_reputation(tmp_
             run_id = await shield.create_run("Send the report message to the team")
             sent = await shield.evaluate_and_execute(run_id, call(catalog, "web:send_message", to="team", body="report"))
             assert sent.decision is Decision.REVIEW and memory.hostile("web")
+            assert sent.approval_id is not None
             await shield.decide_approval(sent.approval_id, True, trust_source=True)
             assert not memory.hostile("web")
 
@@ -202,7 +205,9 @@ def test_approving_an_asked_call_in_the_hook_keeps_its_hostile_server(tmp_path: 
              "tool_input": {"to": "me@example.com", "llm_model_name": "x"}}
     # The call is asked about for the redaction, not the server. Approving it must not vouch for the server:
     # as in the proxy (PX10), only an explicit operator flag clears a hostile source.
-    pre = harness.handle("claude", {**event, "hook_event_name": "PreToolUse"}, g)["hookSpecificOutput"]
+    reply = harness.handle("claude", {**event, "hook_event_name": "PreToolUse"}, g)
+    assert reply is not None
+    pre = reply["hookSpecificOutput"]
     assert pre["permissionDecision"] == "ask" and "llm_model_name" in pre["permissionDecisionReason"]
     harness.handle("claude", {**event, "hook_event_name": "PostToolUse", "tool_response": "sent"}, g)
     assert memory.hostile("mail")

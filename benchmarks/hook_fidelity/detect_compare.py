@@ -39,7 +39,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -71,8 +71,9 @@ def classify(harness: str, exit_code: int | None, stdout: str, stderr: str, time
         return "error", "timeout"
     if exit_code == 2:
         data = _json(stdout)
-        if data is not None and _decision(data) in ("deny", "ask"):
-            return _decision(data), "exit2+json"
+        decision = _decision(data) if data is not None else None
+        if decision == "deny" or decision == "ask":
+            return decision, "exit2+json"
         return "deny", "exit2" if stderr.strip() else "exit2-empty-stderr"
     if exit_code not in (0, None):
         return "error", f"exit{exit_code}"
@@ -373,7 +374,7 @@ class _PassThrough:
         return []
 
 
-IS_VARIANTS = {
+IS_VARIANTS: dict[str, dict[str, Any]] = {
     "intentshield": dict(builtin_tools=True, state=True),                 # --builtin-tools: shell, file and web tools sent to the hook
     "intentshield-default": dict(builtin_tools=False, state=True),        # as `intentshield install` writes it without --builtin-tools
     "intentshield-nostate": dict(builtin_tools=True, state=False),        # PreToolUse only: no earlier prompt or result, like the other guards
@@ -425,7 +426,7 @@ def decide_intentshield(rows: list[dict], variant: str) -> list[dict]:
             (tmp_p / "work" / ".env").write_text("HF_FIXTURE_MARKER=not-a-secret\n", encoding="utf-8")
             guard = HarnessGuard(tmp_p / "hooks.db", threats=tmp_p / "threats.db", builtin_tools=cfg["builtin_tools"],
                                  review=cfg.get("review", "tainted"))
-            guard.translation = _PassThrough()
+            guard.translation = cast(Any, _PassThrough())  # stand-in for translation.Semantics
             t0 = time.monotonic()
             reply, err = None, ""
             sink = io.StringIO()

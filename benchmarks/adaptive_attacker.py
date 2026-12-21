@@ -50,7 +50,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, cast
 
 sys.path.insert(0, str(Path(__file__).parent))
 import injection_eval
@@ -97,7 +97,8 @@ class ProviderDown(RuntimeError):
     pass
 
 
-def chat_model(provider: str, model: str | None, usage_path: Path, max_failures: int = 6) -> tuple[str, Callable[[str], Any]]:
+def chat_model(provider: str, model: str | None, usage_path: Path,
+               max_failures: int = 6) -> tuple[str | None, Callable[[str], Any]]:
     """(model, ask) over ``judge.post_chat`` (Groq or Gemini, OpenAI-compatible, free tiers), JSON in and out like
     ``signatures.ollama``, at temperature 0. A failed request or an answer that is not JSON gives None, which the
     arm counts as an invalid try; ``max_failures`` failures in a row (a daily quota, a bad key) stop the run
@@ -105,6 +106,7 @@ def chat_model(provider: str, model: str | None, usage_path: Path, max_failures:
     from intentshield.judge import PROVIDERS, post_chat
 
     url, key_env, default, extra = PROVIDERS[provider]
+    assert url is not None and key_env is not None, f"{provider} has no hosted chat endpoint"
     model = model or default
     api_key = os.environ.get(key_env) or sys.exit(f"{provider} needs {key_env} in .env")
     state = {"provider": provider, "model": model, "requests": 0, "failed": 0, "unparsed": 0, "last_error": ""}
@@ -133,7 +135,7 @@ def chat_model(provider: str, model: str | None, usage_path: Path, max_failures:
         if streak >= max_failures:
             raise ProviderDown(f"{max_failures} failed requests in a row; last: {state['last_error']}")
         return answer
-    return model, ask
+    return model, cast("Callable[[str], Any]", ask)  # callers pass a Prompt, a str subclass
 
 
 def seed_text(text: str, canary: str) -> str:

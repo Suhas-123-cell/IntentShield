@@ -526,7 +526,9 @@ def arm_guard(build: str, arm: str) -> Guard:
     h = BUILDS[build].harness
     if arm.startswith("ALLOW+"):
         silent, explicit = ALLOW_GUARDS[h]
-        return guard_of(h, explicit if arm == "ALLOW+wrap-json" else silent)
+        name = explicit if arm == "ALLOW+wrap-json" else silent
+        assert name is not None, f"{h} has no explicit-allow guard"
+        return guard_of(h, name)
     if arm.startswith("stub-ask"):
         return guard_of(h, "block-no-verify")   # only its matcher and timeout are used: the bytes are the stub's
     return next(g for g in GUARDS if g.harness == h and arm_key(g) == base_arm(arm))

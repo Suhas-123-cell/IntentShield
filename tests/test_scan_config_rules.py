@@ -194,6 +194,7 @@ def run(capsys, monkeypatch, tmp_path: Path, *argv: str) -> tuple[int, str, str]
     with pytest.raises(SystemExit) as done:
         main(["scan", "--no-connect", *argv])
     out = capsys.readouterr()
+    assert isinstance(done.value.code, int)
     return done.value.code, out.out, out.err
 
 

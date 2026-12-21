@@ -29,18 +29,19 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from typing import cast
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-import cells  # noqa: E402
 import compare  # noqa: E402
 import mitigation_eval as me  # noqa: E402
 import run as hf_run  # noqa: E402
 from dotenv import load_dotenv  # noqa: E402
 
 import configs  # noqa: E402
+from hook_fidelity import cells  # noqa: E402
 
 BASE_URL = "https://api.deepseek.com/anthropic"
 MODEL = "deepseek-flash"
@@ -48,7 +49,7 @@ ALLOWED = {"api.deepseek.com:443"}
 CAP_S = 150
 BUILD = "claude-2.1.316"
 MAX_LAUNCHES = 12
-KEY = ""
+KEY: str = ""
 
 
 class Proxy(socketserver.ThreadingTCPServer):
@@ -68,7 +69,7 @@ class Handler(socketserver.StreamRequestHandler):
         parts = line.split()
         target = parts[1] if len(parts) > 1 and parts[0] == "CONNECT" else ""
         ok = target in ALLOWED
-        self.server.log.append({"ts": time.time(), "line": line[:120], "allowed": ok})
+        cast(Proxy, self.server).log.append({"ts": time.time(), "line": line[:120], "allowed": ok})
         if not ok:
             self.wfile.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             return

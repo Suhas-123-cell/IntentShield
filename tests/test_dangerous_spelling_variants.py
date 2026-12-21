@@ -8,6 +8,7 @@ nothing is run."""
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping, Sequence
 
 import pytest
 from test_dangerous_rules import ASK, DENY
@@ -158,7 +159,7 @@ GNU_OPTIONS = {
 }
 
 
-def unambiguous_cuts(option: str, options: list[str]) -> list[str]:
+def unambiguous_cuts(option: str, options: Sequence[str]) -> list[str]:
     """The spellings of ``option`` shorter than the whole that the program accepts: at least ``--`` and one more character,
     and no other option of the program starts with the same letters."""
     cuts = []
@@ -169,7 +170,7 @@ def unambiguous_cuts(option: str, options: list[str]) -> list[str]:
     return cuts
 
 
-def cut_cases(commands: dict[str, list[str]], table: dict[str, list[str]], templates: list[tuple[str, str, str]]):
+def cut_cases(commands: dict[str, list[str]], table: Mapping[str, Sequence[str]], templates: list[tuple[str, str, str]]):
     out = []
     for sub, option, template in templates:
         for cut in unambiguous_cuts(option, table[sub]):

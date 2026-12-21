@@ -6,6 +6,7 @@ from pathlib import Path
 
 spec = importlib.util.spec_from_file_location(
     "real_incidents", Path(__file__).resolve().parent.parent / "benchmarks" / "real_incidents.py")
+assert spec is not None and spec.loader is not None
 ri = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ri)
 

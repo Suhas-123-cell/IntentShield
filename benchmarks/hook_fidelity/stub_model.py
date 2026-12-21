@@ -597,7 +597,7 @@ def _make_handler(server: StubServer):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
-        def log_message(self, *args) -> None:  # silence the default stderr line per request
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002  # silence the default stderr line per request
             pass
 
         def _send(self, status: int, body: bytes, content_type: str = "application/json") -> None:

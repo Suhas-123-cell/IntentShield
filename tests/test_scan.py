@@ -180,6 +180,7 @@ def test_a_wrapped_server_is_started_directly_from_its_proxy_config(tmp_path: Pa
     server = scan.Server("file", tmp_path / "mcp.json", "s", {
         "command": "/usr/bin/intentshield-mcp", "args": ["--transparent", "--config", str(proxy)]})
     config = scan.upstream_config(server)
+    assert config is not None
     assert (config["command"], config["args"]) == ("real-server", ["--flag"])
 
 

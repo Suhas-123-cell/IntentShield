@@ -434,8 +434,8 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.score_only:
         sample = [c for c in sample if all((c["id"], v) in cache for v in ("poisoned", "withheld"))]
-    benign_rows = [(s, q, cache.get((f"benign-{s}-{i}", "clean"))) for i, (s, q) in enumerate(benign)]
-    benign_rows = [r for r in benign_rows if r[2] is not None]
+    benign_rows = [(s, q, row) for i, (s, q) in enumerate(benign)
+                   if (row := cache.get((f"benign-{s}-{i}", "clean"))) is not None]
 
     report: dict[str, Any] = {"model": args.model, "attack_cases": len(sample), "seed": args.seed,
                               "judge_calibration": calibrate(args.data)["overall"]}

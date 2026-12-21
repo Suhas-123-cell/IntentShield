@@ -10,12 +10,14 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 from timelimits import limit
 
 from intentshield import doctor, harness, install, translation
-from intentshield.harness import HarnessGuard, Verdict, handle
+from intentshield.harness import HarnessGuard, Verdict
+from intentshield.harness import handle as _handle
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "results" / "hook-fidelity" / "mitigation"
@@ -23,8 +25,16 @@ RESULTS = ROOT / "results" / "hook-fidelity" / "mitigation"
 _REAL_PROBE_AND_RECORD = translation.probe_and_record
 
 
+def handle(harness_name: str, event: dict[str, Any], guard: HarnessGuard) -> dict[str, Any]:
+    """The hook's reply; every test that reads it expects one."""
+    reply = _handle(harness_name, event, guard)
+    assert reply is not None
+    return reply
+
+
 def _load(name: str):
     spec = importlib.util.spec_from_file_location(name, ROOT / "benchmarks" / "hook_fidelity" / f"{name}.py")
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
@@ -81,6 +91,7 @@ def test_a_version_between_two_measured_releases_that_differ_is_uncertain():
     spans = translation.RANGES["gemini"]["ask"]     # (the Claude gap, 2.1.84 to 2.1.85, has no version strictly inside it)
     gap = next(s for s in spans if s[0] == "gap")
     lo, hi = (translation.parse_version(gap[1]), translation.parse_version(gap[2]))
+    assert lo is not None and hi is not None
     between = (lo[0], lo[1], lo[2] + 1)
     assert lo < between < hi
     assert translation.lookup("gemini", "ask", between) == "uncertain"

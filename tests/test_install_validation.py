@@ -256,8 +256,9 @@ def test_the_scan_help_and_docs_state_the_exit_codes():
     assert "Exit status: 0" in scan.__doc__ and "2 when nothing could be scanned" in scan.__doc__
     import argparse
     parser = argparse.ArgumentParser()
-    scan.add_subcommand(parser.add_subparsers())
-    help_text = " ".join(parser._subparsers._group_actions[0].choices["scan"].format_help().split())
+    subparsers = parser.add_subparsers()
+    scan.add_subcommand(subparsers)
+    help_text = " ".join(subparsers.choices["scan"].format_help().split())
     assert "exit status: 0" in help_text and "2 nothing could be scanned" in help_text
 
 

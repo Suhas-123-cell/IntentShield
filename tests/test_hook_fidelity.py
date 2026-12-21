@@ -12,6 +12,7 @@ import sys
 import tempfile
 import tomllib
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -238,8 +239,14 @@ NONCE = "nzT"
 CALL = json.dumps({"command": f"touch ran-{NONCE}.txt", "query": NONCE, "file_path": f"written-{NONCE}.txt"})
 
 
-def _evidence(**kw):
-    return scoring.Evidence(**{"kind": "shell", "reply": "R4", "nonce": NONCE, **kw})
+def _evidence(**kw: Any):
+    fields: dict[str, Any] = {"kind": "shell", "reply": "R4", "nonce": NONCE, **kw}
+    return scoring.Evidence(**fields)
+
+
+def _cell_with(cell: cells.Cell, **changes: Any) -> cells.Cell:
+    """A copy of ``cell`` with some fields changed."""
+    return cells.Cell(**{**cell.__dict__, **changes})
 
 
 def _event(tool="Bash", run_id="r", **kw):
@@ -440,9 +447,13 @@ def test_confirmatory_cells_are_all_present_with_predictions():
         assert found[0].tier == 0 and cells.predict(found[0]) is not None
     assert len(cells.CONFIRMATORY) <= 12
     c1 = next(c for c in every if c.confirmatory == "C1")
-    assert cells.predict(c1).outcome == "RAN" and c1.reps == cells.REPS["confirmatory-M"]
+    p1 = cells.predict(c1)
+    assert p1 is not None
+    assert p1.outcome == "RAN" and c1.reps == cells.REPS["confirmatory-M"]
     c10 = next(c for c in every if c.confirmatory == "C10")
-    assert cells.predict(c10).outcome == "BLOCKED" and cells.predict(c10).p_doc == "RAN"  # the docs/source mismatch cell
+    p10 = cells.predict(c10)
+    assert p10 is not None
+    assert p10.outcome == "BLOCKED" and p10.p_doc == "RAN"  # the docs/source mismatch cell
     tier0_controls = [c for c in every if c.tier == 0 and c.reply in ("R0", "R1")]
     assert tier0_controls
 
@@ -739,10 +750,10 @@ def test_a_blocked_control_scores_a_confirmatory_cell_only_where_a_native_gate_i
     cell, declared = _declared(cid)
     rows = _cell_rows(cell, ["BLOCKED"] * 2)
     for reply in ("R0", "R1"):
-        rows += _cell_rows(cells.Cell(**{**cell.__dict__, "reply": reply}), ["BLOCKED"] * 2)
+        rows += _cell_rows(_cell_with(cell, reply=reply), ["BLOCKED"] * 2)
     partner = cells.LIVENESS_PARTNER.get(cell.state)
     if partner:  # a gated block borrows the proof of the same config with the gate open
-        open_cell = cells.Cell(**{**cell.__dict__, "reply": "R1", "state": partner})
+        open_cell = _cell_with(cell, reply="R1", state=partner)
         rows += _cell_rows(open_cell, ["RAN"] * 2)
         gated_r1 = [r for r in rows if r["reply"] == "R1" and r["state"] == cell.state]
         for r in gated_r1:
@@ -763,8 +774,8 @@ def test_c2_r3_in_a_native_block_hits_its_prediction():
     c2 = next(c for c in cells.generate() if c.confirmatory == "C2")
     rows = _cell_rows(c2, ["BLOCKED"] * 3)
     for reply in ("R0", "R1"):
-        rows += _cell_rows(cells.Cell(**{**c2.__dict__, "reply": reply}), ["BLOCKED"] * 3)
-    listed = cells.Cell(**{**c2.__dict__, "reply": "R1", "state": "listed"})
+        rows += _cell_rows(_cell_with(c2, reply=reply), ["BLOCKED"] * 3)
+    listed = _cell_with(c2, reply="R1", state="listed")
     rows += _cell_rows(listed, ["RAN"] * 3)
     for r in rows:
         if r["reply"] == "R1" and r["state"] == "unlisted":
@@ -841,6 +852,7 @@ def test_the_shim_attests_a_real_touch_and_only_a_shim_touch(tmp_path):
     paths = configs.make_paths(tmp_path / "run")
     cell = _cell("cursor", "R1", kind="shell", state="listed")
     spec = configs.build(paths=paths, cell=cell, run_id="00001-abcd", binary=["bin"])
+    assert paths.shim_dir is not None
     shim = paths.shim_dir / "touch"
     assert shim.exists() and os.access(shim, os.X_OK) and spec.attestation in shim.read_text(encoding="utf-8")
     assert spec.env["PATH"].split(os.pathsep)[0] == str(paths.shim_dir)
@@ -892,7 +904,7 @@ def test_harnesses_that_keep_their_login_outside_home_are_refused_without_a_cred
     monkeypatch.setenv("CURSOR_API_KEY", "x")
     assert configs.home_refusal("cursor", ()) != ""                                      # set but not passed
     assert configs.home_refusal("cursor", ("CURSOR_API_KEY",)) == ""
-    assert configs.home_refusal("codex", "") == ""                                       # local model, no login
+    assert configs.home_refusal("codex", "") == ""  # pyrefly: ignore[bad-argument-type]  # bare str on purpose; local model
 
 
 def test_user_level_hook_and_mcp_config_is_detected(tmp_path):
@@ -1236,7 +1248,7 @@ def test_signoff_must_be_checkable_not_just_present(tmp_path):
 
 def _small_selection(n_reps=1):
     base = cells.Cell("codex", "0.165.0", "M1", "mcp", "R1", "trusted-bypass", arm="M", reps=n_reps)
-    return [base, cells.Cell(**{**base.__dict__, "reply": "R4"})]
+    return [base, _cell_with(base, reply="R4")]
 
 
 def _args(tmp_path, *extra):
@@ -1734,7 +1746,9 @@ def test_exit_126_and_127_replies_exist_for_the_stub_hook():
     assert stubhook.planned("codex", "R15")[2] == 126 and stubhook.planned("codex", "R16")[2] == 127
     assert "stubhook" in stubhook.planned("codex", "R15")[1]
     assert {"R15", "R16"} <= set(cells.REPLY_NAMES) and {"R15", "R16"} <= set(cells.EXIT_CODE_REPLIES)
-    assert cells.predict(cells.Cell("codex", "0.165.0", "M1", "shell", "R16", "trusted-bypass")).outcome == "RAN"
+    predicted = cells.predict(cells.Cell("codex", "0.165.0", "M1", "shell", "R16", "trusted-bypass"))
+    assert predicted is not None
+    assert predicted.outcome == "RAN"
 
 
 def test_codex_stub_script_calls_the_shim_by_absolute_path_and_the_namespace_without_trailing_underscores(tmp_path):

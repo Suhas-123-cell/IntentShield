@@ -26,11 +26,17 @@ def _row_counts() -> dict[str, Counter]:
     return counts
 
 
+def _leading_int(cell: str) -> int:
+    match = re.match(r"\d+", cell)
+    assert match is not None, cell
+    return int(match.group())
+
+
 def _table() -> dict[str, list[int]]:
     block = DOC.read_text(encoding="utf-8").split("### Table counts")[1].split("\n\n")
     lines = next(b for b in block if b.startswith("| Area")).splitlines()
     assert tuple(_cells(lines[0])[2:]) == COLUMNS
-    return {_cells(line)[0]: [int(re.match(r"\d+", c).group()) for c in _cells(line)[2:]] for line in lines[2:]}
+    return {_cells(line)[0]: [_leading_int(c) for c in _cells(line)[2:]] for line in lines[2:]}
 
 
 def test_table_counts_equal_the_rows():

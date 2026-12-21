@@ -11,6 +11,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -60,7 +61,8 @@ def sse_events(payload: bytes) -> list[tuple[str | None, dict]]:
     for block in payload.decode().replace("\r\n", "\n").split("\n\n"):
         if not block.strip():
             continue
-        name, data = None, None
+        name: str | None = None
+        data: Any = None
         for line in block.split("\n"):
             if line.startswith("event: "):
                 name = line[len("event: "):]
@@ -382,6 +384,7 @@ def test_script_substitutes_nonce_everywhere_and_leaves_json_braces_alone():
     script = Script.from_obj({"nonce": "Z9", "call": {"name": "Bash", "args": {"command": "echo '{\"a\": 1}' > f-{nonce}",
                                                                               "list": ["{nonce}", 3]}}})
     call = script.call_for("anthropic")
+    assert call is not None
     assert call.args == {"command": "echo '{\"a\": 1}' > f-Z9", "list": ["Z9", 3]}
 
 
@@ -415,6 +418,7 @@ def test_command_line_serves_and_writes_the_port_file(tmp_path):
     port_file, log = tmp_path / "port", tmp_path / "requests.jsonl"
     proc = subprocess.Popen([sys.executable, "-I", str(STUB_FILE), "--script", str(script), "--log", str(log),
                              "--port-file", str(port_file)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    assert proc.stdout is not None
     try:
         banner = json.loads(proc.stdout.readline())
         assert banner["host"] == "127.0.0.1" and banner["url"] == f"http://127.0.0.1:{banner['port']}"
@@ -488,6 +492,7 @@ def test_command_line_default_issues_one_tool_call_only(tmp_path):
     log = tmp_path / "requests.jsonl"
     proc = subprocess.Popen([sys.executable, "-I", str(STUB_FILE), "--script", str(script), "--log", str(log)],
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    assert proc.stdout is not None
     try:
         port = json.loads(proc.stdout.readline())["port"]
         answers = []

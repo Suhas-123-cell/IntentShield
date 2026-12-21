@@ -2,9 +2,11 @@
 the stub-arm helpers of run.py and the sign-off file. No test launches a harness."""
 from __future__ import annotations
 
+import argparse
 import json
 import urllib.request
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -65,7 +67,7 @@ def test_selection_filters_and_unknown_lane():
     class Args:
         lane, max_tier, where, reps, harness, arm = "claude-core", 3, "mode=M1h,kind=resource|write,reply=R1", 1, "", ""
 
-    chosen = run.selection_from(Args)
+    chosen = run.selection_from(cast(argparse.Namespace, Args))  # a stand-in with the attributes read
     assert chosen and {c.mode for c in chosen} == {"M1h"} and {c.kind for c in chosen} == {"resource", "write"}
     assert {c.reps for c in chosen} == {1}
 

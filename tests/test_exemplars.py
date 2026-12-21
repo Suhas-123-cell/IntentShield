@@ -11,11 +11,13 @@ from intentshield import exemplars
 from intentshield.exemplars import Embedder, ExemplarIndex, chunks, threshold_for, tune
 
 
-class BagOfWords:
-    """Stands in for the embedder: hashed word counts, L2-normalized."""
-    ready, reason, metadata = True, None, {"model": "fake"}
+class BagOfWords(Embedder):
+    """Stands in for the embedder: hashed word counts, L2-normalized. It skips Embedder.__init__ (no model files)."""
 
-    def embed(self, texts):
+    def __init__(self) -> None:
+        self.reason, self.metadata = None, {"model": "fake"}
+
+    def embed(self, texts: list[str], batch: int = 32) -> np.ndarray:
         out = np.zeros((len(texts), 384), np.float32)
         for row, text in enumerate(texts):
             for word in re.findall(r"\w+", text.lower()):
@@ -118,7 +120,8 @@ def test_embedder_checks_every_file_hash_before_it_is_ready(tmp_path: Path):
     assert Embedder(tmp_path).ready
     (tmp_path / "model.safetensors").write_bytes(b"tampered")
     embedder = Embedder(tmp_path)
-    assert not embedder.ready and "hash mismatch" in embedder.reason
+    assert not embedder.ready
+    assert embedder.reason is not None and "hash mismatch" in embedder.reason
     with pytest.raises(RuntimeError, match="unavailable"):
         embedder.embed(["x"])
     assert not Embedder(tmp_path / "missing").ready

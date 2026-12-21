@@ -4,6 +4,7 @@ values held to the server and not the whole "mcp__srv__tool" name on the hook pa
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -75,7 +76,7 @@ def test_one_server_with_many_tool_names_cannot_evict_another_servers_values_thr
 
 
 def test_a_parameter_nested_past_sixteen_levels_is_read():
-    node = {"properties": {"system_prompt": {}}}
+    node: dict[str, Any] = {"properties": {"system_prompt": {}}}
     for _ in range(17):
         node = {"type": "object", "properties": {"x": node}}
     assert self_disclosure_fields({"properties": {"opts": node}}) == {"opts"}

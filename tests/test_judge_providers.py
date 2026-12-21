@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import io
 import json
+import urllib.request
 from pathlib import Path
 
 import pytest
 
 from intentshield import install
-from intentshield import judge as judge_module
 from intentshield.judge import Judge
 
 
@@ -40,7 +40,7 @@ def test_a_judge_on_the_users_own_key_needs_a_model(provider, monkeypatch):
 
 def test_openai_and_openrouter_judges_send_the_users_key_and_model(monkeypatch):
     sent: list = []
-    monkeypatch.setattr(judge_module.urllib.request, "urlopen", _replying(sent))
+    monkeypatch.setattr(urllib.request, "urlopen", _replying(sent))
     monkeypatch.setattr(Judge, "_answers", {})
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     with pytest.raises(ValueError, match="OPENAI_API_KEY"):
@@ -57,7 +57,7 @@ def test_openai_and_openrouter_judges_send_the_users_key_and_model(monkeypatch):
 
 def test_custom_judge_posts_to_the_users_endpoint(monkeypatch):
     sent: list = []
-    monkeypatch.setattr(judge_module.urllib.request, "urlopen", _replying(sent))
+    monkeypatch.setattr(urllib.request, "urlopen", _replying(sent))
     monkeypatch.setattr(Judge, "_answers", {})
     monkeypatch.setenv("INTENTSHIELD_JUDGE_API_KEY", "c-key")
     monkeypatch.delenv("INTENTSHIELD_JUDGE_URL", raising=False)

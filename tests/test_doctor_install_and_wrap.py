@@ -1,6 +1,7 @@
 """What `intentshield doctor`, `install`, `wrap` and `unwrap` say and do."""
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -236,7 +237,7 @@ def test_unwrap_says_what_is_missing_when_nothing_can_restore_the_entry(tmp_path
     with pytest.raises(ValueError, match="cannot restore demo .*proxy config .* missing.*Edit .* by hand"):
         install.unwrap(mcp)
     assert mcp.read_text(encoding="utf-8") == before
-    cli = type("Args", (), {"command": "unwrap", "config": mcp, "servers": None, "dry_run": False})
+    cli = argparse.Namespace(command="unwrap", config=mcp, servers=None, dry_run=False)
     assert install.run(cli) == 1
 
 
@@ -347,6 +348,7 @@ def test_a_custom_judge_url_only_in_the_installing_shell_is_stored_and_checked(t
                                                                               monkeypatch, capsys):
     monkeypatch.setenv("INTENTSHIELD_JUDGE_URL", "https://judge.example/v1/chat/completions")
     path = install.ensure_judge_key("custom:m", home, api_key="k-1")
+    assert path is not None
     text = path.read_text(encoding="utf-8")
     assert "INTENTSHIELD_JUDGE_URL=https://judge.example/v1/chat/completions" in text and "INTENTSHIELD_JUDGE_API_KEY=k-1" in text
     assert "INTENTSHIELD_JUDGE_URL is set in this shell only" in capsys.readouterr().out

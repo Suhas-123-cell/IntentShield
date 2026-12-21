@@ -145,6 +145,7 @@ def test_a_file_read_of_a_key_is_a_deny_even_in_a_flagged_session(tmp_path):
     g.flag("s")
     reply = handle("claude", {"hook_event_name": "PreToolUse", "session_id": "s", "tool_name": "Read",
                               "tool_input": {"file_path": "/Users/me/.ssh/id_rsa"}}, g)
+    assert reply is not None
     assert reply["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
@@ -271,6 +272,7 @@ def test_writing_a_hook_settings_file_or_the_state_asks_but_reading_it_does_not(
     for tool in ("Write", "Edit"):
         reply = handle("claude", {"hook_event_name": "PreToolUse", "session_id": "s", "tool_name": tool,
                                   "tool_input": {"file_path": path, "content": "{}", "new_string": "{}"}}, g)
+        assert reply is not None
         assert reply["hookSpecificOutput"]["permissionDecision"] == "ask"
 
 
@@ -329,5 +331,6 @@ def test_a_codex_patch_of_the_guards_state_asks(tmp_path):
     patch = "*** Begin Patch\n*** Update File: /Users/x/.intentshield/hooks.db\n@@\n-a\n+b\n*** End Patch"
     reply = handle("codex", {"hook_event_name": "PreToolUse", "session_id": "s", "tool_name": "apply_patch",
                              "tool_input": {"input": patch}}, g)
+    assert reply is not None
     assert reply["hookSpecificOutput"]["permissionDecision"] in ("ask", "deny")
     assert dangerous.path_risk("/Users/x/.intentshield/hooks.db")

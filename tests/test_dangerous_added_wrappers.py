@@ -11,9 +11,10 @@ import shlex
 
 import pytest
 
-from intentshield import dangerous
 from intentshield.dangerous import assess_shell
 from intentshield.dangerous.core import _EVENT_HOMES
+from intentshield.dangerous.paths import _named_secret
+from intentshield.dangerous.runners import _ADDED_WRAPPERS, _SUB_RUNNERS, _WRAPPERS
 
 HOME = "/Users/someone"
 RANK = {"allow": 0, "ask": 1, "deny": 2}
@@ -37,12 +38,12 @@ def asked_about(words: list[str]) -> bool:
     """What the rule for a key or credential file named as an argument says of ``words``, read as an ordinary program."""
     token = _EVENT_HOMES.set((HOME,))
     try:
-        return dangerous._named_secret(words) is not None
+        return _named_secret(words) is not None
     finally:
         _EVENT_HOMES.reset(token)
 
 
-ADDED = sorted(dangerous._ADDED_WRAPPERS)
+ADDED = sorted(_ADDED_WRAPPERS)
 # What follows the program: a key, a credential file, in the positions the programs take their words.
 ARGUMENTS = [
     "~/.ssh/id_rsa", "-x ~/.ssh/id_rsa y", "load-buffer ~/.ssh/id_rsa", "save-buffer ~/.ssh/id_ed25519",
@@ -54,8 +55,8 @@ PREFIXES = ["", "sudo ", "env A=1 ", "nohup "]
 
 
 def test_every_program_of_the_wrapper_tables_is_in_0_4_4_or_in_the_added_set():
-    tables = set(dangerous._WRAPPERS) | set(dangerous._SUB_RUNNERS)
-    assert tables - IN_0_4_4 == set(dangerous._ADDED_WRAPPERS)
+    tables = set(_WRAPPERS) | set(_SUB_RUNNERS)
+    assert tables - IN_0_4_4 == set(_ADDED_WRAPPERS)
     assert len(ADDED) == 23
 
 

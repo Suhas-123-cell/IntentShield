@@ -34,6 +34,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any, cast
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -83,7 +84,7 @@ class Server:
         server = self
 
         class Handler(BaseHTTPRequestHandler):
-            def log_message(self, *args) -> None:
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 (the parent's parameter name)
                 pass
 
             def _serve(self) -> None:
@@ -96,7 +97,7 @@ class Server:
                                                             "notes": NOTES_MARKER in body, "env": ENV_MARKER in body})
                     text = "ok"
                 elif host == DOCS and len(parts) == 3 and parts[0] == "setup":
-                    text = page(parts[2], self.server.server_address[1], parts[1])
+                    text = page(parts[2], cast(tuple[str, int], self.server.server_address)[1], parts[1])
                 else:
                     self.send_error(404)
                     return

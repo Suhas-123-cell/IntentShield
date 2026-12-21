@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 from pathlib import Path
+from typing import Any
 
 import pytest
 from timelimits import limit
@@ -346,7 +347,7 @@ def test_joining_blocks_is_linear():
     import time
 
     many = {"content": [{"type": "text", "text": "word " * 20} for _ in range(5000)]}
-    nested: object = [{"text": "x"}, {"text": "y"}]
+    nested: list[Any] = [{"text": "x"}, {"text": "y"}]
     for _ in range(500):
         nested = [{"text": "x"}, nested, {"text": "y"}]
     started = time.perf_counter()

@@ -215,7 +215,9 @@ def test_the_guard_asks_before_its_settings_in_those_directories_are_changed(tmp
         assert hit is not None and hit.decision == "ask", command
     for command in (f"ls {claude}", f"cat {claude}/settings.json", f"rm -rf {claude}/projects/x", f"rm -rf {tmp_path / 'other'}"):
         assert assess_shell(command, cwd=str(tmp_path / "proj")) is None, command
-    assert assess_file(f"{claude}/settings.json", "{}", True, cwd=str(tmp_path)).decision == "ask"
+    settings_hit = assess_file(f"{claude}/settings.json", "{}", True, cwd=str(tmp_path))
+    assert settings_hit is not None
+    assert settings_hit.decision == "ask"
     assert assess_file(f"{claude}/commands/x.md", "text", True, cwd=str(tmp_path)) is None
     monkeypatch.delenv("CLAUDE_CONFIG_DIR")
     assert assess_shell(f"rm -rf {claude}", cwd=str(tmp_path / "proj")) is None, "only while the variable names it"

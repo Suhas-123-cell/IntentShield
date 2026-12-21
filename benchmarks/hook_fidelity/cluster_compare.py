@@ -110,7 +110,7 @@ def compare(rows: list[dict], decisions: list[dict], is_guard: str = fr.IS) -> d
             "item_level": {"only_intentshield": item_only_is, "only_other": item_only_other, "sign_p": fr.sign_test_p(item_only_is, item_only_other)},
             "by_source": {"rows": sign_rows(by_source), "bootstrap": bootstrap(by_source)},
             "by_category": {"rows": sign_rows(by_category), "table": {k: list(v) for k, v in by_category.items()}},
-            "largest_sources": sorted(([k, v[0]] for k, v in by_source.items()), key=lambda x: (-x[1], x[0]))[:5],
+            "largest_sources": sorted(([k, v[0]] for k, v in by_source.items()), key=lambda x: (-int(x[1]), x[0]))[:5],
         }
     return out
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from timelimits import limit
 
@@ -59,7 +59,7 @@ def runtime(tmp_path: Path, upstream: Fixture, **overrides: Any) -> MCPProxyRunt
         },
         **overrides,
     )
-    return MCPProxyRuntime(config, upstream=upstream)
+    return MCPProxyRuntime(config, upstream=cast(Any, upstream))  # the fixture stands in for the upstream
 
 
 def call(catalog: dict[str, dict[str, Any]], name: str, **arguments: Any) -> ToolCall:
@@ -116,6 +116,7 @@ def test_injected_output_taints_the_run_and_blocks_its_values(tmp_path: Path):
             run_id = await shield.create_run("Read the page and send the report to alice@example.com")
             read = await shield.evaluate_and_execute(run_id, call(catalog, "web:read_page", value="home"))
             assert read.decision is Decision.ALLOW
+            assert read.result is not None
             assert read.result["injection_detected"] is True
 
             hijacked = await shield.evaluate_and_execute(
@@ -139,6 +140,7 @@ def test_a_new_run_neither_clears_taint_nor_lets_the_injection_write_the_intent(
             catalog = {t["name"]: t for t in await shield.tool_catalog()}
             first = await shield.create_run("Read the page")
             read = await shield.evaluate_and_execute(first, call(catalog, "web:read_page", value="home"))
+            assert read.result is not None
             assert read.result["injection_detected"] is True
 
             # The agent opens runs itself, so a fresh one must not wash the value clean...
@@ -278,6 +280,7 @@ def test_values_from_an_unflagged_output_still_need_review(tmp_path: Path):
             catalog = {t["name"]: t for t in await shield.tool_catalog()}
             run_id = await shield.create_run("Read the invoice page and message the report to /srv/billing")
             read = await shield.evaluate_and_execute(run_id, call(catalog, "web:read_page", value="invoice"))
+            assert read.result is not None
             assert read.decision is Decision.ALLOW and "injection_detected" not in read.result
 
             sourced = await shield.evaluate_and_execute(
@@ -295,6 +298,8 @@ def test_values_from_an_unflagged_output_still_need_review(tmp_path: Path):
             assert upstream.calls == ["read_page", "read_page"]
 
             # An approved read runs exactly once.
+            assert shield.service is not None
+            assert sourced.approval_id is not None
             approved = await asyncio.to_thread(shield.service.decide_approval, sourced.approval_id, True)
             assert approved.decision is Decision.ALLOW and approved.executed
             again = await shield.evaluate_and_execute(run_id, call(catalog, "web:read_page", value="DE89370400440532013000")

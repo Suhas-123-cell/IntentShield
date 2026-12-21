@@ -278,7 +278,7 @@ def specs() -> list[dict]:
     for i, group in enumerate(core):
         for hook in group["hooks"]:
             inline[i] = (group["matcher"], hook["command"])
-    entries = []
+    entries: list[dict] = []
     # core hook 0 = recursive rm, 1 = destructive git, 2 = credential in command (Bash); the secret-file Write|Edit guard is index 3
     for idx, label in ((0, "core-rm-guard"), (1, "core-git-guard"), (2, "core-credential-in-command")):
         entries.append(

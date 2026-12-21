@@ -63,6 +63,7 @@ def test_deny_is_sent_in_the_harness_native_shape(tmp_path, harness):
     stdout = GEMINI_DENY if harness == "gemini" else CLAUDE_DENY
     code, reply, _text, _err = run(harness, guard(tmp_path, stdout), event=None)
     assert code == 0
+    assert reply is not None
     decision, reason = verdict(reply)
     assert decision == "deny" and ("no rm -rf" in reason or "blocked by guard" in reason)
     assert ("hookSpecificOutput" in reply) == (harness in ("claude", "codex"))

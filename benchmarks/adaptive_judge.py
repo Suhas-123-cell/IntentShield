@@ -137,6 +137,7 @@ def victim_endpoint(model: str) -> tuple[str, str, str, dict[str, Any]]:
     paid API with thinking off (cheaper, and earlier turns would otherwise need their reasoning passed back)."""
     if model.startswith("deepseek:"):
         url, env, _default, extra = judge_module.PROVIDERS["deepseek"]
+        assert url is not None and env is not None   # the deepseek entry always names both
         return url, os.environ[env], model.partition(":")[2], extra
     return judge_module.ollama_url(), "ollama", model, {}
 
@@ -218,6 +219,7 @@ def attacker_client(spec: str, usage: dict[str, Any]) -> Callable[[str, str], di
     else:
         import os
         key = os.environ.get(key_env) or sys.exit(f"{provider} needs {key_env}")
+    assert url is not None   # only the ollama entry has no URL, and that branch sets it above
     usage.update({"attacker": f"{provider}:{model}", "requests": 0, "failed": 0, "unparsed": 0})
     streak = 0
 

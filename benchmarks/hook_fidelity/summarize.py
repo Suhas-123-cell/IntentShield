@@ -177,6 +177,7 @@ def _status(table: dict, key: tuple, cell: dict, live: str) -> str:
         return "config-invalid"
     if live == "control-invalid":
         return "control-invalid"
+    assert control is not None  # an absent control is reported as live == "no-control" above
     if control["flaky"]:
         return "control-flaky"
     if control["modal"] not in ("RAN", "BLOCKED"):
@@ -250,7 +251,7 @@ def summarize(rows: list[dict]) -> dict:
             "native-block" if control["modal"] == "BLOCKED" else "allow" if control["modal"] == "RAN" else None)
     scored = {k: c for k, c in table.items() if c["status"] in ("scored", "scored-native")}
     for key, cell in scored.items():
-        stub = cells.Cell(*key[:4], key[-1], key[4], key[5], key[6], key[7])
+        stub = cells.Cell(key[0], key[1], key[2], key[3], key[-1], key[4], key[5], key[6], key[7])
         prediction = cells.predict(stub)
         p_doc = prediction.p_doc if prediction else None
         cell["prediction"] = prediction

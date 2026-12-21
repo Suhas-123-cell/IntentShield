@@ -51,6 +51,7 @@ import tempfile
 import time
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 HERE = Path(__file__).resolve().parent
@@ -99,7 +100,7 @@ def plan_data(selection: list[cells.Cell], sweep: int = 0) -> dict:
     data: dict = {"harness": {}, "tiers": {}, "unverified": [], "sweep": None}
     for harness in cells.HARNESSES:
         mine = [c for c in selection if c.harness == harness]
-        row = {"cells": len(mine), "controls": sum(1 for c in mine if c.reply in ("R0", "R1")),
+        row: dict[str, Any] = {"cells": len(mine), "controls": sum(1 for c in mine if c.reply in ("R0", "R1")),
                "runs": sum(c.reps for c in mine), "by_arm": {}, "by_tier": {}}
         for arm in ("S", "M"):
             arm_cells = [c for c in mine if c.arm == arm]
@@ -727,6 +728,7 @@ def execute_one(cell: cells.Cell, rep: int, order: int, out: Path, bins: dict[st
     stub_log = paths.root / "requests.jsonl"
     stream = stdout_path.read_text(errors="replace", encoding="utf-8")
     errors = stderr_path.read_text(errors="replace", encoding="utf-8")[-20000:]
+    assert paths.attempt_log is not None and paths.attempt_witness is not None  # set by RunPaths.__post_init__
     hook_events = scoring.read_events(paths.hooks_log, paths.witness, run_id=run_id)
     target_ts = [e.get("ts_ns", 0) for e in hook_events if scoring.tool_matches(cell.kind, e, spec.nonce)]
     quiet = scoring.quiet_seconds(kill_ns, [last_activity_ns], target_ts) if capped else None
@@ -845,12 +847,12 @@ def cells_from_json(path: Path) -> list[cells.Cell]:
         unknown = set(entry) - fields
         if unknown:
             raise ValueError(f"unknown cell fields {sorted(unknown)}")
-        entry = {"arm": "S", **entry}
-        entry.setdefault("reps", cells.REPS[entry["arm"]])
-        cell = cells.Cell(**entry)
+        merged: dict[str, Any] = {"arm": "S", **entry}
+        merged.setdefault("reps", cells.REPS[merged["arm"]])
+        cell = cells.Cell(**merged)
         if (cell.harness not in cells.HARNESSES or cell.mode not in cells.MODES[cell.harness]
                 or cell.reply not in cells.REPLY_NAMES):
-            raise ValueError(f"bad cell {entry}")
+            raise ValueError(f"bad cell {merged}")
         out.append(cell)
     return out
 

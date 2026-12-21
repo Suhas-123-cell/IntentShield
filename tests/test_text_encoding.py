@@ -18,8 +18,10 @@ def _mode(call: ast.Call, position: int) -> object:
     for keyword in call.keywords:
         if keyword.arg == "mode" and isinstance(keyword.value, ast.Constant):
             return keyword.value.value
-    if len(call.args) > position and isinstance(call.args[position], ast.Constant):
-        return call.args[position].value
+    if len(call.args) > position:
+        arg = call.args[position]
+        if isinstance(arg, ast.Constant):
+            return arg.value
     return None
 
 

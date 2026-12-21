@@ -373,11 +373,13 @@ def test_the_ordinary_commands_with_those_words_stay_allowed_in_every_shape(comm
 
 def test_a_process_substitution_is_one_word_and_its_commands_are_stages_of_their_own():
     stages = parsing._stages("echo a | cat <(sort b | uniq) c | wc -l")
+    assert stages is not None
     assert [s.argv for s in stages] == [["echo", "a"], ["cat", parsing._FD_WORD, "c"], ["wc", "-l"], ["sort", "b"], ["uniq"]]
     assert [s.piped for s in stages] == [False, True, True, False, True]
     assert [f.argv for f in stages[1].fed] == [["uniq"]] and len({s.pipeline for s in stages}) == 2
     # one that is never closed is no syntax bash runs; the command it stood in is still read
-    assert [s.argv for s in parsing._stages("cat <(echo hi ~/.ssh/id_rsa")][0][0] == "cat"
+    unclosed = parsing._stages("cat <(echo hi ~/.ssh/id_rsa")
+    assert unclosed is not None and [s.argv for s in unclosed][0][0] == "cat"
 
 
 @pytest.mark.parametrize("text,expected", [
@@ -471,6 +473,7 @@ def test_the_inside_of_an_arithmetic_expansion_is_still_read_as_a_command():
 def test_a_text_of_open_substitutions_ends_at_the_stage_limit():
     notes: list[str] = []
     stages = parsing._stages("x<(" * 5000, notes)
+    assert stages is not None
     assert len(stages) <= parsing._MAX_STAGES + 1 and notes == [f"more than {parsing._MAX_STAGES} commands"]
     assert verdict("x<(" * 3000 + "rm -rf ~") in ("ask", "deny")
 
@@ -573,8 +576,10 @@ def test_a_file_tool_reading_the_allow_list_or_the_decision_log_is_asked_about_a
 
 
 def test_a_glob_over_a_credential_directory_is_called_files_and_the_directory_a_directory():
-    assert "files of a credential directory" in assess_shell("cat ~/.aws/cred*", cwd="/work/proj").reason
-    assert "a directory of credentials" in assess_shell("cat ~/.aws", cwd="/work/proj").reason
+    files, directory = assess_shell("cat ~/.aws/cred*", cwd="/work/proj"), assess_shell("cat ~/.aws", cwd="/work/proj")
+    assert files is not None and directory is not None
+    assert "files of a credential directory" in files.reason
+    assert "a directory of credentials" in directory.reason
 
 
 @pytest.mark.parametrize("levels", [16, 400])

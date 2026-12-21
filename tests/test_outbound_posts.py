@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import json
 import urllib.request
+from types import TracebackType
+from typing import Any
 
 import pytest
 
@@ -19,8 +21,13 @@ class _Reply(io.BytesIO):
     def __enter__(self) -> _Reply:
         return self
 
-    def __exit__(self, *exc) -> None:
+    def __exit__(self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None) -> None:
         self.close()
+
+
+def _json_body(request: urllib.request.Request) -> Any:
+    assert isinstance(request.data, bytes)
+    return json.loads(request.data)
 
 
 def _record(monkeypatch, reply: bytes = b'{"ok": true}') -> list[urllib.request.Request]:
@@ -48,7 +55,7 @@ def test_a_request_to_an_http_or_https_address_is_a_json_post(monkeypatch, url):
     with outbound.open_json_post(url, {"a": "é"}, {"Authorization": "Bearer k"}, 5) as response:
         assert json.load(response) == {"ok": True}
     request = sent[0]
-    assert request.get_method() == "POST" and json.loads(request.data) == {"a": "é"}
+    assert request.get_method() == "POST" and _json_body(request) == {"a": "é"}
     assert request.get_header("Content-type") == "application/json" and request.get_header("Authorization") == "Bearer k"
 
 
@@ -95,4 +102,4 @@ def test_the_local_model_of_rule_induction_takes_a_bad_host_as_no_answer(monkeyp
 def test_the_local_model_of_rule_induction_reads_its_json_answer(monkeypatch):
     sent = _record(monkeypatch, json.dumps({"response": json.dumps({"patterns": ["a"]})}).encode())
     assert signatures.ollama(host="http://127.0.0.1:11434")("prompt") == {"patterns": ["a"]}
-    assert sent[0].full_url == "http://127.0.0.1:11434/api/generate" and json.loads(sent[0].data)["stream"] is False
+    assert sent[0].full_url == "http://127.0.0.1:11434/api/generate" and _json_body(sent[0])["stream"] is False

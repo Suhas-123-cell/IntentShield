@@ -7,6 +7,7 @@ import json
 import sqlite3
 import sys
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -128,7 +129,9 @@ def test_doctor_help_states_its_exit_status():
 
     parser = argparse.ArgumentParser()
     doctor.add_subcommand(parser.add_subparsers())
-    text = " ".join(parser._subparsers._group_actions[0].choices["doctor"].format_help().split())
+    assert parser._subparsers is not None
+    subparsers = cast("argparse._SubParsersAction[argparse.ArgumentParser]", parser._subparsers._group_actions[0])
+    text = " ".join(subparsers.choices["doctor"].format_help().split())
     assert "Exit status: 0" in text and "1 when any check printed FAIL" in text
 
 

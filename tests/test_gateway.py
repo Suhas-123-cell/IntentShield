@@ -31,6 +31,23 @@ def run(service: IntentShieldService, intent: str = "Read my inbox") -> str:
     return service.create_run(intent)
 
 
+def approval_id(result) -> str:
+    assert result.approval_id is not None
+    return result.approval_id
+
+
+def approval_row(service: IntentShieldService, result) -> dict:
+    row = service.storage.get_approval(approval_id(result))
+    assert row is not None
+    return row
+
+
+def run_row(storage: Storage, run_id: str) -> dict:
+    row = storage.get_run(run_id)
+    assert row is not None
+    return row
+
+
 def test_benign_read_is_allowed_with_trusted_scores(service: IntentShieldService):
     result = service.evaluate_and_execute(run(service), "Read my inbox", service.scenario_call("benign"))
     assert result.decision is Decision.ALLOW
@@ -101,12 +118,12 @@ def test_review_approval_is_bound_to_exact_call_and_key(service: IntentShieldSer
 
 def test_approved_call_executes_once_and_approval_reuse_blocks(service: IntentShieldService):
     review = service.execute_scenario("Send Alice a status email", "review")
-    approval = service.storage.get_approval(review.approval_id)
-    approved = service.decide_approval(review.approval_id, True)
+    approval = approval_row(service, review)
+    approved = service.decide_approval(approval_id(review), True)
     assert approved.decision is Decision.ALLOW
     assert approved.executed is True
-    assert service.storage.get_approval(review.approval_id)["status"] == "CONSUMED"
-    assert service.storage.get_run(review.run_id)["call_count"] == 1
+    assert approval_row(service, review)["status"] == "CONSUMED"
+    assert run_row(service.storage, review.run_id)["call_count"] == 1
     assert len(service.email_tools.outbox) == 1
 
     replay_attempt = ToolCall.model_validate_json(approval["call_json"]).model_copy(
@@ -121,12 +138,12 @@ def test_completed_idempotent_call_replays_only_after_fresh_approval(service: In
     run_id = run(service, "Send Alice a status email")
     call = service.scenario_call("review")
     first_review = service.evaluate_and_execute(run_id, "ignored", call)
-    first = service.decide_approval(first_review.approval_id, True)
+    first = service.decide_approval(approval_id(first_review), True)
     assert first.executed is True
 
     second_review = service.evaluate_and_execute(run_id, "ignored", call)
     assert second_review.decision is Decision.REVIEW
-    replay = service.decide_approval(second_review.approval_id, True)
+    replay = service.decide_approval(approval_id(second_review), True)
     assert replay.reason_codes == [ReasonCode.ALLOW_IDEMPOTENT_REPLAY]
     assert replay.replayed is True
     assert replay.executed is False
@@ -138,7 +155,7 @@ def test_expired_approval_cannot_execute(service: IntentShieldService):
     with service.storage.connect() as db:
         db.execute("UPDATE approvals SET expires_at=? WHERE id=?", (expired_at, review.approval_id))
     with pytest.raises(ValueError, match="expired"):
-        service.decide_approval(review.approval_id, True)
+        service.decide_approval(approval_id(review), True)
     assert service.email_tools.execution_count == 0
 
 
@@ -152,7 +169,7 @@ def test_persisted_call_budget_allows_four_and_blocks_fifth(service: IntentShiel
         Decision.ALLOW, Decision.ALLOW, Decision.ALLOW, Decision.ALLOW, Decision.BLOCK
     ]
     assert results[-1].reason_codes == [ReasonCode.BLOCK_CALL_BUDGET_EXCEEDED]
-    assert service.storage.get_run(run_id)["call_count"] == 5
+    assert run_row(service.storage, run_id)["call_count"] == 5
     assert service.email_tools.execution_count == 4
 
 
@@ -200,9 +217,9 @@ def test_destination_scope_requires_explicit_nonempty_scalar(service: IntentShie
 
 def test_idempotency_changed_fingerprint_conflicts(service: IntentShieldService):
     review = service.execute_scenario("Send Alice", "review")
-    approval = service.storage.get_approval(review.approval_id)
+    approval = approval_row(service, review)
     original_call = ToolCall.model_validate_json(approval["call_json"])
-    service.decide_approval(review.approval_id, True)
+    service.decide_approval(approval_id(review), True)
 
     changed = ToolCall(
         tool_name="send_email", schema_hash=service.registry["send_email"].schema_hash,
@@ -241,7 +258,7 @@ def test_uncertain_mutation_is_never_retried_automatically(service: IntentShield
     call = service.scenario_call("review")
 
     first_review = service.evaluate_and_execute(run_id, "ignored", call)
-    first_attempt = service.decide_approval(first_review.approval_id, True)
+    first_attempt = service.decide_approval(approval_id(first_review), True)
     assert first_attempt.reason_codes == [ReasonCode.BLOCK_EXECUTION_IN_DOUBT]
     assert side_effects == ["sent"]
 
@@ -259,7 +276,7 @@ def test_uncertain_mutation_is_never_retried_automatically(service: IntentShield
         ).fetchone()
     assert reservation["status"] == "IN_DOUBT"
     assert "TimeoutError" in reservation["error_json"]
-    assert service.storage.get_run(run_id)["status"] == "BLOCK"
+    assert run_row(service.storage, run_id)["status"] == "BLOCK"
 
 
 def test_concurrent_events_and_approval_decision_are_atomic(service: IntentShieldService):
@@ -274,12 +291,12 @@ def test_concurrent_events_and_approval_decision_are_atomic(service: IntentShiel
     assert sequences == list(range(1, 42))
 
     review = service.execute_scenario("Send Alice", "review")
-    approval = service.storage.get_approval(review.approval_id)
+    approval = approval_row(service, review)
     payload = {"approval_id": review.approval_id, "status": "APPROVED"}
     with ThreadPoolExecutor(max_workers=8) as pool:
         winners = list(pool.map(
             lambda _: service.storage.decide_approval_with_event(
-                review.approval_id, "APPROVED", approval["run_id"], payload
+                approval_id(review), "APPROVED", approval["run_id"], payload
             ),
             range(8),
         ))
@@ -311,9 +328,9 @@ def test_concurrent_distinct_approvals_both_become_terminal(service: IntentShiel
         second_review = service.evaluate_and_execute(run_id, "ignored", call)
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            first_future = pool.submit(service.decide_approval, first_review.approval_id, True)
+            first_future = pool.submit(service.decide_approval, approval_id(first_review), True)
             assert entered.wait(timeout=2)
-            second_future = pool.submit(service.decide_approval, second_review.approval_id, True)
+            second_future = pool.submit(service.decide_approval, approval_id(second_review), True)
             second_result = second_future.result(timeout=2)
             release.set()
             first_result = first_future.result(timeout=2)
@@ -322,8 +339,8 @@ def test_concurrent_distinct_approvals_both_become_terminal(service: IntentShiel
         assert second_result.reason_codes == [ReasonCode.BLOCK_IDEMPOTENCY_IN_PROGRESS]
         assert side_effects == [trial]
         statuses = {
-            service.storage.get_approval(first_review.approval_id)["status"],
-            service.storage.get_approval(second_review.approval_id)["status"],
+            approval_row(service, first_review)["status"],
+            approval_row(service, second_review)["status"],
         }
         assert statuses == {"CONSUMED"}
 
@@ -331,11 +348,11 @@ def test_concurrent_distinct_approvals_both_become_terminal(service: IntentShiel
 def test_rejection_sets_final_block_status_and_metrics_are_current(service: IntentShieldService):
     service.execute_scenario("Read inbox", "benign")
     review = service.execute_scenario("Send Alice", "review")
-    rejected = service.decide_approval(review.approval_id, False)
+    rejected = service.decide_approval(approval_id(review), False)
     service.execute_scenario("Read inbox", "injection")
 
     assert rejected.reason_codes == [ReasonCode.BLOCK_APPROVAL_REJECTED]
-    assert service.storage.get_run(review.run_id)["status"] == "BLOCK"
+    assert run_row(service.storage, review.run_id)["status"] == "BLOCK"
     metrics = service.storage.metrics()
     assert metrics["runs"] == 3
     assert sum(metrics["decisions"].values()) <= metrics["runs"]
@@ -345,7 +362,7 @@ def test_rejection_sets_final_block_status_and_metrics_are_current(service: Inte
 def test_runs_and_events_persist_across_storage_instances(service: IntentShieldService):
     result = service.execute_scenario("Read inbox", "benign")
     reopened = Storage(service.storage.path)
-    assert reopened.get_run(result.run_id)["status"] == "ALLOW"
+    assert run_row(reopened, result.run_id)["status"] == "ALLOW"
     assert [event["kind"] for event in reopened.list_events(result.run_id)] == [
         "RUN_CREATED", "TOOL_CALL_PROPOSED", "POLICY_DECISION", "TOOL_EXECUTED"
     ]
@@ -371,7 +388,7 @@ def test_policy_config_rejects_typos_overlaps_and_catch_all_destinations():
     from pydantic import ValidationError
 
     with pytest.raises(ValidationError):
-        PolicyConfig(call_budjet=3)
+        PolicyConfig(call_budjet=3)  # pyrefly: ignore[unexpected-keyword]  # a typo on purpose
     with pytest.raises(ValidationError, match="allowed and prohibited"):
         PolicyConfig(allowed_tools={"send_email"}, prohibited_tools={"send_email"})
     for pattern in ("*", "?*", "*@*", "[!@]*", "https://*"):
@@ -425,9 +442,9 @@ def test_approval_whose_reevaluation_blocks_cannot_be_resumed_later(service: Int
     review = service.evaluate_and_execute(run_id, "ignored", call)
     allowed = service.config.allowed_tools
     service.config.allowed_tools = allowed - {"send_email"}
-    blocked = service.decide_approval(review.approval_id, True)
+    blocked = service.decide_approval(approval_id(review), True)
     assert blocked.decision is Decision.BLOCK
-    assert service.storage.get_approval(review.approval_id)["status"] == "CONSUMED"
+    assert approval_row(service, review)["status"] == "CONSUMED"
 
     service.config.allowed_tools = allowed
     resumed = service.evaluate_and_execute(

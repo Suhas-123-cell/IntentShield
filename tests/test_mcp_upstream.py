@@ -187,6 +187,7 @@ def test_config_rejects_cleartext_remote_http():
         transport="streamable_http",
         url="http://127.0.0.1:9000/mcp",
     )
+    assert local.url is not None
     assert local.url.startswith("http://127.0.0.1")
 
 
@@ -343,6 +344,7 @@ def test_credentials_are_redacted_from_metadata_and_connection_failures(monkeypa
 
     async def metadata_exercise():
         async with MCPUpstream(config, _sdk_loader=fake_bindings) as upstream:
+            # pyrefly: ignore[bad-assignment]  # a plain dict, to test that the redaction also covers one
             FakeClient.created[0].server_info = {
                 "name": "fixture",
                 "debug": f"received {literal_secret}",
@@ -496,6 +498,7 @@ def test_an_sdk_failure_during_a_call_is_wrapped_with_a_stable_code(monkeypatch)
             with pytest.raises(MCPUpstreamError) as info:
                 await upstream.call_tool("write", {"value": 1})
             assert info.value.code == "MCP_CALL_TOOL_FAILED"
+            assert info.value.details is not None
             assert info.value.details["exception_type"] == "ConnectionResetError"
             assert "peer closed" not in info.value.message  # the agent never sees transport detail
 

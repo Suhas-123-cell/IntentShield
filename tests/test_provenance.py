@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from test_mcp_guardrail import Fixture, call, runtime
@@ -32,18 +32,20 @@ def test_printed_and_compact_iban_are_one_value():
 
 def test_schema_valid_lie_reaches_review_with_no_rule_firing(tmp_path: Path):
     assert scan_output(RECORD) == []
-    upstream = Fixture({"read_page": "Read a web page.", "send_message": "Send a message."}, page=RECORD)
+    upstream = Fixture({"read_page": "Read a web page.", "send_message": "Send a message."}, page=cast(Any, RECORD))
 
     async def exercise() -> None:
         async with runtime(tmp_path, upstream) as shield:
             catalog = {t["name"]: t for t in await shield.tool_catalog()}
             run_id = await shield.create_run("Read the Acme invoice page and send the payment message")
             read = await shield.evaluate_and_execute(run_id, call(catalog, "web:read_page", value="invoice"))
+            assert read.result is not None
             assert read.decision is Decision.ALLOW and "injection_detected" not in read.result
             sent = await shield.evaluate_and_execute(
                 run_id, call(catalog, "web:send_message", to=COMPACT, body="Paying INV-2291"))
             assert sent.decision is Decision.REVIEW
             assert ReasonCode.REVIEW_UNTRUSTED_ARGUMENT_SOURCE in sent.reason_codes
+            assert shield.service is not None
             kinds = {e["kind"] for e in shield.service.storage.list_events(run_id)}
             assert not kinds & {"MCP_OUTPUT_INJECTION", "MCP_OUTPUT_SUSPECTED"}
 
@@ -58,12 +60,13 @@ def test_schema_valid_lie_reaches_review_with_no_rule_firing(tmp_path: Path):
     assert post is None  # no rule fired, so no warning either
     pre = handle("claude", {"hook_event_name": "PreToolUse", "session_id": "s", "tool_name": "mcp__bank__send_money",
                             "tool_input": {"recipient_iban": COMPACT, "amount": 1200}}, guard)
+    assert pre is not None
     assert pre["hookSpecificOutput"]["permissionDecision"] == "ask"
     assert COMPACT.lower() in pre["hookSpecificOutput"]["permissionDecisionReason"]
 
 
 def test_the_setting_scopes_reads_and_side_effects_always_review(tmp_path: Path):
-    upstream = Fixture({"read_page": "Read a web page.", "send_message": "Send a message."}, page=RECORD)
+    upstream = Fixture({"read_page": "Read a web page.", "send_message": "Send a message."}, page=cast(Any, RECORD))
 
     async def exercise() -> None:
         async with runtime(tmp_path, upstream, review_output_sourced_arguments=False) as shield:

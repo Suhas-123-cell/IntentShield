@@ -66,7 +66,9 @@ def file_reply(tmp_path: Path, tool: str, path: str, mode: str) -> tuple[str, st
 
 @pytest.mark.parametrize("limit", sorted(LIMITS))
 def test_a_limit_asks_by_default_and_under_review_always(tmp_path, limit):
-    assert assess_shell(LIMITS[limit]).limit
+    limited = assess_shell(LIMITS[limit])
+    assert limited is not None
+    assert limited.limit
     for mode in ("tainted", "always"):
         assert shell_reply(tmp_path, LIMITS[limit], mode)[0] == "ask", mode
 
@@ -115,8 +117,11 @@ def test_a_path_that_is_too_long_in_an_mcp_argument_is_refused_under_review_neve
 
 
 def test_assess_file_marks_the_limit(tmp_path):
-    assert assess_file(LONG_PATH).limit
-    assert assess_file(LONG_PATH, "x", write=True).limit
+    plain, written = assess_file(LONG_PATH), assess_file(LONG_PATH, "x", write=True)
+    assert plain is not None
+    assert written is not None
+    assert plain.limit
+    assert written.limit
     assert not assess_file("/tmp/proj/notes.txt", "x", write=True)
 
 

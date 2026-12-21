@@ -4,13 +4,14 @@ import asyncio
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 from intentshield import mcp_verify
 from intentshield.mcp_verify import main, verify_mcp
 
 
 def _write_config(tmp_path: Path, **overrides: object) -> Path:
-    config: dict[str, object] = {
+    config: dict[str, Any] = {
         "upstream": {
             "server_id": "demo",
             "transport": "stdio",
@@ -204,7 +205,7 @@ def test_demo_flag_needs_no_config_file_or_path(monkeypatch, capsys):
     """``--demo`` writes a config that launches the bundled server with this interpreter, and removes it afterwards."""
     from intentshield import mcp_verify
 
-    seen: dict[str, object] = {}
+    seen: dict[str, Any] = {}
     real = mcp_verify.demo_config
 
     def spy(directory: Path) -> Path:

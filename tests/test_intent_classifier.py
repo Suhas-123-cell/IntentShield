@@ -100,6 +100,7 @@ def test_missing_artifact_fails_closed_without_importing_ml_dependencies(tmp_pat
     assert prediction.confidence == 0.0
     assert prediction.available is False
     assert prediction.fail_closed is True
+    assert prediction.reason is not None
     assert "metadata is missing" in prediction.reason
 
 
@@ -130,6 +131,7 @@ def test_low_confidence_prediction_abstains(tmp_path: Path):
     assert prediction.confidence == 0.4
     assert prediction.available is True
     assert prediction.fail_closed is True
+    assert prediction.reason is not None
     assert "abstention" in prediction.reason
 
 
@@ -146,6 +148,7 @@ def test_tampered_artifact_is_degraded_and_never_loaded(tmp_path: Path):
     assert prediction.label is IntentClass.UNKNOWN
     assert prediction.available is False
     assert prediction.confidence == 0.0
+    assert prediction.reason is not None
     assert "hash mismatch" in prediction.reason
 
 
@@ -158,7 +161,8 @@ def test_unqualified_checkpoint_is_not_available(tmp_path: Path):
 
     classifier = DebertaIntentClassifier(tmp_path, loader=lambda _path: pytest.fail("must not load"))
     assert classifier.status().ready is False
-    assert "release gates" in classifier.predict("Read inbox").reason
+    reason = classifier.predict("Read inbox").reason
+    assert reason is not None and "release gates" in reason
 
 
 def test_grounding_adapter_compares_against_trusted_tool_family(tmp_path: Path):

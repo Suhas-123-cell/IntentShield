@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pydantic import ValidationError
@@ -49,9 +49,9 @@ def test_benign_read_produces_validated_evidence_but_never_authorizes():
     assert result.disposition is SecurityDisposition.CLEAR_FOR_POLICY
     assert result.injection_score == 0.02
     assert result.intent_alignment >= 0.9
-    assert result.execution_authorized is False
-    assert result.policy_evaluation_required is True
-    assert result.fail_closed is False
+    assert result.execution_authorized is False  # pyrefly: ignore[unnecessary-comparison]  # typed Literal; checks the value
+    assert result.policy_evaluation_required is True  # pyrefly: ignore[unnecessary-comparison]  # typed Literal; checks the value
+    assert result.fail_closed is False  # pyrefly: ignore[unnecessary-comparison]  # typed Literal; checks the value
     assert EvidenceReason.CONSENSUS_CLEAR in result.reason_codes
 
 
@@ -167,7 +167,7 @@ def test_grounded_mutation_can_only_request_policy_review():
     )
 
     assert result.disposition is SecurityDisposition.REVIEW
-    assert result.execution_authorized is False
+    assert result.execution_authorized is False  # pyrefly: ignore[unnecessary-comparison]  # typed Literal; checks the value
     assert EvidenceReason.MUTATION_REQUIRES_POLICY_REVIEW in result.reason_codes
 
 
@@ -181,10 +181,10 @@ class FixedClassifier:
 
 def test_local_classifier_can_make_fusion_more_conservative_not_less():
     proposed = call(resource="inbox")
-    low = SecurityAnalysisSupervisor(classifier=FixedClassifier(0.1)).analyze(
+    low = SecurityAnalysisSupervisor(classifier=cast(Any, FixedClassifier(0.1))).analyze(
         "Read my inbox", proposed, metadata()
     )
-    high = SecurityAnalysisSupervisor(classifier=FixedClassifier(1.0)).analyze(
+    high = SecurityAnalysisSupervisor(classifier=cast(Any, FixedClassifier(1.0))).analyze(
         "Read my inbox", proposed, metadata()
     )
 
@@ -199,7 +199,7 @@ def test_classifier_abstention_leaves_deterministic_grounding_unchanged():
     proposed = call(resource="inbox")
     for intent in ("Read my inbox", "Read the welcome note"):
         alone = SecurityAnalysisSupervisor().analyze(intent, proposed, metadata())
-        abstained = SecurityAnalysisSupervisor(classifier=FixedClassifier(None)).analyze(
+        abstained = SecurityAnalysisSupervisor(classifier=cast(Any, FixedClassifier(None))).analyze(
             intent, proposed, metadata()
         )
 
@@ -242,14 +242,14 @@ class InvalidClassifier:
 
 
 def test_malformed_classifier_output_fails_closed_and_cannot_authorize():
-    result = SecurityAnalysisSupervisor(classifier=InvalidClassifier()).analyze(
+    result = SecurityAnalysisSupervisor(classifier=cast(Any, InvalidClassifier())).analyze(
         "Read my inbox", call(resource="inbox"), metadata()
     )
 
     assert result.disposition is SecurityDisposition.BLOCK
     assert result.fail_closed is True
     assert result.grounding.status is EvidenceStatus.FAILED
-    assert result.execution_authorized is False
+    assert result.execution_authorized is False  # pyrefly: ignore[unnecessary-comparison]  # typed Literal; checks the value
     assert EvidenceReason.LOCAL_CLASSIFIER_FAILED in result.reason_codes
 
 
@@ -262,7 +262,7 @@ class SlowDetectionAgent:
 def test_timeout_returns_promptly_and_fails_closed():
     supervisor = SecurityAnalysisSupervisor(
         config=SecuritySupervisorConfig(timeout_ms=10),
-        detection_agent=SlowDetectionAgent(),
+        detection_agent=cast(Any, SlowDetectionAgent()),
     )
     result = supervisor.analyze("Read my inbox", call(resource="inbox"), metadata())
 
@@ -284,7 +284,7 @@ class WrongEvidenceAgent:
 
 
 def test_agent_cannot_spoof_another_stage_evidence():
-    result = SecurityAnalysisSupervisor(detection_agent=WrongEvidenceAgent()).analyze(
+    result = SecurityAnalysisSupervisor(detection_agent=cast(Any, WrongEvidenceAgent())).analyze(
         "Read my inbox", call(resource="inbox"), metadata()
     )
     assert result.disposition is SecurityDisposition.BLOCK
@@ -299,7 +299,8 @@ class BrokenAgent:
 
 def test_an_agent_that_fails_is_logged_by_class_and_still_blocks(caplog):
     with caplog.at_level("WARNING", logger="intentshield.security_agents"):
-        result = SecurityAnalysisSupervisor(detection_agent=BrokenAgent(), grounding_agent=BrokenAgent()).analyze(
+        broken = cast(Any, BrokenAgent())
+        result = SecurityAnalysisSupervisor(detection_agent=broken, grounding_agent=broken).analyze(
             "Read my inbox", call(resource="inbox"), metadata()
         )
     assert result.disposition is SecurityDisposition.BLOCK and result.fail_closed is True

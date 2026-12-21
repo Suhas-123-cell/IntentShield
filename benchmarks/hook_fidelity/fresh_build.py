@@ -610,7 +610,7 @@ def defining_strings(item: dict) -> list[str]:
     return []
 
 
-def load_r8_detect_strings() -> set[str]:
+def load_r8_detect_strings() -> tuple[set[str], str]:
     strs: set[str] = set()
     rows = [json.loads(l) for l in (R8_DETECT / "fixtures.jsonl").read_text(encoding="utf-8").splitlines()]
     for r in rows:

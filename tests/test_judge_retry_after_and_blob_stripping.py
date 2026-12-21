@@ -5,6 +5,7 @@ from __future__ import annotations
 import email.message
 import io
 import urllib.error
+import urllib.request
 
 import pytest
 from timelimits import limit
@@ -22,7 +23,7 @@ def test_a_malformed_retry_after_is_no_opinion_not_a_crash(monkeypatch, retry_af
         headers["retry-after"] = retry_after
         raise urllib.error.HTTPError("http://judge.example/x", 429, "slow", headers, io.BytesIO(b"slow down"))
 
-    monkeypatch.setattr(judge_module.urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
     monkeypatch.setattr(judge_module.time, "sleep", sleeps.append)
     content, error = judge_module.post_chat("http://judge.example/x", "k", {}, 2.0, 1)
     assert content is None and error.startswith("HTTP 429")
