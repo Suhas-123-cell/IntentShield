@@ -171,7 +171,7 @@ The log is `decisions.db` next to `hooks.db`, readable by you only. It keeps the
 was held or let through by your allow list, cut to 200 characters; the reason (up to 600) can quote a value of the call, such as an address or a URL. In both,
 recognised credentials and a value given to a password, secret, token or key (after `=`, `:`, a flag or a name with `_`) are masked; a secret after a plain word (`token abc`) is kept as typed. A row is kept
 for 30 days and the file holds at most 50,000 rows. There is no switch to turn the log off; delete it with `rm -f ~/.intentshield/decisions.db*`. Writing a row never changes an answer: a file that cannot be written is
-said on stderr, and a damaged one is moved aside. With `--builtin-tools` the agent is asked before it reads the log.
+said on stderr, and a damaged one is moved aside. With `--builtin-tools` the agent is asked before it reads the log by name ([not by its directory or a glob](rules.md#known-limits)).
 
 ### Point the model at the right tool
 
@@ -197,7 +197,9 @@ server can still word its descriptions to be ranked first; the 300-character cap
 
 ## When the guard blocks or asks about something legitimate
 
-**A shell command or a file that a `--builtin-tools` rule asked about.** [`intentshield log`](#log-only-mode-and-the-decision-log) lists what was held and why. Add the command or file to your allow list: `intentshield allow command 'git push --force-with-lease origin *'`, `intentshield allow read .env` or `intentshield allow write '.github/workflows/*.yml'` (`intentshield allow list` and `remove N` manage it). An entry never lets a refused call run, and it is not used after a tool output tried to instruct the agent ([what an entry covers](rules.md#the-allow-list)). To see what the shell rules say about a command without a hook, run `intentshield check 'terraform destroy'` (`--infra-rules`, `--cwd DIR`, `--json`): it prints allow, ask or deny and why, runs nothing, and exits 0, 1 or 2.
+**A shell command or a file that a `--builtin-tools` rule asked about.** [`intentshield log`](#log-only-mode-and-the-decision-log) lists what was held and why. Add the command or file to your allow list: `intentshield allow command 'git push --force-with-lease origin *'`, `intentshield allow read .env` or `intentshield allow write '.github/workflows/*.yml'` (`intentshield allow list` and `remove N` manage it). An entry never lets a refused call run, and it is not used after a tool output tried to instruct the agent ([what an entry covers](rules.md#the-allow-list)).
+
+To see what the shell rules say about a command without a hook, run `intentshield check 'terraform destroy'`: it follows your install (`--builtin-tools`, `--infra-rules`, `--db` and your allow list) and says which one it used, prints allow, ask or deny and why, and runs nothing. `--infra-rules` or `--no-infra-rules` overrides the install, `--cwd DIR` sets the directory, `--json` prints one object. It exits 0 allow, 1 ask, 2 deny, 64 a usage error.
 
 **One that a rule refused.** Run it yourself in a terminal, outside the agent. Typing the command in your prompt turns a deny into an ask, which is a refusal on a harness that cannot show one. `--review never` at install removes every ask, not one (the denies stay, and a command too long or too odd to read is refused). To drop the rules, install again without `--builtin-tools`.
 
@@ -434,8 +436,8 @@ lists its tools without calling any, and checks them offline: poisoned descripti
 parameters, shadowed names, credentials written into a config, and tools that changed since the last scan. It exits 0 when no
 error-level finding remains (also when no MCP config is found), 1 when one does, and 2 when a named file is missing or unreadable
 or no server could be started or read. An entry that is not an object, or has no `command` or `url`, is listed as
-`not scanned: malformed entry` with the reason. The full description and exit codes are in
-[layers.md](layers.md#scan-the-mcp-servers-you-already-use).
+`not scanned: malformed entry` with the reason. The full description, what each finding means and what to do about it, and the exit codes are in
+[layers.md](layers.md#what-a-scan-finding-means).
 
 ## Upgrading and removing IntentShield
 

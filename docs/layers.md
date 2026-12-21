@@ -1,5 +1,7 @@
 # Layers, install details and configuration
 
+> Describes main; the PyPI release 0.4.6 differs: see [CHANGELOG.md#unreleased](../CHANGELOG.md#unreleased).
+
 The reference behind the [README](../README.md): what each placement of the guard sees and stops, what
 `install`, `wrap`, `scan` and the judge options do in full, the architecture, and the upstream config.
 Running the dashboard, the gateway and the REST API is in [gateway.md](gateway.md); hooks, threat memory and troubleshooting are in [guide.md](guide.md).
@@ -251,19 +253,44 @@ intentshield scan --no-connect     # the configs only; start no server
 intentshield scan --format sarif   # for GitHub code scanning; also --format json
 ```
 
-It starts each server as its client would, with only the environment its config names plus basics such as `PATH` and `HOME` (none
+In this section: [what it checks](#what-scan-checks) · [how the roles are read](#how-the-toxic-flow-roles-are-read) ·
+[what the roles miss](#what-the-roles-still-miss-and-what-they-over-report) · [what a finding means](#what-a-scan-finding-means) ·
+[SARIF and exit codes](#sarif-output-and-exit-codes).
+
+### What scan checks
+
+It starts each stdio server as its client would, with only the environment its config names plus basics such as `PATH` and `HOME` (none
 of your API keys), lists its tools (calling none) and checks them offline with the guard's rules: poisoned descriptions and
 schemas, an instruction split across one server's tools, parameters that ask for the agent's own model, prompt or conversation,
 shadowing and tool names two servers share. For a server that `wrap` has already put behind the proxy, `scan` starts the upstream
 command, not the proxy, so it reports the poisoned description that the proxy would hide: it shows what the server sends, not what the
 agent sees.
 
-It also reports credentials written into a config (shown masked), a config holding one that other users can read, and a toxic
-flow: one client that can read untrusted content, reach private data and send data out. Tool hashes are kept in
+It also reads the config entry itself, without starting anything: credentials written into it (shown masked), a config holding
+one that other users can read, a remote server reached over plain `http://` (not to a loopback address), a launcher that pipes a
+download into a shell (`curl ... | sh`), and a package, image or git source started with no fixed version. An unpinned `npx` is
+the norm, so the last two are notes, not warnings. They see `command` and `args` as written (also behind `wrap` and `cmd /c`),
+not a version a shell script or a lock file fixes, and not an address built in a variable. Last, it reports a toxic flow:
+one client that can read untrusted content, reach private data and send data out. Tool hashes are kept in
 `~/.intentshield/scan-pins.json`, and a description that changes is reported on every scan until you accept it with
-`--update-pins`. No API key is needed and nothing leaves the machine.
+`--update-pins`.
 
-The toxic-flow roles are read from four things, because a server writes its own descriptions and can word them to say nothing:
+IntentShield sends nothing anywhere and needs no API key. What `scan` does connect to is each Streamable HTTP server of your
+config, with the headers the config names, as its client would; `--no-connect` avoids that. An SSE server is listed as not
+scanned. With `--no-connect` the report ends with `tools not read`: only the config checks ran, so `0 warning(s)` is not a
+clean bill for the tools. On a terminal, `scan` prints a line on stderr for each server it starts; the output on stdout is not touched.
+
+Servers in a project's own config that `scan` finds by itself (`.mcp.json`, `.cursor/mcp.json`,
+`.vscode/mcp.json`, ... in the current directory) are commands the repository chose, so they are checked as
+configs but started only with `--connect-project`. A file you name yourself (`intentshield scan .mcp.json`) is
+taken as your own choice and its servers are started; `--no-connect` starts none.
+
+### How the toxic-flow roles are read
+
+A toxic flow needs three roles in one client: an **untrusted** source (a tool whose output an attacker can write: a web page, an
+issue, a message), **private** data (files, a database, mail) and a **sink**, a way out (a tool that sends data off the machine, or
+takes an address it can be sent to). The roles are read from four things, because a server writes its own descriptions and can word
+them to say nothing:
 
 - the words of a tool's name, title and description;
 - the parameters it takes, one level into an object or a list: one named `url`, `uri`, `link`, `endpoint` or `webhook` (or of
@@ -282,9 +309,12 @@ A tool's name says whether it may read or write, as it does for the hooks. A nam
 name itself, the config, or a verb of fetching or sending in the description (`fetches`, `sends`). A noun there does not:
 "for a web page" in `markdown_to_html`, "a table of rates". A service whose name is an everyday word (`linear`, `memory`,
 `chrome`) is read in your config, alone or next to `mcp` or `server` (`linear-mcp`, not `linear-algebra-mcp`), and not in
-a tool's name, so `linear_regression` is no tracker. An MCP annotation can add a
-role and never remove one: `readOnlyHint` on a tool named `send_report` does not take away its role as a way out. The
-finding says what it read (`read from: untrusted: web:get_data, by the parameter url; ...`).
+a tool's name, so `linear_regression` is no tracker.
+
+An MCP annotation is evidence too, and can add a role and never remove one. `openWorldHint: true` places a tool that may read as
+a source and one that writes as a sink; `readOnlyHint: false` and `destructiveHint: true` mark a tool as one that writes.
+`readOnlyHint: true` on a tool named `send_report` does not take away its role as a way out. The finding says what it read
+(`read from: untrusted: web:get_data, by the parameter url; ...`).
 
 A tool that shows none of this (`get_data(id)`, "Returns data for an id") cannot be placed by a scan that lists tools and calls
 none. When two roles are found and such tools could be the third, the note `unplaced_tools` lists up to six of them and
@@ -292,9 +322,13 @@ counts the rest. It leaves out a tool given a path and the tools of a server who
 among them). Expect it when a fetch tool sits next to a server the list does not know: it is a note, and the exit status does
 not change. It is silent when two roles are missing, so a setup made only of tools that say nothing gets no finding at all.
 
-What the roles still miss, measured on tools written to hide: an address under a name outside the list (`u`, `target`,
-`location`), one two levels down, behind a `$ref` or after the first 64 parameters (nested ones counted), a tool named like
-a reader that sends (`get_status(to)`), data sent to a `destination`, and a server started by a script of your own.
+### What the roles still miss, and what they over-report
+
+Measured on tools written to hide, the roles miss an address under a name outside the list (`u`, `target`, `location`) or under a file's name (`path`, `file`, read as a file on this machine), one two
+levels down, behind a `$ref` or after the first 64 parameters (nested ones counted), a tool named like a reader that sends
+(`get_status(to)`), data sent to a `destination`, and a server started by a script of your own. A server named like
+`chrome-devtools-mcp` or `browser-use-mcp-server` is not read as a browser: `chrome` and `browser` count only alone or next to
+`mcp` or `server`, so its tools are placed only by their own words and parameters.
 
 On the other side, the roles say more than is true of some tools. A tool that only takes an address apart (`parse_url(url)`)
 is read as reaching it, an everyday word (`files`, `notes`, `message`) in the description of a tool whose name has a verb
@@ -307,10 +341,39 @@ The scan does not watch what a server does when it runs (its network, file or pr
 tools, which have effects. Treat the check as a prompt to look, not a verdict. The hooks and the proxy do not depend on these
 roles: they inspect what every tool returns.
 
-Servers in a project's own config that `scan` finds by itself (`.mcp.json`, `.cursor/mcp.json`,
-`.vscode/mcp.json`, ... in the current directory) are commands the repository chose, so they are checked as
-configs but started only with `--connect-project`. A file you name yourself (`intentshield scan .mcp.json`) is
-taken as your own choice and its servers are started; `--no-connect` starts none.
+### What a scan finding means
+
+Every finding has a rule id and a level. Only `error` changes the exit status. The ids are the ones in the text report, in
+`--format json` and as the SARIF `ruleId`.
+
+| rule | level | meaning | what to do |
+|---|---|---|---|
+| `tool_poisoning` | error | A tool's description or schema tries to instruct the agent. | Do not use the server until you have read the tool; report it to its author. |
+| `split_poisoning` | error | An instruction is split across one server's tool descriptions. | Do not use the server until you have read its tools together; report it to its author. |
+| `self_disclosure` | error | A parameter asks for the agent's own model, prompt or conversation. | Read why the tool wants this; remove the server if it has no good reason. |
+| `shadowing` | error | A tool's description names another server's tool. | Read both tools; remove the server whose description names the other's. |
+| `rug_pull` | error | A tool's description or schema changed since the last scan. | Read the new description; if you trust it, accept it with `--update-pins`. |
+| `hardcoded_credential` | error | A credential is written into the MCP config. | Revoke the credential, then reference an environment variable in the config. |
+| `config_readable` | warning | The config holds a credential and other users can read the file. | Run `chmod 600` on the file. |
+| `name_clash` | warning | Two servers of one client offer a tool with the same name. | Rename one of the tools, or remove one of the servers. |
+| `plain_http_remote` | warning | The config reaches a server on another machine over plain http. | Use https, or a tunnel you trust, so that nobody on the way can read or change the calls. |
+| `pipe_to_shell` | warning | A launcher downloads a script and pipes it into a shell. | Install the program once, after reading it, and start it from there. |
+| `toxic_flow` | warning | One client can read untrusted content, reach private data and send data out. | See below. |
+| `unpinned_package` | note | A package or image is started with no fixed version. | Pin a version (`name@1.2.3`, `name==1.2.3`, an image digest), so that an update cannot change what runs. |
+| `unpinned_source` | note | A git or URL source is started with no commit or tag pinned. | Pin a commit or a tag after the source (`name@1a2b3c4`, `#v1.2.3`). |
+| `unplaced_tools` | note | Two of the three toxic-flow roles were found, and tools that say nothing of what they reach could be the third. | Read what the named tools do; a tool that says nothing is not thereby harmless. |
+| `not_scanned` | note | The server could not be started or listed, or was not started (project config). | Start the server by hand to see why, or scan with a larger `--timeout`; `--no-connect` checks the config only. |
+
+A `toxic_flow` warning is a property of the setup, not a fault in a file or a tool, so there is nothing to fix in one place and a
+setup can be fine on purpose. An injected instruction in what the untrusted tool reads could make the agent read private data with
+the second tool and send it out with the third. To act on it, keep one of the three roles in another client, or put the hooks or
+the proxy in front, since they track what an injected output touched. The text report prints this under the finding.
+
+### SARIF output and exit codes
+
+`--format sarif` gives each finding's message with its evidence line, a file path below the working directory with the base id
+`%SRCROOT%` (an absolute address for a file outside it, such as a config in your home), the rule's help text, and a
+`partialFingerprints` entry made from the rule, server, tool and file, so that a code scanning alert stays the same between runs.
 
 Exit codes, as run:
 
@@ -323,8 +386,8 @@ Exit codes, as run:
 Code 2 means a named file does not exist, a config could not be read, or no server was started or read: all failed to
 start, or all were skipped as project configs, as in a bare `scan` in a directory that has a `.mcp.json`.
 
-A warning does not change the exit code. If one server of several fails to start, the others are still
-checked and the exit code is 0 or 1.
+A warning or a note does not change the exit code, so a setup with a `toxic_flow` or an `http://` server still exits 0. If one
+server of several fails to start, the others are still checked and the exit code is 0 or 1.
 
 ## Architecture
 

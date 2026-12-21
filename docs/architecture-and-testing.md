@@ -82,7 +82,7 @@ Every module in `src/intentshield/` is listed once, grouped by the layer it belo
 |---|---|---|
 | Browser console | `static/` | Request entry, scenarios, live model status, scores, audit runs, approval queue. No separate frontend server. |
 | FastAPI application | `api.py` | REST routes, static files, local host checks, bearer protection for approvals, model concurrency, startup and shutdown of real MCP connections. |
-| Command line | `__main__.py` | The `intentshield` command: `serve` (default), `install`, `uninstall`, `wrap`, `unwrap`, `scan`, `doctor`, `wrap-hook`, `demo` (three sample shell calls and one MCP call through the real hook, nothing run). |
+| Command line | `__main__.py` | The `intentshield` command: `serve` (default), `install`, `uninstall`, `wrap`, `unwrap`, `scan`, `doctor`, `log`, `allow`, `check`, `wrap-hook`, `demo` (three sample shell calls and one MCP call through the real hook, nothing run). |
 | Request and result models | `models.py` | Typed tool calls, decisions and stable reason codes. `ToolCall` forbids extra fields, so a client cannot inject trusted scores. |
 | Main service | `service.py` | Persists runs, obtains evidence, evaluates policy, manages approval and idempotency, invokes executors. |
 | Security workers | `security_agents.py` | Concurrent deterministic detection and grounding. Their validated evidence cannot authorize execution. |
@@ -495,6 +495,7 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_install_validation.py` | installer and `scan` input checks: ephemeral paths, `wrap` validating every entry first, `--judge` dry runs, the "Next:" line, the address the bare command prints |
 | `test_doctor_install_and_wrap.py` | what `doctor`, `install`, `wrap` and `unwrap` say and do |
 | `test_doctor_home_prefix.py`, `test_install_and_scan_messages.py` | `doctor` writes `~` only where a path starts, so a printed `wrap` command can be copied; what `install`, `wrap` and `scan` say when a file or a server is not what they expected |
+| `test_scan_config_rules.py` | `scan`'s rules for the config entry (`plain_http_remote`, `pipe_to_shell`, `unpinned_package`, `unpinned_source`); SARIF detail, relative location and fingerprints; the text report's `toxic_flow` meaning line, `--no-connect` "tools not read" line and progress lines |
 | `test_scan_roles.py` | the toxic-flow roles of `scan`: a tool worded to say nothing is placed by its parameters, by the config entry or by a server on another machine; an annotation adds a role and never removes one; the `unplaced_tools` note; malformed schemas and very large tool lists |
 | `test_scan.py`, `test_scan_surface.py`, `test_mcp_scan_command.py` | credential egress and `intentshield scan`; rules reading line breaks, tabs and Unicode tricks in structured values; scan edge cases |
 | `test_first_run_unhappy_paths.py` | what a new user sees when something is not as expected: a harness that is not on PATH, a settings file that does not parse, a directory where a file should be, a scan that cannot save its hashes, a server that is slow to start |
@@ -529,7 +530,7 @@ For focused investigation, use the relevant file rather than repeating everythin
 |---|---|
 | `test_dangerous_rules.py`, `test_dangerous_rules_regressions.py` | `dangerous/`: denies, asks and benign near-misses for shell, write, edit and read calls, and cases once refused or passed wrongly |
 | `test_dangerous_spelling_variants.py` | every command of the deny and ask lists of `test_dangerous_rules.py` rewritten in 22 spellings the shell reads the same (line continuation, tabs, `${IFS}`, empty quotes, comments, brace words): the verdict must not weaken |
-| `test_check_command.py` | `intentshield check`: allow, ask and deny, the two notes on an ask, `--infra-rules`, `--cwd`, stdin, `--json`, exit codes, empty input, nothing run or written, a 200,000-character command, and the help |
+| `test_check_command.py` | `intentshield check`: allow, ask and deny, the notes on an ask, `--infra-rules`, `--cwd`, stdin, joined words, `--json`, exit codes (64: usage error), nothing run or written, a 200,000-character command, the help; it follows the install (hook options, allow list, overriding flags) |
 | `test_decision_log.py` | the decision log: a row for every call checked, text kept only for a held call and masked, an unwritable log changes no answer; `--log-only` answers nothing on each harness, also when the hook fails, and has no environment variable; `intentshield log`; the log-only install and doctor's warning |
 | `test_allow_list.py` | the allow list: what an entry covers (a `*` never a second command, a path through a link), what it never relaxes (a deny, a firm ask, a session ask, a flagged session), where the hook reads it, the log rows, `intentshield allow` and doctor |
 | `test_infra_rules.py` | `--infra-rules`: what is asked about and what is a grave ask for each program, ordinary work that is not, nothing without the option, SQL on a client's input and in an MCP tool's argument, the allow list and `--review never`, install |

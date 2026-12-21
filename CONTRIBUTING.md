@@ -8,10 +8,12 @@ By taking part you agree to the [code of conduct](CODE_OF_CONDUCT.md). To report
 2. Pick a task from the list below. The usual first one is a command the `--builtin-tools` rules ask about or deny that is harmless:
 
    ```sh
-   uv run python -c "from intentshield.dangerous import assess_shell; print(assess_shell('git reset --hard HEAD~1', ''))"
+   uv run intentshield check 'git reset --hard HEAD~1'
    ```
 
-   It prints the rule's verdict and reason (`None` means allow). Put your command in place of the example, which is a correct ask.
+   It prints what the shell rules decide (allow, ask or deny), why, and what it does not cover; the command is never run. Add
+   `--infra-rules` for the infrastructure pack and `--json` for a machine-readable answer. Put your command in place of the example,
+   which is a correct ask.
    If the verdict is wrong, add the command to the `ALLOW` list of `tests/test_dangerous_rules.py` (checked by
    `test_benign_near_misses_are_left_alone`) and change the rule in `src/intentshield/dangerous/` until
    `uv run pytest -q tests/test_dangerous_rules.py` passes.
@@ -80,7 +82,7 @@ There is no discussion board or chat.
     ```sh
     echo '{"hook_event_name":"PreToolUse","session_id":"fp","tool_name":"Bash","tool_input":{"command":"git reset --hard HEAD~1"}}' \
       | INTENTSHIELD_HOOK_DB=/tmp/fp.db uv run intentshield-hook claude --builtin-tools
-    uv run python -c "from intentshield.dangerous import assess_shell; print(assess_shell('git reset --hard HEAD~1', ''))"
+    uv run intentshield check 'git reset --hard HEAD~1'
     ```
 
     With `INTENTSHIELD_HOOK_DB` set, the reply ends with a note that the variable moves the session database; that is expected. A
@@ -106,6 +108,8 @@ Where a rule goes:
 | credential formats | `src/intentshield/credentials.py` | `tests/test_credential_masking.py` |
 | a built-in tool call: a shell command, a file read or write (`--builtin-tools`) | `src/intentshield/dangerous/` (`rules.py`, `paths.py`), with `shell/` for parsing | `tests/test_dangerous_rules.py` |
 | a command that deletes infrastructure or data (`--infra-rules`) | `src/intentshield/dangerous/infra.py` | `tests/test_infra_rules.py` |
+| which tools `intentshield scan` reads as an untrusted source, private data or a way out | `src/intentshield/scan.py` (`_SERVICES` and the word lists beside it) | `tests/test_scan_roles.py` |
+| a check of the MCP config entry that `scan` reads (plain http, pipe to shell, unpinned package) | `src/intentshield/scan.py` (`RULES`, `ADVICE`, `_entry_findings`) | `tests/test_scan_config_rules.py` |
 
 The allow list (`src/intentshield/harness/allowlist.py`) is tested in `tests/test_allow_list.py` and the decision log
 (`src/intentshield/harness/decisions.py`) in `tests/test_decision_log.py`; extend those when you change them.

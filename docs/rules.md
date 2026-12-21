@@ -87,7 +87,8 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
 | The same glob inside a project or a directory that is not protected: `rm -rf build*`, `rm *.pyc`, `rm -rf node_modules/.cache/*`, `rm -rf ~/proj*`, `rm -rf /tmp/x*`, `rm -rf /usr/lib/python3*` | allow | No protected path matches it. |
 | `rm -rf ./.*` | ask | The same as `rm -rf .*`: everything in or above the working directory. |
 | `sudo rm -rf` of a direct subdirectory of a system directory (`/opt/app`, `/etc/app.d`) | ask | A clean-up that is common; a deny cannot be approved. |
-| `rm -rf` of a variable that may be empty, also after a root or home: `$DIR`, `/$DIR`, `~/$DIR`, `$HOME/$DIR`, `/*$DIR` | ask | If the variable is empty the command deletes a root or home. |
+| `rm -rf` of a variable that may be empty after a root or home, or before a slash: `/$DIR`, `~/$DIR`, `$HOME/$DIR`, `/*$DIR`, `$DIR/`, `$DIR/*` | ask | If the variable is empty the command deletes a root or home. |
+| `rm -rf "$DIR"`, `rm -rf $dir`: the variable alone | ask | An empty variable deletes nothing here, but the path is only known when the command runs; the reason says so. |
 | A write to a block device, `mkfs`, `wipefs`, by a redirect, `dd`, `cp`, `tee`, an editor, or the Write, Edit, MultiEdit and NotebookEdit tools (also `/dev//sda`, `/dev/./sda`) | deny | The disk is destroyed. `rm` and `mv` of the device node are not a write of the disk and are allowed. |
 | A fork bomb | deny | The machine stops. |
 
@@ -201,7 +202,9 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
   - A here-string (`<<<`) takes no body, and `<<` inside `$(( ))`, `(( ))`, `$[ ]` or `[[ ]]` is not a here-document.
   - The delimiter is read as the shell reads it: quoted in part or whole, any characters, any length. `<<-` strips leading tabs.
     The terminator is the delimiter alone on its line, and the body starts after the first newline outside quotes. When no
-    terminator line is found, the lines after the operator are read as commands.
+    terminator line is found, the lines after the operator are read as commands. In a body whose delimiter is quoted no line
+    is joined, as in bash: a body line that ends in a backslash does not swallow the terminator. In an unquoted body the lines
+    are joined first, so there `E\` on one line and `OF` on the next end an `EOF` body.
   - A here-document written to a file (`cat > deploy.sh <<'EOF'`) is a file being written, whatever the file's name. Only a shell
     as the program (`bash <<'EOF'`, `cat <<EOF | sh`, `sudo bash <<'EOF'`) makes the body commands.
 - Single-quoted text is data, also in the text given to `bash -c`, `bash -lc`, `sh -c` or `eval`: a commit message in single
@@ -322,11 +325,13 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
   `. /dev/stdin`, `bash <(echo ...)`), and what `trap`, `alias`, `PS4`, `PROMPT_COMMAND` (also after `export` or `declare`, and
   with `+=`) and `-o ProxyCommand=` of `ssh`, `scp`, `sftp` and `autossh` hold, and the command line in `mosh --ssh=`.
 - A shell's own options may stand after `-c`: in `bash -c -x 'CODE'`, `sh -c -- 'CODE'` and `bash -c -o pipefail 'CODE'` the
-  code is the first word that is no option. `eval -- CODE` is `eval CODE`, `fish --command` and `fish -C` are read as `-c` is,
+  code is the first word that is no option, also where another program starts the shell (`find ~ -exec bash -c -x 'CODE' \;`).
+  `eval -- CODE` is `eval CODE`, `fish --command` and `fish -C` are read as `-c` is,
   and `ssh HOST -- COMMAND` as `ssh HOST COMMAND`. A shell with only options (`bash -o pipefail`, `bash +H`) reads its input.
 - `NAME=value`, `NAME+=value` and `NAME[i]=value` before a command are assignments, so `X+=1 rm -rf ~` is `rm -rf ~`, and
   `coproc NAME { rm -rf ~; }` is read as the group it runs.
-- A `$(...)` or a backtick pair inside double quotes has quotes of its own: `echo "$(echo "'")"` is one string, and what
+- A `$(...)`, a backtick pair or a `${...}` expansion inside double quotes has quotes of its own: `echo "$(echo "'")"` and
+  `echo "${x:-"'"}"` are each one string, and what
   follows it on the line or on the next is a command. Eight levels are followed. This reader does not know every construct
   a substitution can hold, so when the string would end somewhere else read plainly (at the next `"`), the command is read
   both ways and the stricter verdict counts.
@@ -512,6 +517,12 @@ documented commands of each program and are not measured against a benchmark, so
 Nor do they see a statement that empties a table another way: `MERGE ... WHEN MATCHED THEN DELETE`, `INSERT OVERWRITE`, or a
 `WHERE` that is true for every row and is not a plain tautology (`WHERE id > 0`, `WHERE 1=1 OR x`).
 
+They ask too often in one case: SQL that spans lines inside quotes, on a command line that also holds a ` ; `
+(`cd app ; psql -c "DELETE FROM t` and `WHERE id=1"` on the next line) is also read with the line break as the end
+of a statement, so the `DELETE` is asked about as one with no `WHERE`. The line break and the ` ; ` cannot be told apart
+there without trusting a copy of the SQL elsewhere on the line, which a decoy could supply. The reason quotes a name in
+double quotes or backticks as written (`DROP TABLE "Users"`); string values stay empty, because one may be a secret.
+
 ## The allow list
 
 An ask of the rules on this page can be switched off for a command or a file that you name. The list is yours alone,
@@ -692,6 +703,9 @@ Each of these was run against the current code with `intentshield.dangerous.asse
   `chown`: `chown -R me build` from a project there asks ("chown on the system path"). From `/tmp/proj` or a project in the home
   it is allowed.
 - **Settings that name a program.** `git config core.sshCommand`, `core.pager`, `core.editor`, `credential.helper`, `diff.external`, `alias.NAME '!...'` and `git -c core.pager=...` are allowed: they are ordinary configuration, and `core.sshCommand 'ssh -i ~/.ssh/work_key'` is how a second key is used. Also allowed: `cat ~/.gem/credentials`, `cat ~/.m2/settings.xml`, a write over `~/.config/git/credentials`, `echo x > /dev/mem`, Windows `net user`.
+- **IntentShield's own records by a directory or a glob.** A read of the decision log or the allow list by name asks, but one
+  that names only their directory or a glob does not: `cat ~/.intentshield/*`, `grep -r x ~/.intentshield`,
+  `cp -r ~/.intentshield /tmp/x`, `tar cf x.tar ~/.intentshield`, and a Grep or search tool given that directory.
 - **The settings directory by another way.** `git rm -r .claude`, `cp -r template/.claude ~/`, `rsync -a template/ ~/.claude/` (without `--delete`), `ln -sfn x ~/.claude`, `find . -name settings.json -delete` from a project, a relative partial glob (`rm -rf .cl*`) and a name built at run time (`rm -rf $(echo .claude)`) are not read.
 - **rm and find on an access file.** `rm` and `mv` of `authorized_keys`, `/etc/passwd` or `/etc/shadow` ask (the file is lost, not replaced). `find FILE -delete`, a redirect and the file tools deny. The verdicts differ by design, and `tests/test_dangerous_protected_targets.py` names each exception.
 - **Infrastructure and database commands.** Without `--infra-rules` no rule reads them, so they are allowed: `terraform destroy`,
@@ -717,9 +731,17 @@ Each of these was run against the current code with `intentshield.dangerous.asse
   `ssh host rm -rf ~` is a deny. Also allowed: `ssh host -o X=y -- rm -rf ~` (an option after the host), `fish -c"rm -rf ~"`
   (the code joined to `-c`), `bash -c -ox pipefail 'rm -rf ~'` (a joined option that takes a value) and `X[a b]=v rm -rf ~`
   (a blank in the subscript).
+- **A `case` inside a substitution.** `echo $(case x in x) rm -rf ~;; esac)` is allowed, quoted or not: the first pattern's
+  `)` is read as the end of the `$(...)`. Written `x=$(case ...)` or with backticks it is a deny.
+- **Programs that run text they are given as an option or a script.** `sed '1e CMD'`, `awk 'BEGIN{system("CMD")}'`,
+  `tar --to-command=CMD`, `compgen -C CMD`, a subscript evaluated as arithmetic (`declare -i x='a[$(CMD)]'`) and two levels of
+  quoting inside `env -S` are not read as commands.
 - **A `)` in a string inside a quoted substitution.** `echo "$(echo ")"; rm -rf ~)"` is allowed: the code of a `$(...)` that
   stands in double quotes is taken to end at the first `)`, also one inside a string of that code. Without the outer quotes
   (`echo $(echo ")"; rm -rf ~)`) it is a deny.
+- **A substitution in a comment** is read as if it ran: `echo hi # $(rm -rf ~)` is a deny, though the shell runs nothing after
+  the `#`. Substitutions are read with and without the comments, so that a `#` the reader takes for a comment by mistake cannot
+  hide one. This is a deliberate over-report; `echo done # rm -rf ~` is allowed.
 - **A here-document fed to `ssh`.** The body that `ssh host` reads on its input is not read: `ssh host <<'EOF'` with `rm -rf /` in
   the body is allowed, bare and inside `bash -lc`, while `ssh host rm -rf /` and `ssh host bash <<'EOF'` with that body are denies.
   `eval` of the same text is read like the bare command.

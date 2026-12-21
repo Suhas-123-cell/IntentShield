@@ -57,7 +57,7 @@ Verdicts that are weaker than 0.4.6:
   prints how many calls were checked and each one that was asked about or refused, with the reason (`--since`, `--harness`,
   `--all`, `-n`, `--json`). The command or path is kept only for a call that was held, cut to 200 characters, with credentials
   and what a command names as a password, secret, token or key masked; rows last 30 days. An ask that the harness cannot show
-  is listed as "ask, refused on this harness", and with `--builtin-tools` the agent is asked before it reads the log
+  is listed as "ask, refused on this harness", and with `--builtin-tools` the agent is asked before it reads the log by name
   ([guide](docs/guide.md#log-only-mode-and-the-decision-log)).
 - `intentshield install <harness> --log-only`: the hooks record what they would ask about or refuse and block nothing, so you
   can see what IntentShield would do in your own work first. `doctor` warns about such an install, and there is no environment
@@ -117,7 +117,13 @@ Verdicts that are weaker than 0.4.6:
   hide the command; all were allowed in 0.4.6 ([rules](docs/rules.md#what-the-parser-reads)).
 - Stricter, quotes inside a substitution: a `$(...)` in double quotes has quotes of its own, so `echo "$(echo "'")"` before and
   after a command no longer hides it. Where that reading and the plain one (the string ends at the next `"`) differ, the
-  command is read both ways and the stricter verdict counts ([rules](docs/rules.md#what-the-parser-reads)).
+  command is read both ways and the stricter verdict counts ([rules](docs/rules.md#what-the-parser-reads)). A `${...}`
+  expansion in double quotes has quotes of its own too (`echo "${x:-"'"}"`).
+- Stricter, options after `-c` where another program starts the shell: `find ~ -exec bash -c -x 'CODE' \;` reads `CODE`, as
+  `bash -c -x 'CODE'` alone does. One reader finds the code of `-c` for every rule, and the session rules and the text rules
+  share one table of shells and interpreters (`ash`, `csh`, `tcsh`, `python2`, `lua` and `pwsh` were missing from one).
+- Stricter, here-documents: in a body whose delimiter is quoted no line is joined, as in bash, so a body line that ends in a
+  backslash no longer hides the terminator and the commands after it ([rules](docs/rules.md#what-the-parser-reads)).
 - Stricter, files: the token files of more tools ask (Hugging Face, OpenAI, Databricks, Fly, Composer, Gradle, GitHub Copilot
   and others), a file that `sqlite3`'s `.output`, `.once`, `.save` or `.backup` writes is judged as a write, and a `find` that
   runs a `find` more than three levels deep asks, where it could take minutes to read
@@ -139,6 +145,16 @@ Verdicts that are weaker than 0.4.6:
   does a service in a tool's name (`jira_get_history`), unless its name is an everyday word (`linear_regression`).
 - The report replaces control characters in a line, so a tool's name cannot move the cursor or add a line of its own.
 - What the roles still miss is listed in [layers](docs/layers.md#scan-the-mcp-servers-you-already-use).
+- New checks of the config entry itself, also with `--no-connect`: a warning for a remote server over plain `http://` to a host
+  that is not this machine (`plain_http_remote`) and for a launcher that pipes a download into a shell (`pipe_to_shell`), and a
+  note for a package run with no fixed version (`unpinned_package`) or a git or URL source with no fixed commit
+  (`unpinned_source`). Expect more notes and warnings on the same servers; the exit status still changes only on an error.
+- A `toxic_flow` warning says what it means and what to do, and names the config file. A table in
+  [layers](docs/layers.md#what-a-scan-finding-means) explains every finding.
+- SARIF output carries each finding's `read from:` line, names a file under the working directory by a relative path, and
+  gives each result a fingerprint, so a code-scanning service can tell findings apart across runs.
+- `--no-connect` ends with a line that says the tools were not read, and at a terminal the scan prints a line per server
+  as it starts it.
 
 #### Proxy and gateway
 
@@ -151,6 +167,18 @@ Verdicts that are weaker than 0.4.6:
 
 #### CLI and messages
 
+- `intentshield check` follows your install: the hook options (`--builtin-tools`, `--infra-rules`, `--db`, `--review`) and your
+  allow list, and it says which install it used; `--infra-rules` and `--no-infra-rules` override it. Its verdict is the hook's
+  own in a new session, so it also asks about a credential or a secret sent out, as the hook does. It names an allow list entry that lets a
+  command through, and what `--infra-rules` would ask when the pack is off. A usage error exits 64, so 0, 1 and 2 mean only
+  allow, ask and deny; input that is not UTF-8 is read with the bad bytes replaced.
+- The decision log masks more: names ending in `_KEY`, `curl --user`, `redis-cli -a`, `az login -p`, Vault tokens, Slack webhook
+  paths and Sentry DSN keys, and keeps the punctuation after a masked value. It no longer stores the
+  "[IntentShield read this session as ...]" note; the reply to the harness keeps it.
+- `doctor` reports a damaged decision log, and for an install without `--builtin-tools` its ok line says the shell and file
+  tools are not guarded and how to guard them.
+- `intentshield-mcp-verify` marks the tool-policy checks not applicable for a file `wrap` wrote, and its hint for a
+  `ValidationError` no longer sends you to that file.
 - An ask sent as a refusal ends "so it is refused until the user changes something. How: <link>", in the hook and in `wrap-hook`
   ([guide](docs/guide.md#when-the-guard-blocks-or-asks-about-something-legitimate)).
 - The `demo` footer says where an ask is a prompt and where it is a refusal.
@@ -186,6 +214,11 @@ Upgrade for these three.
 
 ### Fixed
 
+- Hooks that started together on a damaged decision log could move a healthy new log aside. The log is now moved once, under
+  a lock and only if it is still the damaged file, and earlier damaged copies are kept (`decisions.db.corrupt`, `.corrupt.1`...).
+- `uninstall` removes `installs.json` when it would be empty and `harness-versions.json` when no harness has IntentShield hooks.
+- `intentshield serve` printed its "dashboard on http://..." line before a setting made it refuse to start; it now prints it only
+  once the app is built.
 - `install`, `install` again, then `uninstall` left an empty settings file where there was none before the first install. The
   file is removed again, and a file that was there keeps its original text.
 - `intentshield serve` with `INTENTSHIELD_AGENT_TOKEN` set and no `INTENTSHIELD_CONTROL_TOKEN` ended in a Python traceback. It now
@@ -198,6 +231,10 @@ Upgrade for these three.
 - `uninstall claude` no longer names Gemini CLI's `settings.json` (or the reverse) as a file that still holds hooks.
 - `uninstall` removes a directory that `install` created (such as a project's `.cursor`) when it is empty afterwards.
 - Env and header redaction no longer changes image data or MIME types, and a JSON text result stays valid JSON.
+- `rm -rf "$DIR"` asked "if the variable is empty this is the root directory", which is false: empty, it deletes nothing. The
+  reason now says the path is whatever the variable holds, and `rm -rf ~/$DIR` says the home directory, not the root.
+- An `--infra-rules` reason quoted `DROP TABLE ""` for `DROP TABLE "Users"`: names in double quotes or backticks are shown
+  again; string values stay empty, because one may be a secret.
 
 ### Internal
 
