@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -20,7 +21,7 @@ from timelimits import limit
 from intentshield import __main__ as top
 from intentshield import doctor, install, translation
 from intentshield.dangerous import assess_shell
-from intentshield.harness import cli, decisions
+from intentshield.harness import HarnessGuard, Verdict, cli, decisions, handle
 from intentshield.harness.decisions import DecisionLog
 from intentshield.harness.verdict import NO_RETRY
 
@@ -457,6 +458,162 @@ def test_ordinary_words_that_look_like_names_are_kept_as_typed(text):
     assert decisions._kept(text, 500) == text
 
 
+# What SECURITY.md lists as masked beyond the keys of providers: a name ending in _KEY or -KEY, curl's --user, redis-cli -a,
+# az login -p, a Vault token, a Slack webhook path and the key of a Sentry DSN. (Fake values, joined at run time where the
+# provider's own shape would trip a scanner.)
+_PW = "Hunter2secret"
+_VAULT_TOKEN = "hv" + "s." + "CAESIabcdefghijklmnopqrstuvwx0123"
+_OLD_VAULT_TOKEN = "s." + "Abcdefghijklmnopqrstuv12"
+_SLACK_PATH = "T0123ABCD/B0123ABCD/" + "abcdEFGH1234ijklMNOP5678"
+_SENTRY_KEY = "abcdef0123456789abcdef0123456789"
+
+
+@pytest.mark.parametrize("text, secret", [
+    (f"export STRIPE_KEY={_PW}", _PW), (f"OPENAI_KEY={_PW} run", _PW), (f"JWT_KEY={_PW}", _PW),
+    (f"export SIGNING_KEY={_PW}", _PW), (f"ENCRYPTION_KEY={_PW}", _PW), (f"MASTER_KEY={_PW}", _PW),
+    (f"export signing-key={_PW}", _PW), (f"deploy --signing-key {_PW} now", _PW),
+    (f"curl --user admin:{_PW} https://x.example", _PW), (f"curl --user=admin:{_PW} https://x.example", _PW),
+    (f"curl --proxy-user me:{_PW} -x p https://x.example", _PW), (f"curl -s -U me:{_PW} -x p https://x.example", _PW),
+    (f"curl --http-password {_PW} https://x.example", _PW), (f"wget --http-password={_PW} https://x.example", _PW),
+    (f"redis-cli -a {_PW} ping", _PW), (f"redis-cli -h db -p 6379 -a {_PW} ping", _PW), (f"redis-cli --pass {_PW} ping", _PW),
+    (f"az login -p {_PW} -u me", _PW), (f"az login --service-principal -u a -p {_PW} --tenant t", _PW),
+    (f"vault login {_VAULT_TOKEN}", _VAULT_TOKEN), (f"vault login {_OLD_VAULT_TOKEN}", _OLD_VAULT_TOKEN),
+    (f"vault login {_VAULT_TOKEN.replace('hvs', 'hvb')}", _VAULT_TOKEN[4:]), (f"vault login {_VAULT_TOKEN.replace('hvs', 'hvr')}",
+                                                                                _VAULT_TOKEN[4:]),
+    (f"VAULT_TOKEN={_VAULT_TOKEN} vault read x", _VAULT_TOKEN),
+    (f"curl -X POST https://hooks.slack.com/services/{_SLACK_PATH}", "abcdEFGH1234ijklMNOP5678"),
+    ("curl -X POST https://hooks.slack.com/services/T000/B000/XXXX", "B000/XXXX"),
+    (f"sentry-cli --dsn https://{_SENTRY_KEY}@o123456.ingest.sentry.io/1234567 x", _SENTRY_KEY),
+    (f"export SENTRY_DSN=https://{_SENTRY_KEY}:{_PW}@sentry.example.com/12", _SENTRY_KEY),
+], ids=lambda value: str(value)[:28])
+def test_a_secret_of_the_shapes_security_md_lists_is_masked(tmp_path, text, secret):
+    assert secret not in decisions._kept(text, 5_000)
+    log = DecisionLog(tmp_path / "decisions.db")
+    log.add(harness="claude", session="s", cwd="/w", event="PreToolUse", tool="Bash", kind="shell", decision="ask",
+            reason=f"asked: {text}", target=text)
+    (row,) = log.rows()
+    log.close()
+    assert secret not in row["target"] + row["reason"]
+    assert secret.encode() not in (tmp_path / "decisions.db").read_bytes()
+
+
+@pytest.mark.parametrize("text, kept", [
+    (f"export STRIPE_KEY={_PW} && ./run", "export STRIPE_KEY=[masked] && ./run"),
+    (f"curl --user admin:{_PW} u", "curl --user admin:[masked] u"),
+    (f"redis-cli -h db -a {_PW} ping", "redis-cli -h db -a [masked] ping"),
+    (f"az login -p {_PW} -u me", "az login -p [masked] -u me"),
+    (f"vault login {_VAULT_TOKEN} && ls", "vault login [masked] && ls"),
+    ("curl https://hooks.slack.com/services/T000/B000/XXXX x", "curl https://hooks.slack.com/services/[masked] x"),
+    (f"sentry-cli --dsn https://{_SENTRY_KEY}@o1.ingest.sentry.io/1 x",
+     "sentry-cli --dsn https://[masked]@o1.ingest.sentry.io/1 x"),
+])
+def test_only_the_secret_of_those_shapes_is_masked_and_the_rest_of_the_command_stays(text, kept):
+    assert decisions._kept(text, 500) == kept
+
+
+@pytest.mark.parametrize("text", [
+    "git log --oneline", "sort -k 2 names.txt", "sort --key=2 names.txt", "tool --key value", "echo KEY", "KEY=1 make",
+    "export MONKEY=1", "export HOTKEY=abc", "ssh -i ~/.ssh/KEYFILE host", "ssh-keygen -t ed25519 -f KEY", "gpg --list-keys",
+    "grep -a foo f && tail -a x", "redis-cli -h host -p 6379 ping", "redis-cli --scan --pattern 'a*'", "az login -u me",
+    "az group list -p x", "ps -p 123 && ls -a", "docker run --user 1000:1000 img", "curl --user-agent x https://x.example",
+    "curl -u me https://x.example", "echo hooks.slack.com/docs", "curl https://x.ingest.sentry.io/api",
+    "echo https://example.com@evil.example/1", "ls s.abcdefghijklmnopqrstuvwxyz", "cat tests.abcdefghijklmnopqrstuv123",
+    "git config user.name x && echo s.short1",
+])
+def test_ordinary_words_near_those_shapes_are_kept_as_typed(text):
+    assert decisions._kept(text, 500) == text
+
+
+@pytest.mark.parametrize("reason, kept", [
+    ("sends a credential the user did not give (github_token " + "ghp_" + "a1B2c3D4" * 4 + "x1y2); confirm it.",
+     "sends a credential the user did not give (github_token [github_token ghp_…]); confirm it."),
+    ("sends a credential the user did not give (github_token ghp_…); confirm it.",
+     "sends a credential the user did not give (github_token ghp_…); confirm it."),
+    ("(secret_token abcdefgh12345678), then stop", "(secret_token [masked]), then stop"),
+    ("run it (--password Hunter2secret); next", "run it (--password [masked]); next"),
+    ("x --password Hunter2secret;", "x --password [masked];"),
+    ("it holds (credential ghp_…); confirm it.", "it holds (credential ghp_…); confirm it."),
+    ("it holds (credential [anthropic_key sk-a…]); confirm it.", "it holds (credential [anthropic_key sk-a…]); confirm it."),
+    ("password=Hunter2!", "password=[masked]"),
+])
+def test_a_mask_leaves_the_punctuation_that_follows_the_value(reason, kept):
+    assert decisions._kept(reason, 500) == kept
+
+
+_NOTE = " [IntentShield read this session as interactive: INTENTSHIELD_HARNESS_MODE]"
+
+
+@pytest.mark.parametrize("reason, kept", [
+    ("the rule asks." + _NOTE, "the rule asks."),
+    ("the rule asks." + _NOTE + " mode unknown: Claude Code 2.1.316 passes the ask on.", "the rule asks."),
+    ("the rule asks." + _NOTE + NO_RETRY, "the rule asks."),
+    ("the rule asks. [IntentShield read this session as unknown: ancestry [ancestry: libproc]]", "the rule asks."),
+    ("echo ' [IntentShield read this session as x", "echo ' [IntentShield read this session as x"),   # not the hook's note
+])
+def test_the_note_on_how_the_session_was_read_is_not_stored(tmp_path, reason, kept):
+    log = DecisionLog(tmp_path / "decisions.db")
+    log.add(harness="claude", session="s", cwd="/w", event="PreToolUse", tool="Bash", kind="shell", decision="ask", reason=reason)
+    (row,) = log.rows()
+    log.close()
+    assert row["reason"] == kept
+
+
+def test_rows_an_earlier_version_wrote_with_the_note_are_read_without_it(tmp_path):
+    log = DecisionLog(tmp_path / "decisions.db")
+    log.add(harness="claude", session="s", cwd="/w", event="PreToolUse", tool="Bash", kind="shell", decision="ask", reason="r")
+    log.db.execute("UPDATE decisions SET reason = ?", ("confirm it." + _NOTE,))
+    (row,) = log.rows()
+    log.close()
+    assert row["reason"] == "confirm it."
+
+
+def _hook_row(tmp_path, monkeypatch, harness, event, sem, **guard_kwargs):
+    ask = lambda self, *a, **k: Verdict("ask", "the rule asks.", user_reason="shown to the user")
+    for name in ("shell", "call", "file", "fetch"):
+        monkeypatch.setattr(HarnessGuard, name, ask)
+    guard = HarnessGuard(tmp_path / "h.db", builtin_tools=True, **guard_kwargs)
+    guard.translation = sem
+    reply = handle(harness, event, guard)
+    decisions.record(tmp_path / "decisions.db", harness, event, reply, ask_refused=guard.last_ask_refused)
+    log = DecisionLog(tmp_path / "decisions.db")
+    (row,) = log.rows()
+    log.close()
+    return reply, row
+
+
+def _semantics(harness, version, mode):
+    parsed = translation.parse_version(version)
+    sem = translation.Semantics(harness, parsed, classes={f: translation.lookup(harness, f, parsed)
+                                                          for f in translation.RANGES.get(harness, {})})
+    sem._mode = (mode, "INTENTSHIELD_HARNESS_MODE" if mode != "unknown" else "the ancestors could not be read")
+    sem._chain, sem._checked = [], True
+    return sem
+
+
+_CLAUDE_CALL = {"hook_event_name": "PreToolUse", "session_id": "s", "cwd": "/w", "tool_name": "Bash",
+                "tool_input": {"command": "touch x"}}
+_GEMINI_CALL = {"hook_event_name": "BeforeTool", "session_id": "s", "cwd": "/w", "tool_name": "run_shell_command",
+                "tool_input": {"command": "touch x"}}
+
+
+@pytest.mark.parametrize("harness, version, mode, event, kwargs, field", [
+    ("claude", "2.1.200", "interactive", _CLAUDE_CALL, {}, "permissionDecisionReason"),
+    ("claude", "2.1.316", "unknown", _CLAUDE_CALL, {}, "permissionDecisionReason"),   # passed on, with a why after the note
+    ("claude", "2.1.200", "headless", _CLAUDE_CALL, {}, "permissionDecisionReason"),
+    ("gemini", "0.66.0", "interactive", _GEMINI_CALL, {"gemini_ask": True}, "reason"),
+    ("gemini", "0.66.0", "interactive", _GEMINI_CALL, {}, "reason"),
+    ("gemini", "0.66.0", "unknown", _GEMINI_CALL, {}, "reason"),
+])
+def test_the_reply_has_the_reading_of_the_session_and_the_log_row_does_not(tmp_path, monkeypatch, harness, version, mode,
+                                                                           event, kwargs, field):
+    reply, row = _hook_row(tmp_path, monkeypatch, harness, event, _semantics(harness, version, mode), **kwargs)
+    text = (reply.get("hookSpecificOutput") or reply)[field]
+    assert "IntentShield read this session as" in text, "the harness still gets the note"
+    assert row["decision"] == "ask" and "read this session" not in row["reason"]
+    assert "INTENTSHIELD_HARNESS_MODE" not in row["reason"]
+    assert row["reason"] in ("shown to the user", "the rule asks.")
+
+
 def test_a_private_key_is_masked_to_its_end_line_and_to_the_cut():
     body = "A" * 70
     kept = decisions._kept(f"x <<E\n-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\nrm y", 500)
@@ -470,15 +627,19 @@ _ADVERSARIAL = [
     "docker login a " * 13_000,
     "-----BEGIN PRIVATE KEY-----" * 7_000, "authorization:" * 14_000, "-b " * 66_000, "token=" * 33_000, "--x-y-z-" * 25_000,
     "bearer " * 28_000, "--password-stdin " * 12_000, "'" * 200_000, "[" * 200_000, "_pass " * 33_000,
+    "a_key " * 33_000, "curl --user " * 16_000, "redis-cli -a " * 15_000, "az login -p " * 16_000, "s." * 100_000,
+    "hvs." + "a" * 200_000, "hooks.slack.com/services/" * 8_000, "https://" + "a" * 200_000, "https://a@" * 20_000,
+    "-U a:" * 40_000, "az login " * 20_000, "redis-cli " * 20_000,
 ]
 
 
 @pytest.mark.parametrize("text", _ADVERSARIAL, ids=[f"input{n}" for n in range(len(_ADVERSARIAL))])
 def test_every_pattern_is_linear_on_200000_characters(text):
-    patterns = (*decisions._SECRET_PATTERNS, decisions._COOKIE_SHORT, decisions._CURL, decisions._PRIVATE_KEY)
+    commands = tuple(command for command, _ in decisions._IN_COMMAND)
+    inside = tuple(pattern for _, patterns in decisions._IN_COMMAND for pattern in patterns)
     start = time.perf_counter()
-    for pattern in patterns:
-        pattern.sub("" if pattern in (decisions._PRIVATE_KEY, decisions._CURL) else decisions._hide, text)
+    for pattern in (*decisions._SECRET_PATTERNS, *inside, *commands, decisions._PRIVATE_KEY):
+        pattern.sub("" if pattern in (decisions._PRIVATE_KEY, *commands) else decisions._hide, text)
     assert time.perf_counter() - start < limit(3.0)
     start = time.perf_counter()
     decisions._kept(text, decisions.TARGET_CHARS)
@@ -669,13 +830,25 @@ def test_a_damaged_log_is_moved_aside_once_and_a_new_one_started(tmp_path, home,
     assert capsys.readouterr().err == "" and len(rows(tmp_path)) == 2
 
 
-def test_a_second_damaged_log_replaces_the_first_one_set_aside(tmp_path, home, capsys):
+def test_a_second_damaged_log_is_kept_beside_the_first_and_never_replaces_it(tmp_path, home, capsys):
     path = tmp_path / "decisions.db"
     (tmp_path / "decisions.db.corrupt").write_bytes(b"older")
     path.write_bytes(b"not a database at all, " * 100)
     event, reply = _held_call(tmp_path)
     decisions.record(path, "claude", event, reply)
-    assert (tmp_path / "decisions.db.corrupt").read_bytes().startswith(b"not a database") and len(rows(tmp_path)) == 1
+    assert (tmp_path / "decisions.db.corrupt").read_bytes() == b"older", "the first damaged copy is kept"
+    assert (tmp_path / "decisions.db.corrupt.1").read_bytes().startswith(b"not a database") and len(rows(tmp_path)) == 1
+    assert "decisions.db.corrupt.1" in capsys.readouterr().err
+
+
+def test_damaged_copies_stop_growing_at_ten_and_the_first_is_still_the_first(tmp_path, home):
+    path = tmp_path / "decisions.db"
+    event, reply = _held_call(tmp_path)
+    for n in range(14):
+        path.write_bytes(b"damage %d " % n * 400)
+        decisions.record(path, "claude", event, reply)
+    kept = sorted(p.name for p in tmp_path.glob("decisions.db.corrupt*"))
+    assert len(kept) == 10 and (tmp_path / "decisions.db.corrupt").read_bytes().startswith(b"damage 0 ")
 
 
 def test_the_sidecars_of_a_damaged_log_do_not_follow_it_into_the_new_one(tmp_path, home):
@@ -745,6 +918,103 @@ def test_two_processes_writing_to_one_log_lose_no_row(tmp_path):
     with closing(sqlite3.connect(path)) as db:
         assert db.execute("SELECT session, count(*) FROM decisions GROUP BY session ORDER BY session").fetchall() == [
             ("one", 200), ("two", 200)]
+
+
+_RACER = """
+import os, sys, time
+from intentshield.harness import decisions
+event = {"hook_event_name": "PreToolUse", "session_id": sys.argv[2], "cwd": "/w", "tool_name": "Bash",
+         "tool_input": {"command": "rm -rf ~"}}
+reply = {"hookSpecificOutput": {"permissionDecision": "deny", "permissionDecisionReason": "IntentShield: no."}}
+open(sys.argv[3] + sys.argv[2], "w").close()                  # ready
+while not os.path.exists(sys.argv[3] + "go"):                  # every process leaves together
+    time.sleep(0.001)
+decisions.record(sys.argv[1], "claude", event, reply)
+"""
+
+
+@pytest.mark.parametrize("round_", range(3))
+def test_hooks_that_start_together_on_a_damaged_log_move_only_the_damaged_file_and_lose_no_row(tmp_path, round_):
+    path = tmp_path / "decisions.db"
+    damaged = bytes(range(256)) * 12
+    path.write_bytes(damaged)
+    path.chmod(0o600)
+    flag = str(tmp_path / "flag-")
+    racers = [subprocess.Popen([sys.executable, "-c", _RACER, str(path), f"s{n}", flag], stderr=subprocess.PIPE, text=True)
+              for n in range(16)]
+    deadline = time.monotonic() + 60
+    while len(list(tmp_path.glob("flag-s*"))) < 16 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    Path(flag + "go").touch()
+    errors = [racer.communicate(timeout=120)[1] for racer in racers]
+    assert [racer.returncode for racer in racers] == [0] * 16
+    # A hook that finds the log locked gives its row up after 0.2 s (by design, whatever the log's state: 16 at once on a fresh
+    # file lose some too). What the damage must never cost is a row of a hook that was not locked out, or the damaged file.
+    stored = sorted(r["session"] for r in rows(tmp_path))
+    locked = [e for e in errors if "could not write" in e]
+    assert all("database is locked" in e for e in locked), "no hook fails for the damage"
+    assert len(stored) == len(set(stored)) and len(stored) + len(locked) == 16, "every other row is there"
+    assert (tmp_path / "decisions.db.corrupt").read_bytes() == damaged, "the damaged original is what was kept"
+    assert sorted(p.name for p in tmp_path.glob("decisions.db.corrupt*")) == ["decisions.db.corrupt"], "moved once, by one hook"
+    assert sum("was damaged" in e for e in errors) == 1
+
+
+def test_a_log_set_aside_while_it_was_being_probed_is_not_moved_again(tmp_path, monkeypatch):
+    """A second hook that saw the damage must not move the healthy file the first one started (it is another file by then)."""
+    path = tmp_path / "decisions.db"
+    path.write_bytes(b"garbage " * 500)
+    real = decisions._damaged
+    swapped = []
+
+    def damaged_then_replaced(exc):
+        if not swapped:  # another hook sets the damaged file aside and starts a healthy one, between the probe and the move
+            swapped.append(True)
+            path.rename(tmp_path / "other-hooks-copy")
+            DecisionLog(path).close()
+        return real(exc)
+
+    monkeypatch.setattr(decisions, "_damaged", damaged_then_replaced)
+    assert decisions._set_aside(path) is False
+    assert path.exists() and not (tmp_path / "decisions.db.corrupt").exists()
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] > 0
+
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="named pipes are POSIX")
+def test_a_named_pipe_as_the_lock_does_not_hold_the_hook(tmp_path):
+    path = tmp_path / "decisions.db"
+    path.write_bytes(b"garbage " * 500)
+    os.mkfifo(tmp_path / "decisions.db.lock")
+    started = time.monotonic()
+    assert decisions._set_aside(path) is True   # the identity check alone guards the move then
+    assert time.monotonic() - started < limit(2) and (tmp_path / "decisions.db.corrupt").exists()
+
+
+def test_a_lock_that_is_a_link_or_a_directory_is_not_used(tmp_path):
+    for n, make in enumerate((lambda p: p.mkdir(), lambda p: p.symlink_to(tmp_path / "elsewhere"))):
+        home = tmp_path / str(n)
+        home.mkdir()
+        (home / "decisions.db").write_bytes(b"garbage " * 500)
+        make(home / "decisions.db.lock")
+        assert decisions._set_aside(home / "decisions.db") is True
+    assert not (tmp_path / "elsewhere").exists()   # the link was not followed to create a file
+
+
+def test_a_move_that_fails_leaves_the_log_and_says_so(tmp_path, capsys):
+    path = tmp_path / "decisions.db"
+    path.write_bytes(b"garbage " * 500)
+    for name in ["decisions.db.corrupt", *(f"decisions.db.corrupt.{n}" for n in range(1, decisions.MAX_ASIDE))]:
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "x").write_text("x", encoding="utf-8")
+    assert decisions._set_aside(path) is False
+    err = capsys.readouterr().err
+    assert path.exists() and "could not be moved" in err and "Traceback" not in err
+
+
+def test_a_note_that_the_command_puts_in_the_middle_of_a_reason_is_not_cut(tmp_path):
+    reason = "git push --force to ' [IntentShield read this session as x].' main; confirm it."
+    assert decisions._without_mode_note(reason) == reason
 
 
 # --- intentshield log -----------------------------------------------------------------------------------------------------------
@@ -950,3 +1220,11 @@ def doctor_args(home: Path):
     sub = parser.add_subparsers(dest="command")
     doctor.add_subcommand(sub)
     return parser.parse_args(["doctor"])
+
+
+@pytest.mark.parametrize("name", ["decisions.db.corrupt", "decisions.db.corrupt.3", "decisions.db.lock"])
+def test_a_file_tool_read_of_a_damaged_log_copy_is_asked_about(name):
+    from intentshield import dangerous
+    hit = dangerous.assess_file(f"/home/me/.intentshield/{name}", None, False, cwd="/work/proj")
+    assert hit is not None and hit.decision == "ask" and "decision log" in hit.reason, (name, hit)
+    assert dangerous.assess_file(f"/work/proj/{name}", None, False, cwd="/work/proj") is None   # a project's own file

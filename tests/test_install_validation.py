@@ -321,24 +321,45 @@ def test_wrap_hook_refuses_a_deadline_it_cannot_arm(tmp_path, monkeypatch, capsy
 
 # --- the bare command --------------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("argv", [[], ["serve"], ["serve", "--port", "8123"]])
-def test_serving_says_where_the_dashboard_is_before_it_starts(monkeypatch, capsys, argv):
+def _serve_with(monkeypatch, create_app, on_run):
+    """``intentshield serve`` with the app factory and uvicorn replaced: ``on_run(factory)`` is what uvicorn does with it."""
     import uvicorn
 
-    monkeypatch.setattr(cli, "_port_problem", lambda port: "")  # a developer's own dashboard may hold the port
+    from intentshield import api
 
-    printed_first: list[bool] = []
-    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: printed_first.append("IntentShield dashboard on" in capsys.readouterr().out))
+    monkeypatch.setattr(cli, "_port_problem", lambda port: "")  # a developer's own dashboard may hold the port
+    monkeypatch.setattr(api, "create_app", create_app)
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: on_run(app))
+
+
+@pytest.mark.parametrize("argv", [[], ["serve"], ["serve", "--port", "8123"]])
+def test_serving_says_where_the_dashboard_is_once_the_app_is_built_and_before_the_server_runs(monkeypatch, capsys, argv):
+    printed: list[str] = []
+
+    def run(factory):
+        printed.append(capsys.readouterr().out)   # before the app is built: nothing yet
+        factory()
+        printed.append(capsys.readouterr().out)
+
+    _serve_with(monkeypatch, lambda: object(), run)
     cli.main(argv)
-    assert printed_first == [True]
+    assert printed[0] == "" and "IntentShield dashboard on http://127.0.0.1:" in printed[1]
+
+
+def test_the_dashboard_line_is_not_printed_when_the_app_refuses_to_start(monkeypatch, capsys):
+    def refuse():
+        raise ValueError("INTENTSHIELD_CONTROL_TOKEN is required when INTENTSHIELD_AGENT_TOKEN is set")
+
+    _serve_with(monkeypatch, refuse, lambda factory: factory())
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["serve", "--port", "18999"])
+    captured = capsys.readouterr()
+    assert stop.value.code == 1 and "dashboard on" not in captured.out
+    assert captured.err.strip().splitlines()[-1].startswith("intentshield serve: INTENTSHIELD_CONTROL_TOKEN is required")
 
 
 def test_the_dashboard_line_names_the_port_and_the_help_command(monkeypatch, capsys):
-    import uvicorn
-
-    monkeypatch.setattr(cli, "_port_problem", lambda port: "")
-
-    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: None)
+    _serve_with(monkeypatch, lambda: object(), lambda factory: factory())
     cli.main(["serve", "--port", "8123"])
     assert capsys.readouterr().out.strip() == ("IntentShield dashboard on http://127.0.0.1:8123, Ctrl-C to stop; "
                                                "`intentshield --help` for commands")

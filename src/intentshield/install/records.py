@@ -271,6 +271,9 @@ def _record_install(path: Path, home: Path | None, when: float | None = None) ->
             known.pop(str(path.resolve()), None)
         else:
             known[str(path.resolve())] = when
+        if not known:  # the last install was undone: no file of "{}" is left behind
+            record.unlink(missing_ok=True)
+            return
         _private_dir(record.parent)
         record.write_text(json.dumps(known, indent=2) + "\n", encoding="utf-8")
     except (OSError, ValueError):  # evidence for doctor only: it falls back to the file's modification time

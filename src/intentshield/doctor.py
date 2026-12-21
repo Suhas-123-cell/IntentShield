@@ -94,7 +94,10 @@ class Report:
 
 
 def _hooks(harness: str, path: Path) -> dict[str, list[dict[str, Any]]]:
-    """Our handlers in a settings file, by event (each with its "command" and, where set, the group's matcher)."""
+    """Our handlers in a settings file, by event (each with its "command" and, where set, the group's matcher). A path that is
+    there but is not a plain file (a named pipe would hold the reader until something writes to it) raises OSError."""
+    if path.exists() and not path.is_file():
+        raise OSError(f"{path} is not a plain file")
     if harness == "codex":
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     else:
@@ -365,15 +368,16 @@ def _argv_of(command: str) -> list[str]:
         return []
 
 
-def _options_on(commands: Iterable[str]) -> str:
-    """In words, the options of the installed hook commands that change what is checked ("" when none is on). --log-only is not
-    named: its own warning says it."""
+def _options_on(commands: Iterable[str], harness: str = "<harness>") -> str:
+    """In words, the options of the installed hook commands that change what is checked. A default install says that the shell and
+    file tools are not guarded, and how to guard them. --log-only is not named: its own warning says it."""
     words = {w for command in commands for w in _argv_of(command)}
-    on = []
-    if "--builtin-tools" in words:
-        on.append("shell, file and web tools guarded (--builtin-tools)")
-        if "--infra-rules" in words:
-            on.append("infrastructure rules on (--infra-rules)")
+    if "--builtin-tools" not in words:
+        return (f"; the shell and file tools are not guarded, only MCP calls (`intentshield install {harness} --builtin-tools` "
+                "guards them)")
+    on = ["shell, file and web tools guarded (--builtin-tools)"]
+    if "--infra-rules" in words:
+        on.append("infrastructure rules on (--infra-rules)")
     return "".join(f"; {item}" for item in on)
 
 
@@ -497,7 +501,7 @@ def _check_harness(report: Report, harness: str, path: Path, runs: Runs | None, 
             if matcher is not None and not _covers_mcp(harness, matcher):
                 report.line("FAIL", subject, f"the {event} matcher {matcher!r} does not match MCP tools, so no MCP "
                                              f"{what}; run `intentshield install {harness}` again")
-    _check_runs(report, subject, harness, path, home, runs, project, problems_before, _options_on(commands))
+    _check_runs(report, subject, harness, path, home, runs, project, problems_before, _options_on(commands, harness))
     return True
 
 
@@ -697,9 +701,9 @@ def _check_database_versions(report: Report, db: Path) -> None:
                         "proxy process is the same version.")
 
 
-def _builtin_hook_argvs(home: Path, cwd: Path) -> list[list[str]]:
-    """The command lines of the installed hooks that guard the built-in tools (--builtin-tools), the only ones that read the
-    allow list. A settings file that cannot be read is skipped: the check of that harness says why."""
+def installed_hook_argvs(home: Path, cwd: Path) -> list[tuple[str, list[str]]]:
+    """(harness, command line) of every installed IntentShield hook in the user's and the project's settings files, in the order
+    of ``install.HARNESSES``. A settings file that cannot be read is skipped: the check of that harness says why."""
     found = []
     for harness in install.HARNESSES:
         scopes = ("user",) if harness == "codex" else ("user", "project")
@@ -709,8 +713,39 @@ def _builtin_hook_argvs(home: Path, cwd: Path) -> list[list[str]]:
                 handlers = [h for hooks in _hooks(harness, path).values() for h in hooks] if path.exists() else []
             except (OSError, ValueError, tomllib.TOMLDecodeError):
                 continue
-            found += [argv for h in handlers if "--builtin-tools" in (argv := _argv_of(h["command"]))]
+            found += [(harness, _argv_of(h["command"])) for h in handlers]
     return found
+
+
+def _builtin_hook_argvs(home: Path, cwd: Path) -> list[list[str]]:
+    """The command lines of the installed hooks that guard the built-in tools (--builtin-tools), the only ones that read the
+    allow list."""
+    return [argv for _, argv in installed_hook_argvs(home, cwd) if "--builtin-tools" in argv]
+
+
+def _check_decision_log(report: Report, db: Path) -> None:
+    """A damaged decision log, as ``intentshield log`` would say it. The hooks move one aside at their next write."""
+    from .harness import decisions
+
+    if not db.name:
+        return
+    path = decisions.log_path(db)
+    if not path.exists():
+        return
+    try:
+        log = decisions.DecisionLog(path, readonly=True)
+        try:
+            log.counts()
+        finally:
+            log.close()
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        if isinstance(exc, sqlite3.Error) and decisions._damaged(exc):
+            what = (f"the decision log is damaged ({exc}), so `intentshield log` cannot print it. The next hook that checks a "
+                    f"call moves it aside (to {path.name}.corrupt) and starts a new one")
+        else:
+            what = (f"the decision log cannot be read ({exc}); `intentshield log` says the same. Move it aside and the hooks "
+                    "start a new one")
+        report.line("warn", str(path), what + ". It holds the record of past decisions only")
 
 
 def _check_allow_list(report: Report, db: Path, named_by_environment: bool, hook_argvs: list[list[str]] | None = None) -> None:
@@ -757,6 +792,7 @@ def doctor(home: Path | None = None, cwd: Path | None = None, db: Path | None = 
     report = Report(home, verbose)
     runs = _last_runs(db)
     _check_database_versions(report, db)
+    _check_decision_log(report, db)
     _check_allow_list(report, db, from_environment, _builtin_hook_argvs(home, cwd))
     guarded = []
     for harness in install.HARNESSES:

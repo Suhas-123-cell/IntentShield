@@ -90,7 +90,9 @@ _ALLOW_FILE = "allow.json"
 _LOG_FILE = "decisions.db"
 _WHY_LOG_TEXT = ("this names IntentShield's decision log, which holds the commands the guard held in earlier sessions and other "
                  "projects (the user reads it with `intentshield log`).")
-_OWN_RECORD = re.compile(r"(?:^|/)\.intentshield/(allow\.json|decisions\.db(?:-wal|-shm|-journal)?)$", re.I)
+# The log's own files, and the copies a damaged log is moved to (``decisions.db.corrupt``, ``.corrupt.1`` to ``.corrupt.9``).
+_OWN_RECORD = re.compile(r"(?:^|/)\.intentshield/(allow\.json|decisions\.db(?:-wal|-shm|-journal|\.corrupt(?:\.\d)?|\.lock)?)$",
+                         re.I)
 
 
 def own_record(path: str) -> str | None:

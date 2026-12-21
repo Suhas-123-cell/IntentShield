@@ -5,6 +5,7 @@ import json
 import sys
 from pathlib import Path
 
+from intentshield import mcp_verify
 from intentshield.mcp_verify import main, verify_mcp
 
 
@@ -258,14 +259,63 @@ def test_a_proxy_that_cannot_start_shows_its_own_message_on_stderr(tmp_path: Pat
     assert "FAIL:" in err and "does not exist" in err
 
 
-def test_a_clients_mcp_file_given_to_config_is_told_to_use_the_proxy_config_wrap_wrote(tmp_path: Path, capsys) -> None:
+def test_a_clients_mcp_file_given_to_config_is_told_what_to_pass_and_how_to_check_a_wrapped_server(tmp_path, capsys) -> None:
     client = tmp_path / ".mcp.json"
     client.write_text(json.dumps({"mcpServers": {"fs": {"command": "npx", "args": ["-y", "some-server"]}}}), encoding="utf-8")
     assert main(["--config", str(client), "--summary"]) == 1
     captured = capsys.readouterr()
     assert "FAIL: ValidationError" in captured.err
-    assert "not a proxy config" in captured.err and "~/.intentshield/proxies/" in captured.err and "--demo" in captured.err
+    err = " ".join(captured.err.split())
+    assert "not a proxy config" in err and "client's MCP file" in err
+    assert "configs/mcp-proxy.demo.json" in err and "--demo" in err and "intentshield doctor --connect" in err
+    assert "~/.intentshield/proxies/" not in err, "the file wrap writes is not what --config takes"
     assert "FAIL 0/1 checks" in captured.out
+
+
+def _wrap_written(tmp_path: Path) -> Path:
+    """The config ``intentshield wrap`` writes for a stdio server, by wrap's own function."""
+    from intentshield.install import wrapping
+
+    server = {"command": sys.executable, "args": ["-m", "intentshield.demo_mcp_server"]}
+    path = tmp_path / "wrapped.json"
+    path.write_text(json.dumps(wrapping.proxy_config("demo", server, tmp_path / "proxies")), encoding="utf-8")
+    return path
+
+
+def test_the_policy_checks_are_not_applicable_to_a_config_wrap_wrote(tmp_path: Path) -> None:
+    path = _wrap_written(tmp_path)
+    assert mcp_verify.written_by_wrap(path)
+    report = asyncio.run(verify_mcp(path))
+    by_id = {c["id"]: c["status"] for c in report["checks"]}
+    assert {by_id[i] for i in mcp_verify._POLICY_CHECK_IDS} == {"N/A"}
+    assert report["status"] == "PASS" and report["summary"]["failed"] == 0
+    assert report["summary"]["not_applicable"] == 6 and report["summary"]["passed"] == 7
+    assert "doctor --connect" in report["next_actions"][0]
+
+
+def test_the_summary_of_a_wrapped_config_says_which_checks_do_not_apply(tmp_path: Path, capsys) -> None:
+    assert main(["--config", str(_wrap_written(tmp_path)), "--summary"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("PASS 7/7 checks, 6 not applicable")
+    assert "N/A allowed_policy_coverage" in out and "has no tool policy" in out and "FAIL" not in out
+
+
+def test_a_gateway_config_is_not_taken_for_one_wrap_wrote(tmp_path: Path) -> None:
+    assert not mcp_verify.written_by_wrap(_write_config(tmp_path))          # it has a policy
+    assert not mcp_verify.written_by_wrap(tmp_path / "missing.json")
+    wrapped = json.loads(_wrap_written(tmp_path).read_text(encoding="utf-8"))
+    for change in ({"allowed_tools": ["demo:*"]}, {"prohibited_tools": []}):
+        other = tmp_path / "other.json"
+        other.write_text(json.dumps({**wrapped, **change}), encoding="utf-8")
+        assert not mcp_verify.written_by_wrap(other)
+    del wrapped["tool_catalog_dir"]
+    other.write_text(json.dumps(wrapped), encoding="utf-8")
+    assert not mcp_verify.written_by_wrap(other)
+
+
+def test_a_gateway_config_keeps_its_summary_with_no_not_applicable_key(tmp_path: Path) -> None:
+    report = asyncio.run(verify_mcp(_write_config(tmp_path)))
+    assert "not_applicable" not in report["summary"] and all(c["status"] != "N/A" for c in report["checks"])
 
 
 def test_other_failures_do_not_get_the_proxy_config_hint(tmp_path: Path, capsys) -> None:

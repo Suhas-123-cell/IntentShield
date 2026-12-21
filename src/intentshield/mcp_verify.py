@@ -589,6 +589,34 @@ def _catalog_integrity(catalog: list[Any]) -> tuple[list[str], dict[str, Any]]:
     )
 
 
+# The checks of what a gateway config allows, prohibits, treats as read-only and binds to destinations and resources.
+_POLICY_CHECK_IDS = ("allowed_policy_coverage", "prohibited_policy_coverage", "policy_partition", "read_only_policy",
+                     "destination_policy", "resource_policy")
+_WRAP_KEYS = {"upstreams", "database_path", "threat_memory_path", "tool_catalog_dir"}
+_WRAP_UPSTREAM_KEYS = {"server_id", "transport", "command", "args", "env_from_env"}
+NOT_APPLICABLE = "N/A"
+
+
+def written_by_wrap(path: Path) -> bool:
+    """Whether the file is a transparent-proxy config as ``intentshield wrap`` writes it (``install.wrapping.proxy_config``): the
+    four keys it writes and nothing else, over stdio servers named by command. It has no tool policy to verify: the transparent
+    proxy checks each call by its content."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    upstreams = raw.get("upstreams") if isinstance(raw, dict) else None
+    return (isinstance(raw, dict) and set(raw) == _WRAP_KEYS and isinstance(upstreams, list) and bool(upstreams)
+            and all(isinstance(u, dict) and u.get("transport") == "stdio" and set(u) <= _WRAP_UPSTREAM_KEYS for u in upstreams))
+
+
+def _not_applicable(checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The checks of a gateway's tool policy, marked N/A for a config written by ``wrap`` (it has none: they failed on it)."""
+    return [{"id": c["id"], "status": NOT_APPLICABLE,
+             "message": "Not applicable: a transparent-proxy config written by `intentshield wrap` has no tool policy; the "
+                        "proxy checks each call by its content."} if c["id"] in _POLICY_CHECK_IDS else c for c in checks]
+
+
 def _structure_checks(config: MCPProxyConfig, downstream_names: list[str], catalog: list[Any]) -> list[dict[str, Any]]:
     """The checks that read the configuration, the surface the client sees and the catalog, not what the proxy does."""
     checks: list[dict[str, Any]] = [
@@ -654,6 +682,7 @@ def _report(path: Path, verification_mode: str, config: MCPProxyConfig, checks: 
     failed = sum(item["status"] == "FAIL" for item in checks)
     warnings = sum(item["status"] == "WARN" for item in checks)
     passed = sum(item["status"] == "PASS" for item in checks)
+    skipped = sum(item["status"] == NOT_APPLICABLE for item in checks)
     status = "PASS" if failed == 0 else "FAIL"
     return {
         "status": status,
@@ -662,6 +691,7 @@ def _report(path: Path, verification_mode: str, config: MCPProxyConfig, checks: 
             "failed": failed,
             "warnings": warnings,
             "guarded_tools_discovered": len(catalog),
+            **({"not_applicable": skipped} if skipped else {}),   # only for a config written by wrap
         },
         "checks": checks,
         "next_actions": _next_actions(status, verification_mode),
@@ -709,6 +739,9 @@ async def verify_mcp(
 
     checks = _structure_checks(config, downstream_names, catalog)
     checks.extend(behavioral_checks)
+    wrapped = written_by_wrap(path)
+    if wrapped:
+        checks = _not_applicable(checks)
     checks.append(
         _check(
             "non_executing_verification",
@@ -717,7 +750,12 @@ async def verify_mcp(
             details={"invoked_gateway_tools": invoked_tools},
         )
     )
-    return _report(path, verification_mode, config, checks, downstream_names, catalog)
+    report = _report(path, verification_mode, config, checks, downstream_names, catalog)
+    if wrapped:
+        report["next_actions"].insert(
+            0, "This is a transparent-proxy config written by `intentshield wrap`: the tool-policy checks do not apply to it. "
+               "`intentshield doctor --connect` checks the servers wrap installed.")
+    return report
 
 
 def _failure_report(config_path: str | Path, exc: Exception) -> dict[str, Any]:
@@ -864,9 +902,10 @@ def _verify_and_print(args: argparse.Namespace) -> int:
         chain = _type_chain(exc)
         print(f"intentshield-mcp-verify: FAIL: {chain}", file=sys.stderr)
         if "ValidationError" in chain.split(" > "):
-            print("intentshield-mcp-verify: this file is not a proxy config. --config takes the file that `intentshield wrap` "
-                  "wrote for a server (under ~/.intentshield/proxies/, or the --out-dir given to wrap), not a client's MCP "
-                  "file such as .mcp.json. Pass that file, or use --demo to try the bundled one.", file=sys.stderr)
+            print("intentshield-mcp-verify: this file is not a proxy config. It looks like a client's MCP file (such as "
+                  ".mcp.json). --config takes a proxy config such as configs/mcp-proxy.demo.json of the repository; --demo "
+                  "tries the bundled one. To check the servers that `intentshield wrap` put behind the proxy, run "
+                  "`intentshield doctor --connect`.", file=sys.stderr)
         if mode == "stdio_wire":
             tail = _child_stderr_tail(args.config)
             if tail:
@@ -884,10 +923,15 @@ def _verify_and_print(args: argparse.Namespace) -> int:
 def _summary(report: dict[str, Any]) -> str:
     """``PASS 13/13 checks``, then a line for each check that did not pass."""
     checks = [c for c in report.get("checks") or [] if isinstance(c, dict)]
+    skipped = [c for c in checks if c.get("status") == NOT_APPLICABLE]
     passed = sum(c.get("status") == "PASS" for c in checks)
-    lines = [f"{report.get('status')} {passed}/{len(checks)} checks"]
+    lines = [f"{report.get('status')} {passed}/{len(checks) - len(skipped)} checks"
+             + (f", {len(skipped)} not applicable" if skipped else "")]
+    if skipped:
+        lines.append(f"  N/A {', '.join(str(c.get('id')) for c in skipped)}: a transparent-proxy config written by `intentshield "
+                     "wrap` has no tool policy")
     for c in checks:
-        if c.get("status") != "PASS":
+        if c.get("status") not in ("PASS", NOT_APPLICABLE):
             details = c.get("details")
             why = details.get("error") if isinstance(details, dict) else None
             lines.append(f"  {c.get('status')} {c.get('id')}: {c.get('message', '')}"

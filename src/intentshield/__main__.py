@@ -29,6 +29,7 @@ import argparse
 import contextlib
 import os
 import sys
+from typing import Any
 
 from . import __version__, _launch, check, doctor, install, scan
 from .harness import allowlist, decisions
@@ -67,12 +68,21 @@ def serve(port: int = 8000) -> None:
         print(f"intentshield serve: {problem}", file=sys.stderr)
         raise SystemExit(1)
     configure_logging()
-    print(f"IntentShield dashboard on http://127.0.0.1:{port}, Ctrl-C to stop; `intentshield --help` for commands", flush=True)
+
+    def app() -> Any:
+        """The app factory uvicorn calls. The app is built first, and it refuses to start (an agent token with no control
+        token, a proxy config that does not load) before the dashboard line is printed: the line promises a server."""
+        from .api import create_app
+
+        built = create_app()
+        print(f"IntentShield dashboard on http://127.0.0.1:{port}, Ctrl-C to stop; `intentshield --help` for commands",
+              flush=True)
+        return built
+
     # No proxy headers: every local client would be a trusted proxy and could pick its own
     # address in X-Forwarded-For, dodging the rate limit.
     try:
-        uvicorn.run("intentshield.api:create_app", factory=True, host="127.0.0.1", port=port, reload=False,
-                    proxy_headers=False)
+        uvicorn.run(app, factory=True, host="127.0.0.1", port=port, reload=False, proxy_headers=False)
     except ValueError as exc:   # a setting the server refuses to start with (an agent token with no control token)
         print(f"intentshield serve: {exc}", file=sys.stderr)
         raise SystemExit(1) from None

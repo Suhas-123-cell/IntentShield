@@ -17,6 +17,7 @@ from intentshield import translation
 from . import hooks, records
 from .hooks import (
     _HOOK,
+    HARNESSES,
     _our_commands,
     _refuse_ephemeral,
     _say_what_was_replaced,
@@ -277,7 +278,22 @@ def uninstall(harness: str, scope: str = "user", dry_run: bool = False,
     if scope == "user":
         for line in _installs_elsewhere(harness, path, home):
             print(line)
+    if not dry_run:
+        _forget_versions_when_nothing_is_installed(home, cwd)
     return done
+
+
+def _forget_versions_when_nothing_is_installed(home: Path | None, cwd: Path | None) -> None:
+    """Removes ``~/.intentshield/harness-versions.json`` (what the hooks read to choose their replies) once no harness has
+    IntentShield's hooks in its user or project settings file. A record of a version that nothing uses is not left behind; one
+    that may still be used stays."""
+    scopes = [(h, scope) for h in HARNESSES for scope in (("user",) if h == "codex" else ("user", "project"))]
+    if any(_holds_hooks_of(h, settings_path(h, scope, home, cwd)) for h, scope in scopes):
+        return
+    try:
+        translation._cache(home).unlink(missing_ok=True)
+    except OSError:  # a record for the hooks' speed only
+        pass
 
 
 def _runs_hook_for(command: str, harness: str) -> bool:

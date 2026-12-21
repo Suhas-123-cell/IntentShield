@@ -13,15 +13,17 @@ an answer.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import re
 import shlex
 import sqlite3
+import stat
 import sys
 import time
-from collections.abc import Callable
-from contextlib import closing
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +44,8 @@ HELD = ("ask", "deny")
 RESULT = ("warn", "replace")
 RELAXED = "relaxed"   # a call the rules would have asked about, let through by an entry of the user's allow list
 _COLUMNS = ("at", "harness", "session", "cwd", "event", "tool", "kind", "decision", "reason", "target", "enforced", "refused")
+# What ``translation.Semantics.mode_note`` puts in a reason (how the session was read). It goes to the harness, not into the log.
+MODE_NOTE = " [IntentShield read this session as "
 # What ``translation.ask_refusal`` puts after the rule's own reason when it sends an ask as a refusal (a harness that cannot ask).
 ASK_REFUSED = " (IntentShield wanted the user to confirm this call, but "
 
@@ -74,10 +78,14 @@ def log_path(db: str | Path) -> Path:
 # shape): the value after a name such as password, secret or token (joined with = or :, or after a space when the name is a
 # flag or an identifier with an underscore: ``--password V``, ``aws_secret_access_key V``), after ``Bearer`` and the
 # Authorization and cookie headers, after ``-u user:``, ``-p`` and ``sshpass -p``, the here-string of ``--password-stdin`` and
-# a private key from its BEGIN line on. A plain word is not a name: ``grep -r password src/`` stays as typed. Every
-# quantifier is bounded, so the scan is linear.
+# a private key from its BEGIN line on. A name that ends in ``_KEY`` or ``-KEY`` (``STRIPE_KEY``, ``signing-key``) is one too,
+# but the bare word is not (``--key 2``, ``MONKEY``). Three tools take a secret in a place of their own and are read only inside
+# their own command: curl (``--user``, ``--proxy-user``), redis-cli (``-a``) and az login (``-p``). Three shapes are masked by
+# their form: a Vault token (``hvs.``, or the older ``s.`` and 24 letters and digits), a Slack webhook path and the key of a
+# Sentry DSN. A plain word is not a name: ``grep -r password src/`` stays as typed. Every quantifier is bounded, so the scan is
+# linear.
 _WORD = (r"(?:passw(?:or)?d|passphrase|(?<=[_-])pass|(?<=[_-])pwd|secret|token|api[_-]?key|access[_-]?key|credential"
-         r"|private[_-]?key)")
+         r"|private[_-]?key|(?<=[A-Za-z0-9][_-])key)")
 _VALUE = r"""(?:\[[^\]\n]{1,80}\]|"[^"\n]{1,2000}"|'[^'\n]{1,2000}'|["'][^"'\n]{1,2000}|[^\s'"]{1,2000})"""
 _LATER = r"(?![-$|&;<>])"  # a value that is not the next flag, a variable, an operator or a redirection
 _PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]{0,40}PRIVATE KEY"
@@ -103,15 +111,68 @@ _COOKIE = r"(?=['\"]?[^\s'\";]{1,100}=)"  # a cookie, not the name of a cookie j
 _COOKIE_LONG = re.compile(rf"(?P<head>(?:^|(?<=\s))--cookie[=\s]\s{{0,3}}){_COOKIE}(?P<value>{_VALUE})")
 _COOKIE_SHORT = re.compile(rf"(?P<head>(?:^|(?<=\s))-b\s{{0,3}}){_COOKIE}(?P<value>{_VALUE})")
 _CURL = re.compile(r"\bcurl\b[^|;&\n]{0,2000}")
+_CURL_USER = re.compile(rf"(?P<head>(?:^|(?<=\s))(?:--user|--proxy-user|-U)(?:=|\s{{1,3}})[^\s:]{{1,200}}:)(?P<value>{_VALUE})")
+_REDIS_CLI = re.compile(r"\bredis-cli\b[^|;&\n]{0,2000}")
+_REDIS_AUTH = re.compile(rf"(?P<head>(?:^|(?<=\s))(?:-a|--pass)\s{{1,3}}){_LATER}(?P<value>{_VALUE})")
+_AZ_LOGIN = re.compile(r"\baz\s{1,3}login\b[^|;&\n]{0,2000}")
+_AZ_PASSWORD = re.compile(rf"(?P<head>(?:^|(?<=\s))-p\s{{1,3}}){_LATER}(?P<value>{_VALUE})")
+# A Vault token is a secret by its shape alone. The old ``s.`` token has no prefix to tell it by, so it must stand alone and
+# hold a letter and a digit (24 random letters and digits all but always do).
+_VAULT = re.compile(r"(?P<head>)(?P<value>(?<![\w./-])(?:hv[sbr]\.[\w-]{20,200}|s\.(?=[A-Za-z0-9]{0,23}\d)"
+                    r"(?=[A-Za-z0-9]{0,23}[A-Za-z])[A-Za-z0-9]{24})(?![\w.-]))")
+_SLACK_HOOK = re.compile(r"(?P<head>\bhooks\.slack\.com/(?:services|triggers|workflows)/)(?P<value>[\w/-]{1,200})")
+# The key of a Sentry DSN (``https://KEY@o1.ingest.sentry.io/1``, or a key of 32 hex digits on another host).
+_SENTRY_DSN = re.compile(r"(?P<head>\bhttps?://)(?P<value>(?:\w{8,64}(?::\w{1,64})?(?=@[\w.-]{0,100}sentry\.io\b)"
+                         r"|[0-9a-f]{32}(?=@[\w.-]{1,100}/\d{1,12}\b)))")
 _SECRET_PATTERNS = (_AUTHORIZATION, _HEADER_FLAG, _NAMED_SECRET, _SPACED_SECRET, _BEARER, _FLAG_SECRET, _SSHPASS, _LOGIN,
-                    _STDIN_TEXT, _COOKIE_LONG)
+                    _STDIN_TEXT, _COOKIE_LONG, _VAULT, _SLACK_HOOK, _SENTRY_DSN)
+# (the command's own text, the patterns read only inside it): ``-b`` is a cookie for curl, and ``git checkout -b`` is not
+_IN_COMMAND = ((_CURL, (_COOKIE_SHORT, _CURL_USER)), (_REDIS_CLI, (_REDIS_AUTH,)), (_AZ_LOGIN, (_AZ_PASSWORD,)))
 _MASK = "[masked]"
 _DONE = re.compile(r"(?:\w+\s{1,3})?\[[^\]\n]{1,80}\]")  # a value that is already a mask: ``[masked]``, ``[anthropic_key sk-a…]``
 
 
+# A token a reason already shows cut short (``ghp_…``, as ``credentials.masked`` writes it): not a secret.
+_ABBREVIATED = re.compile(r"[\w-]{1,8}…")
+# The punctuation a sentence or a command puts after a value (``(github_token ghp_x); confirm it``, ``--password x;``): it is not
+# part of the secret, and the mask must not eat it. (``!`` and ``?`` are not here: a password ends in them.)
+_TAIL = re.compile(r"[)\]};,.]+$")
+
+
 def _hide(match: re.Match[str]) -> str:
     value = match["value"]
-    return match["head"] + (value if _DONE.fullmatch(value.strip("'\"")) else _MASK)
+    if _DONE.fullmatch(value.strip("'\"")):
+        return match["head"] + value
+    tail = _TAIL.search(value)
+    value, after = (value[:tail.start()], tail[0]) if tail and tail.start() else (value, "")
+    return match["head"] + (value if _ABBREVIATED.fullmatch(value) else _MASK) + after
+
+
+def _in_command(text: str, patterns: tuple[re.Pattern[str], ...]) -> str:
+    for pattern in patterns:
+        text = pattern.sub(_hide, text)
+    return text
+
+
+def _in_match(patterns: tuple[re.Pattern[str], ...], match: re.Match[str]) -> str:
+    return _in_command(match[0], patterns)
+
+
+def _without_mode_note(reason: str) -> str:
+    """``reason`` without the note about how the session was read that the hook adds after it
+    (``translation.Semantics.mode_note``), and without what can follow the note in the reply: the words that say why an ask was
+    passed on, or the words that tell the model not to retry. The reply to the harness has them, the stored row does not."""
+    cut = reason.rfind(MODE_NOTE)
+    if cut < 0:
+        return reason
+    # only a note in the hook's own shape at the very end: one that the command text puts in the middle stays
+    return reason[:cut].rstrip() if _MODE_TAIL.fullmatch(reason[cut:].removesuffix(NO_RETRY).rstrip()) else reason
+
+
+# ``translation.Semantics.mode_note``: the mode, how it was read (with the ancestry source in brackets), and the words that say
+# why an ask was passed on, if any.
+_MODE_TAIL = re.compile(r" \[IntentShield read this session as (?:interactive|headless|yolo|unknown): [^\[\]\n]{0,300}"
+                        r"(?: \[ancestry: [^\[\]\n]{0,80}\])?\](?: [^\[\]\n]{1,400}\.)?")
 
 
 def _kept(text: Any, limit: int) -> str:
@@ -127,7 +188,8 @@ def _kept(text: Any, limit: int) -> str:
         return ""
     for pattern in _SECRET_PATTERNS:
         masked = pattern.sub(_hide, masked)
-    masked = _CURL.sub(lambda m: _COOKIE_SHORT.sub(_hide, m[0]), masked)  # -b is a cookie for curl; git checkout -b is not
+    for command, inside in _IN_COMMAND:
+        masked = command.sub(functools.partial(_in_match, inside), masked)
     return masked if len(masked) <= limit else masked[: limit - 1] + "…"
 
 
@@ -167,8 +229,8 @@ class DecisionLog:
             "INSERT INTO decisions (at, harness, session, cwd, event, tool, kind, decision, reason, target, enforced, refused) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (self.clock(), harness, _kept(session, _NAME_CHARS), _kept(cwd, _NAME_CHARS * 4), _kept(event, _NAME_CHARS),
-             _kept(tool, _NAME_CHARS), kind, decision, _kept(reason, REASON_CHARS), _kept(target, TARGET_CHARS), int(enforced),
-             int(refused)))
+             _kept(tool, _NAME_CHARS), kind, decision, _kept(_without_mode_note(reason), REASON_CHARS),
+             _kept(target, TARGET_CHARS), int(enforced), int(refused)))
 
     def _has_refused(self) -> bool:
         """False for a log written before ``refused`` existed and opened read-only (nothing migrates it then)."""
@@ -205,6 +267,7 @@ class DecisionLog:
             row["at"] = float(row["at"]) if isinstance(row["at"], (int, float)) else 0.0
             row["enforced"] = bool(row["enforced"])
             row["refused"] = bool(row["refused"])
+            row["reason"] = _without_mode_note(row["reason"])  # rows an earlier version wrote still carry the note
         return out[::-1]
 
     def counts(self, since: float | None = None, harness: str | None = None) -> dict[tuple[str, bool], int]:
@@ -340,20 +403,89 @@ def _damaged(exc: sqlite3.Error) -> bool:
     return "locked" not in text and (type(exc) is sqlite3.DatabaseError or "not a database" in text or "malformed" in text)
 
 
-def _set_aside(path: Path) -> bool:
-    """Moves a damaged log to ``decisions.db.corrupt`` (an older one there is replaced) so the next write starts a new one, and
-    says so on stderr. False when the file reads fine after all (another hook has already replaced it)."""
+MAX_ASIDE = 10  # damaged copies kept: decisions.db.corrupt, then .corrupt.1 to .corrupt.9 (after that the last is replaced)
+_ASIDE_WAIT = 1.0  # seconds a hook waits for another hook that is moving a damaged log, before it gives the row up
+
+try:
+    import fcntl
+except ImportError:  # Windows: no lock file; the file's identity is still checked before it is moved
+    fcntl = None  # type: ignore[assignment]
+
+
+@contextmanager
+def _aside_lock(path: Path) -> Iterator[None]:
+    """One hook at a time moves a damaged log: hooks of parallel tool calls start together, and a second one that saw the damage
+    must find the first one's new file healthy instead of moving it. A lock that cannot be had (no ``fcntl``, a directory that
+    cannot be written, another hook that holds it for over a second) leaves the check of the file's identity (``_set_aside``) as
+    the only guard. The lock file is opened without blocking and without following a link, and used only when it is a plain
+    file: a named pipe there would otherwise hold the hook until something reads it."""
+    handle: int | None = None
+    if fcntl is not None:
+        try:
+            handle = os.open(path.with_name(path.name + ".lock"),
+                             os.O_RDWR | os.O_CREAT | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            if not stat.S_ISREG(os.fstat(handle).st_mode):
+                os.close(handle)
+                handle = None
+                raise OSError("the lock is not a plain file")
+            deadline = time.monotonic() + _ASIDE_WAIT
+            while True:
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.005)
+        except OSError:
+            pass
     try:
-        with closing(sqlite3.connect(path, timeout=_WRITE_TIMEOUT)) as db:
-            db.execute("SELECT count(*) FROM sqlite_master").fetchone()
-        return False
-    except sqlite3.Error as exc:
-        if not _damaged(exc):
+        yield
+    finally:
+        if handle is not None:
+            os.close(handle)  # closing it releases the lock
+
+
+def _aside_name(path: Path) -> Path:
+    """Where the next damaged copy goes: ``decisions.db.corrupt`` if it is free, else the first free of ``.corrupt.1`` to
+    ``.corrupt.9``; with all of them taken the last one is replaced, so the first damaged copy (the one nearest the cause)
+    stays."""
+    names = [path.with_name(path.name + ".corrupt"), *(path.with_name(f"{path.name}.corrupt.{n}") for n in range(1, MAX_ASIDE))]
+    return next((name for name in names if not name.exists()), names[-1])
+
+
+def _identity(path: Path) -> tuple[int, int] | None:
+    try:
+        found = os.stat(path)
+    except OSError:
+        return None
+    return found.st_dev, found.st_ino
+
+
+def _set_aside(path: Path) -> bool:
+    """Moves a damaged log to ``decisions.db.corrupt`` (or the next free numbered name: a copy set aside earlier is kept) so the
+    next write starts a new one, and says so on stderr. False when the file reads fine after all, or is not the file that was
+    probed any more (another hook has already replaced it). Only one hook does this at a time (``_aside_lock``)."""
+    with _aside_lock(path):
+        probed = _identity(path)
+        try:
+            with closing(sqlite3.connect(path, timeout=_WRITE_TIMEOUT)) as db:
+                db.execute("SELECT count(*) FROM sqlite_master").fetchone()
             return False
-    aside = path.with_name(path.name + ".corrupt")
-    os.replace(path, aside)
-    for suffix in ("-wal", "-shm"):  # the rest of the old file must not be read into the new one
-        path.with_name(path.name + suffix).unlink(missing_ok=True)
+        except sqlite3.Error as exc:
+            if not _damaged(exc):
+                return False
+        if probed is None or _identity(path) != probed:  # another hook moved the damaged file and started a new one
+            return False
+        aside = _aside_name(path)
+        try:
+            os.replace(path, aside)
+        except OSError as exc:   # the name is a directory, or the directory cannot be written: the log stays where it is
+            print(f"IntentShield: the decision log {path} is damaged and could not be moved to {aside} ({exc.strerror}); "
+                  "calls are still checked, but not logged.", file=sys.stderr)
+            return False
+        for suffix in ("-wal", "-shm"):  # the rest of the old file must not be read into the new one
+            path.with_name(path.name + suffix).unlink(missing_ok=True)
     print(f"IntentShield: the decision log {path} was damaged, so it was moved to {aside} and a new one is started. "
           "The rows of the old file are not read any more.", file=sys.stderr)
     return True
@@ -369,8 +501,9 @@ def _write(path: Path, row: dict[str, Any]) -> None:
                 log.close()
             return
         except sqlite3.DatabaseError as exc:
-            if attempt or not _damaged(exc) or not _set_aside(path):
+            if attempt or not _damaged(exc):
                 raise
+            _set_aside(path)  # moved, or already replaced by another hook: either way the next try opens a readable file
 
 
 def silent(harness: str, event: Any) -> dict[str, Any] | None:

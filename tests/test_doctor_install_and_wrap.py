@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 import pytest
+from timelimits import limit
 
 from intentshield import doctor, install
 from intentshield.harness import HarnessGuard, handle
@@ -693,7 +694,8 @@ def test_install_says_that_shell_and_file_tools_are_guarded_only_with_the_option
 # --- the ok line says which options are on -----------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("options, said", [
-    ({}, ""),
+    ({}, "; the shell and file tools are not guarded, only MCP calls "
+         "(`intentshield install claude --builtin-tools` guards them)"),
     ({"builtin_tools": True}, "; shell, file and web tools guarded (--builtin-tools)"),
     ({"builtin_tools": True, "infra_rules": True},
      "; shell, file and web tools guarded (--builtin-tools); infrastructure rules on (--infra-rules)"),
@@ -737,3 +739,96 @@ def test_log_only_does_not_say_a_call_is_blocked_when_the_version_cannot_be_read
     out = _doctor(home, cwd, capsys)[1]
     line = next(ln for ln in out.splitlines() if ln.startswith(f"warn {harness}") and "could not be read" in ln)
     assert "blocked instead" not in line and "nothing is blocked (log-only)" in line
+
+
+# --- the decision log: a damaged one is reported, as `intentshield log` would ------------------------------------------------
+
+def _installed_and_ran(tmp_path: Path, home: Path) -> Path:
+    cwd = tmp_path / "work"
+    cwd.mkdir(exist_ok=True)
+    install.install("claude", home=home, cwd=cwd, hook=_exe(tmp_path), translate=False)
+    _ran(_db(home), "claude", time.time() + 5)
+    return cwd
+
+
+def test_doctor_warns_of_a_damaged_decision_log_and_says_what_the_hooks_do(tmp_path: Path, home: Path, capsys):
+    cwd = _installed_and_ran(tmp_path, home)
+    (home / ".intentshield" / "decisions.db").write_bytes(bytes(range(256)) * 12)
+    rc, out = _doctor(home, cwd, capsys)
+    line = next(ln for ln in out.splitlines() if "decisions.db" in ln)
+    assert line.startswith("warn ") and "is damaged" in line and "`intentshield log` cannot print it" in line
+    assert "decisions.db.corrupt" in line
+    assert rc == 0, "a log is evidence only: a damaged one is a warning, not a problem"
+
+
+def test_doctor_says_nothing_of_a_healthy_or_a_missing_decision_log(tmp_path: Path, home: Path, capsys):
+    from intentshield.harness.decisions import DecisionLog
+
+    cwd = _installed_and_ran(tmp_path, home)
+    assert "decisions.db" not in _doctor(home, cwd, capsys)[1]
+    DecisionLog(home / ".intentshield" / "decisions.db").close()
+    assert "decisions.db" not in _doctor(home, cwd, capsys)[1]
+
+
+def test_doctor_reports_a_decision_log_it_cannot_read_otherwise_than_damaged(tmp_path: Path, home: Path, capsys):
+    cwd = _installed_and_ran(tmp_path, home)
+    (home / ".intentshield" / "decisions.db").mkdir()   # a directory where the file should be
+    rc, out = _doctor(home, cwd, capsys)
+    line = next(ln for ln in out.splitlines() if "decisions.db" in ln)
+    assert line.startswith("warn ") and "cannot be read" in line
+
+
+# --- uninstall leaves no empty record behind -------------------------------------------------------------------------
+
+def test_uninstall_removes_the_install_record_when_it_is_empty_and_the_version_record_when_nothing_is_installed(
+        tmp_path: Path, home: Path, capsys):
+    cwd = tmp_path / "work"
+    cwd.mkdir()
+    install.install("claude", home=home, cwd=cwd, hook=_exe(tmp_path), translate=False)
+    install.install("gemini", home=home, cwd=cwd, hook=_exe(tmp_path), translate=False)
+    state = home / ".intentshield"
+    (state / "harness-versions.json").write_text('{"claude": {"version": "2.1.200"}}', encoding="utf-8")
+    assert json.loads((state / "installs.json").read_text(encoding="utf-8"))
+    install.uninstall("claude", home=home, cwd=cwd)
+    assert (state / "installs.json").exists() and (state / "harness-versions.json").exists(), "gemini is still installed"
+    install.uninstall("gemini", home=home, cwd=cwd)
+    capsys.readouterr()
+    assert not (state / "installs.json").exists(), "no file of {} is left"
+    assert not (state / "harness-versions.json").exists()
+
+
+def test_a_dry_run_uninstall_keeps_the_records(tmp_path: Path, home: Path):
+    cwd = tmp_path / "work"
+    cwd.mkdir()
+    install.install("claude", home=home, cwd=cwd, hook=_exe(tmp_path), translate=False)
+    state = home / ".intentshield"
+    (state / "harness-versions.json").write_text("{}", encoding="utf-8")
+    install.uninstall("claude", home=home, cwd=cwd, dry_run=True)
+    assert (state / "installs.json").exists() and (state / "harness-versions.json").exists()
+
+
+def test_uninstall_keeps_the_version_record_while_a_project_install_remains(tmp_path: Path, home: Path):
+    cwd = tmp_path / "work"
+    cwd.mkdir()
+    install.install("claude", home=home, cwd=cwd, hook=_exe(tmp_path), translate=False)
+    install.install("claude", scope="project", home=home, cwd=cwd, hook=_exe(tmp_path), translate=False)
+    (home / ".intentshield" / "harness-versions.json").write_text("{}", encoding="utf-8")
+    install.uninstall("claude", home=home, cwd=cwd)
+    assert (home / ".intentshield" / "harness-versions.json").exists()
+    install.uninstall("claude", scope="project", home=home, cwd=cwd)
+    assert not (home / ".intentshield" / "harness-versions.json").exists()
+
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="named pipes are POSIX")
+def test_a_named_pipe_as_a_settings_file_does_not_hold_doctor_or_check(tmp_path):
+    from intentshield import doctor
+    home, project = tmp_path / "home", tmp_path / "project"
+    (home / ".claude").mkdir(parents=True)
+    project.mkdir()
+    os.mkfifo(home / ".claude" / "settings.json")
+    started = time.monotonic()
+    assert doctor.installed_hook_argvs(home, project) == []
+    with pytest.raises(OSError):
+        doctor._hooks("claude", home / ".claude" / "settings.json")
+    assert time.monotonic() - started < limit(2)
