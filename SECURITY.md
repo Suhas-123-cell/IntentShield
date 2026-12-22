@@ -75,7 +75,7 @@ What `hooks.db` holds, per session:
   recognises in them replaced by a short hash of it;
 - the values taken from tool results that held injection wording (passwords among them, when that result was a secret file);
 - the recipients, URLs, accounts and paths seen in any tool result (the values, not the result text). A secret inside an address
-  is part of it: `password@host` of a database URL, or a key in a link;
+  is part of it: `password@host` of a database URL, or a key in a link. For a path, also the MCP server whose result showed it;
 - a salted hash and the length of each value read from a file that holds secrets;
 - the time and working directory of each harness's last hook.
 

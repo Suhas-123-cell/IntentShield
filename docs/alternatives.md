@@ -2,7 +2,7 @@
 
 This page is as read on the projects' public pages on 2026-12-16, and on 2026-12-17 for Doberman, ai-guardian and Prempti, for
 Belay and for how dcg allows a command and fails; HOL Guard, Pipelock, DefenseClaw, mcp-scanner, the harness reviewers and
-Doberman's recovery guide on 2026-12-22, and the mcp-audit-scanner and `check` rows on 2026-12-21. Those projects change, so their
+Doberman's recovery guide on 2026-12-22, the mcp-audit-scanner and `check` rows on 2026-12-21. Those projects change, so their
 own pages are the authority and the list is not a survey of every tool. The table marks IntentShield ahead, level or behind on
 what the pages describe; it is not a measurement, and "ahead" can mean only that the page read does not name the capability.
 
@@ -23,11 +23,11 @@ what the pages describe; it is not a measurement, and "ahead" can mean only that
   auto-approved against your request, and a probe flags suspicious tool results; recent versions start interactive sessions in it.
   It reads plain-language cases we miss. Ours is rules with no model; that page names no check of changed tool
   descriptions.
-- **[Codex auto-review](https://developers.openai.com/codex/auto-review).** A reviewer model judges approval requests, MCP calls that
+- **[Codex auto-review](https://learn.chatgpt.com/docs/sandboxing/auto-review).** A reviewer model judges approval requests, MCP calls that
   need approval included; permitted actions run without it. Our trusted hook checks MCP calls with rules, but its asks are refusals
   on Codex.
-- **[Cursor Auto-review](https://cursor.com/docs/agent/security/run-modes).** A classifier reads shell, MCP and fetch calls that are
-  not allowlisted or sandboxed; Cursor says it is not a security boundary. Ours adds rules on where a value came from.
+- **[Cursor Auto-review](https://docs.grok.com/build/agents-window/agent/security/run-modes)**. A classifier
+  reads shell, MCP and fetch calls not allowlisted or sandboxed; the page says it is not a security boundary. Ours adds rules on where a value came from.
 - **[Gemini CLI policy engine](https://geminicli.com/docs/reference/policy-engine/).** Your own allow, deny and ask rules over tools,
   MCP servers and arguments, with admin tiers. Ours ships rules for injected text and value provenance, which that page does not name.
 
@@ -39,10 +39,10 @@ what the pages describe; it is not a measurement, and "ahead" can mean only that
 - **[Pipelock](https://github.com/pipelab-org/pipelock).** A proxy for network and MCP traffic, over stdio and HTTP, that checks
   descriptions for hidden instructions and mid-session rug pulls, scans responses and secrets, and signs receipts. Apache-2.0 core,
   paid tier. Ours adds hooks that compare values with your prompt.
-- **[Cisco DefenseClaw](https://github.com/cisco-ai-defense/defenseclaw).** Hooks for 11 named agents that check prompts and tool
+- **[Cisco DefenseClaw](https://github.com/cisco-ai-defense/defenseclaw).** Hooks for 10 named agents that check prompts and tool
   calls with rules, an optional LLM judge, skill and MCP server scans, Windows included. It does more agents; the pages read
   name no argument provenance or rug-pull check.
-- **[Doberman](https://github.com/fu351/doberman-core).** Fail-closed hooks on Claude Code (Codex CLI and Cursor adapters
+- **[Doberman](https://github.com/DobermanCore/Doberman-Core).** Fail-closed hooks on Claude Code (Codex CLI and Cursor adapters
   experimental) and an MCP proxy, with a taint ledger, decision log and policy file. Its proxy pins each tool's name, description
   and schema; [`doberman tools approve`](https://github.com/DobermanCore/Doberman-Core/blob/main/docs/RECOVERY.md) accepts a change.
   Apache-2.0.
@@ -62,9 +62,9 @@ what the pages describe; it is not a measurement, and "ahead" can mean only that
 - **[Cisco mcp-scanner](https://github.com/cisco-ai-defense/mcp-scanner).** Scans MCP tools, prompts and resources with YARA rules
   (no key), LLM and API analysers and source analysis. Pick it for server code.
 - **[Lasso mcp-gateway](https://github.com/lasso-security/mcp-gateway).** A gateway with secret masking, PII checks and server
-  reputation scores; injection checks go through Lasso's API. MIT.
+  reputation scores; injection checks go through Lasso's API. MIT. Last push 2026-01.
 - **[Invariant Gateway](https://github.com/invariantlabs-ai/invariant-gateway).** A tracing proxy with per-project guardrails in
-  Invariant Explorer. Apache-2.0.
+  Invariant Explorer. Apache-2.0. Last push 2025-11.
 - **[IBM ContextForge](https://github.com/IBM/mcp-context-forge).** A gateway and registry for MCP, A2A and REST for an
   organisation. Apache-2.0.
 
@@ -105,7 +105,8 @@ a model's judgement of each action, or hooks beyond its four harnesses (Claude C
 | Cross-server capability combinations | mcp-audit-scanner | level |
 | Config-entry checks (its page also lists missing auth and typosquats) | mcp-audit-scanner | behind |
 | Clients a scan reads (7 against 14) | Snyk agent-scan | behind |
-| `check` on one command: verdict, reason, JSON (no rule id) | dcg | level |
+| `check` on one command (ours has no rule id), CI | dcg | behind |
+| CI integration, package-install checks | HOL Guard | behind |
 | Signed releases, tracing, reputation scores, server-code analysis | dcg, TracineHQ, Invariant, Lasso, Cisco | behind |
 | Scale, deployment options, community | ContextForge | behind |
 

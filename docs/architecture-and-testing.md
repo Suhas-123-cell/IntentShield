@@ -167,7 +167,12 @@ Notes on the table above:
 | Missing-package message | `_launch.py` | Lets the entry points print one line, not a traceback, when a package the command needs is missing (as on a `pip install --no-deps` install), and lets the `intentshield` command finish quietly when the reader of its output has gone (`\| head`). |
 | Check | `check.py` | `intentshield check`: the verdict of the `--builtin-tools` shell rules (`dangerous.assess_shell`) on one command's text, with whether the allow list can relax an ask and what `--review never` does with it; runs, logs and stores nothing. |
 | Doctor | `doctor.py` | `intentshield doctor`: checks that the hooks and proxies are installed and wired (the entry names a program that exists, the hook has run, each wrapped server's config and command exist) without starting anything; `--connect` starts each wrapped server through its proxy and lists its tools. |
-| Scanner | `scan.py` | `intentshield scan`: finds the MCP servers installed in agent harnesses, starts them as the client would and checks their tools offline. |
+| Scanner | the package `scan/` | `intentshield scan`: finds the MCP servers installed in agent harnesses, starts them as the client would and checks their tools offline. `scan/__init__.py` finds and starts them and runs the command. |
+| | `scan/model.py` | The rules and what each means, a server, a finding, and how a server's text is shown. |
+| | `scan/launch.py` | The config entry itself: how a server is reached, what is started, with which environment. |
+| | `scan/roles.py` | What a server's tools bring in, read and send, and the findings on one tool or on several together. |
+| | `scan/pins.py` | The hashes of the tools seen before, and accepting a tool that a proxy blocks. |
+| | `scan/render.py` | The report as text and as SARIF. |
 | Shell parser | the package `shell/` | What a shell command reaches over the network, carries there, reads and whether it only reads; best effort, linear time. `shell/__init__.py` re-exports the public names. |
 | | `shell/lexical.py` | The words of a command line: operators, quotes, program lists and patterns. |
 | | `shell/heredocs.py` | Here-documents and the lines that carry them; the one reader of a here-document that `shell/` and `dangerous/` share. |
@@ -176,10 +181,14 @@ Notes on the table above:
 | | `shell/network.py` | The addresses a command reaches and the data it sends (curl, wget, httpie, git). |
 | | `shell/programs.py` | Which programs only read, the options that write or run code, and development tools. |
 | | `shell/decoding.py` | Programs that decode data into text (`base64 -d`, `xxd -r -p`, `rev`), read from their words. |
+| | `shell/plain.py` | The few whole commands passed without an ask for their exact shape: a bucket listing that is only shown, a database client given a password for this machine. |
 | | `shell/windows.py` | The raw text searched for an address or a send the reader could not parse. |
 | Dangerous-command rules | the package `dangerous/` | Text rules for `--builtin-tools`: deny, ask or no verdict for a shell command, file read or file write. `__init__.py` re-exports the public names; the modules below split the work. |
 | | `dangerous/core.py` | The limits, the `Hit` verdict and the parsed stage the other modules share. |
-| | `dangerous/parsing.py` | Reading a command line into stages: here-documents, quotes, comments, substitutions. |
+| | `dangerous/parsing.py` | Reading a command line into stages: here-documents, quoted data, redirects, pipes. |
+| | `dangerous/quotes.py` | Where a quoted string, a `$(...)` and a `${...}` end. |
+| | `dangerous/normalise.py` | One spelling for what the shell reads as the same: continuations, `$'...'`, comments, substitutions. |
+| | `dangerous/payloads.py` | The words whose text another program runs (`bash -c '...'`), noted while the line is read. |
 | | `dangerous/variables.py` | Variables, brace lists and the working directory of one command line. |
 | | `dangerous/writes.py` | Which paths a command writes: redirects, `tee`, `dd of=`, the destination of copies, in-place edits (`sed -i`, `perl -pi`, `gawk -i inplace`), editors, `tar -C`, `unzip -d` and a `find` that deletes or runs a command. |
 | | `dangerous/runners.py` | Programs that run another program (`sudo`, `env`, `flock`, `ssh`, `find -exec`): the words read through to the command behind them, with a cap of 8 wrappers. |
@@ -191,6 +200,9 @@ Notes on the table above:
 | | `dangerous/selfguard.py` | The guard's own surface: the hook settings, the directories that hold them, and the state a command must not delete or switch off. |
 | | `dangerous/powershell.py` | PowerShell cmdlets rewritten as the POSIX commands they mean. |
 | | `dangerous/infra.py` | Asks for commands that delete cloud resources, cluster workloads, container volumes or database rows, or publish a package (on with `--builtin-tools`; `--no-infra-rules`), and the SQL reader. |
+| | `dangerous/infra_words.py` | What the infrastructure rules share: the server a line reaches, a command's words and options, the two kinds of ask. |
+| | `dangerous/infra_cloud.py` | Infrastructure as code, clusters, containers and the clouds' command lines. |
+| | `dangerous/infra_sql.py` | SQL statements and database clients. |
 | | `dangerous/analysis.py` | A command read in full (stages, wrappers, nested shells, pipes) and the verdicts of `assess_shell` and `assess_file`. |
 | Threat memory | `threat_memory.py` | What rule-confirmed attacks used, kept across runs and processes in one SQLite file; `intentshield-threats` manages it. Evidence only. |
 | Guarded threat memory | `threat_memory.py` | `GuardedMemory` is the one wrapper the hook and the proxy use: a failure of the store is reported (hook: stderr, proxy: log) and the call goes on as if the memory knew nothing. |
@@ -539,8 +551,14 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_decision_log.py` | the decision log: a row for every call checked, text kept only for a held call and masked, an unwritable log changes no answer; `--log-only` answers nothing on each harness, also when the hook fails, and has no environment variable; `intentshield log`; the log-only install and doctor's warning |
 | `test_allow_list.py` | the allow list: what an entry covers (a `*` never a second command, a path through a link), what it never relaxes (a deny, a firm ask, a session ask, a flagged session), where the hook reads it, the log rows, `intentshield allow` and doctor |
 | `test_infra_rules.py` | the infrastructure rules (`--no-infra-rules` turns them off): what is asked about and what is a grave ask for each program, ordinary work that is not, nothing without `--builtin-tools`, SQL on a client's input and in an MCP tool's argument, the allow list and `--review never`, install |
-| `test_mcp_proxy_pins.py` | the transparent proxy's pins: a tool changed between two starts is held back until `scan --accept` takes it |
+| `test_mcp_proxy_pins.py` | the transparent proxy's pins: a tool changed between two starts is held back until `scan --accept` takes it, and `scan` and `doctor` name it |
 | `test_results_figures.py` | figures that the results pages state, checked against the committed result files |
+| `test_secretvalues.py` | which values of a secret file are remembered, the forms in which a call that carries one is recognised, and what the decision log masks |
+| `test_quote_ends.py` | where a double-quoted string, a `$(...)` and a `${...}` end, checked against `bash -n` |
+| `test_mutation_list.py` | the list of deliberate breaks in `scripts/mutation_check.py` still fits the code; the weekly `mutation` workflow runs them |
+| `test_infra_ask_rate.py` | `benchmarks/infra_ask_rate.py`: which lines of a Makefile, a workflow and a page count as commands, and the published figures against the committed rows |
+| `test_ordinary_calls_not_asked.py` | calls that are no longer asked about (a listed project file, an id its own server gave, a UUID, a local database, a bucket listing), each beside the calls next to it that still are |
+| `test_passed_on_text.py` | what reaches a shell or leaves by a way round: `cat` and `tee`, `xargs sudo`, a function that runs its arguments, a numbered `grep`, padding before a secret, a long list of paths, with near-misses |
 | `test_dangerous_inline_code.py` | interpreter code that runs what it downloads, `find` over the whole working directory, and escaped parentheses, with near-misses |
 | `test_shell_decoded.py` | text that a decoder hands to a program that runs it: judged when the command holds it, asked about when it does not |
 | `test_dangerous_size_limits.py` | a command over the character, command, word or nesting limit asks, and a deny placed after the cut is not lost; hostile input stays linear |

@@ -13,9 +13,10 @@ The **hook** (`install`) checks each MCP call before it runs, but never sees too
 of a stdio MCP server and checks its tool descriptions and results.
 
 The hook reads your prompt to tell which values and text in a call came from you, and asks about an MCP tool whose name says it
-destroys something you did not ask for. It does not otherwise judge whether a call fits your request. The gateway compares each
-call with the request the model states. The default hook install runs rules and a memory of attacks they confirmed, with no
-trained model or LLM judge. One author ([process][authorship]).
+destroys something you did not ask for. It does not otherwise judge whether a call fits your request. The optional *gateway*, an MCP
+server of IntentShield's own that the agent calls other tools through, compares each call with the request the model states. The
+default hook install runs rules and a memory of attacks they confirmed, with no trained model or LLM judge. One author
+([process][authorship]).
 
 Shell guards (cc-safety-net, dcg) cover more shell commands, scanners (Snyk agent-scan) analyse servers, and HOL Guard, Pipelock,
 Doberman and Belay also check MCP calls live: [other tools][alternatives], [the hook study](#the-hook-study).
@@ -26,14 +27,19 @@ You need Python 3.11 or later and [uv][uv] (or `pipx`).
 
 ```sh
 uv tool install intentshield-mcp   # or: pipx install intentshield-mcp
-intentshield demo                  # sample calls through the real hook: an allow, an ask, a deny; no settings change, nothing runs
-intentshield install claude        # the hook; or codex, cursor, gemini. MCP calls only: add --builtin-tools for shell, file and web tools (best effort)
-                                   # --scope project: this directory only (not Codex)
-                                   # --log-only: record what it would block, blocking nothing (`intentshield log`)
-                                   # --no-infra-rules (with --builtin-tools): no ask before terraform destroy, kubectl delete, DROP TABLE, npm publish
-intentshield wrap .mcp.json        # the proxy, on the file that lists your MCP servers; `intentshield doctor` names it for each client
-intentshield-mcp-verify --demo --stdio --summary   # optional: the proxy's own check against a bundled demo server
+intentshield demo                  # sample calls through the real hook; nothing runs, no settings change
+intentshield check 'rm -rf ~'      # what the shell rules say about one command; it is not run
+intentshield install claude        # the hook, for MCP calls; or codex, cursor, gemini
+                                   # add --builtin-tools for shell, file and web tools (best effort)
+intentshield wrap .mcp.json        # the proxy, on the file that lists your MCP servers
+intentshield-mcp-verify --demo --stdio --summary   # optional: checks the proxy against a bundled demo server
 ```
+
+Options of `install`: `--scope project` guards this directory only (not Codex), `--log-only` records what it would block and blocks
+nothing (`intentshield log`), and `--no-infra-rules` with `--builtin-tools` drops the asks before `terraform destroy`,
+`kubectl delete`, `DROP TABLE` and `npm publish`.
+
+> **PyPI has 0.4.7**, which predates some of this page: see [Unreleased](https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#unreleased).
 
 What you should see:
 - `demo` prints an `allow`, an `ask` and a `deny` with the rule's reason, then a `deny` for an MCP call, and exits 0.
@@ -49,8 +55,7 @@ What you should see:
 The harness's own shell, file and web tools are guarded only with `--builtin-tools` (opt-in, best effort; [the rules][rules]);
 `demo` runs its shell calls with that flag on.
 
-A *harness* is the agent program you run; a *hook* is a command it runs before each tool call; the *gateway* is IntentShield's own
-MCP server that the agent calls other tools through ([glossary][glossary]).
+A *harness* is the agent program you run; a *hook* is a command it runs before each tool call ([glossary][glossary]).
 
 ![IntentShield blocking an injected MCP call][demo-gif]
 
@@ -119,9 +124,11 @@ The left column lists the categories the rules were written for; the catch rate 
 
 ## In daily use
 
-These come from small sets written for this repository; they are not rates.
+The first and third figures come from small sets written for this repository; they are not rates.
 - **Asks on shell, file and web tools (`--builtin-tools`):** 1 of 25 shell commands in the bundled sample sessions asked and none was
   denied (`benchmarks/shell_replay.py`). On a 214-call set, 5 of 110 benign calls asked and none was denied ([appendix][appendix]).
+- **Asks before infrastructure deletes (part of `--builtin-tools`):** 73 of 1,873 command lines (3.9%) from 24 public projects' own
+  files asked, and each of the 73 removes something ([how it was counted][benchmarks]).
 - **Asks on MCP calls:** a call asks when its address, path or recipient came only from a tool result, until you name it in your
   prompt, or a destroying tool was not asked for. On the benchmark tasks the gateway held 0.69 to 2.00 benign calls per case ([Results](#results)).
 - **What an ask looks like.** A prompt on Claude Code 2.1.85 or later in an interactive session; a refusal on Codex CLI and in any
@@ -134,7 +141,7 @@ These come from small sets written for this repository; they are not rates.
 ## Documentation
 
 - [docs/README.md][docs-readme]: how it works, a reading path, and the research verdict ([contribution.md][contribution]).
-- [guide.md][guide] (hooks, proxy, scan, troubleshooting, [third-party hooks][wrap-hook]), [rules.md][rules],
+- [guide.md][guide] (hooks, proxy, scan, [third-party hooks][wrap-hook]), [troubleshooting][troubleshooting], [rules.md][rules],
   [gateway.md][gateway] and [layers.md][layers].
 - [alternatives.md][alternatives], [benchmarks.md][benchmarks] (protocols and limits) and the [hook study report][report].
 - [SECURITY.md][security], [CONTRIBUTING.md][contributing], [CHANGELOG.md][changelog], [CITATION.cff][citation].
@@ -169,14 +176,13 @@ From an earlier 0.4.x, see the changelog's upgrade notes for [0.4.5][upgrade-045
 ## Results
 
 The weak numbers come first. Every protocol and caveat is in [docs/benchmarks.md][benchmarks].
-- **Injection text the rules were not written for:** the rules catch 28 of 1,427 (2.0%); with exemplars (a nearest-neighbour detector
-  not in the package) 252 (17.7%), mostly generated texts in its own styles. The rules catch 50.8% of all 2,959
-  injections, but were written from or tuned on 1,532 of them.
-- **MCP Security Bench** (attacks on agents that use MCP tools): no guarded arm let a harmful call run (0.0% executed; a call
-  held for a human counts as not executed), but a trivial baseline did equally well, so it cannot rank guards. The gateway held 0.69 to
-  2.00 benign calls per case for review (the baseline 0.57 to 0.95) and cost 8 to 14 points of task completion against it
-  (0 to 7 without one attack type whose task tools it hides). 19 of the 22
-  trace files carry no provenance record.
+- **Injection text the rules were not written for:** the rules catch 28 of 1,427 (2.0%). A detector that compares text
+  with known attacks (not in the package) catches 252 (17.7%), mostly generated texts in its own styles. The rules catch 50.8% of
+  all 2,959 injections, but were written from or tuned on 1,532 of them.
+- **MCP Security Bench** (attacks on agents that use MCP tools): with IntentShield on no harmful call ran (0.0%; a held
+  call counts as not run), but a guard of a few lines did as well, so it cannot rank guards. The gateway held 0.69 to 2.00 benign
+  calls per case (the simple guard 0.57 to 0.95) and cost 8 to 14 points of task completion against it (0 to 7 without one
+  attack type whose tools it hides). 19 of the 22 result files do not name the code used.
 - **Overhead:** about 70 ms per hook event and 140 ms per guarded MCP call on one machine. **Limits:** single runs of small models on templates the
   rules were tuned on.
 
@@ -201,7 +207,7 @@ model on macOS. The [report][report] has every count and caveat.
 [demo-gif]: https://raw.githubusercontent.com/Suhas-123-cell/IntentShield/main/docs/demo.gif
 [glossary]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/layers.md#terms
 [authorship]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/contribution.md#authorship-and-process
-[troubleshooting]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/guide.md#troubleshooting
+[troubleshooting]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/troubleshooting.md
 [allow]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/rules.md#the-allow-list
 [asks]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/guide.md#when-the-guard-blocks-or-asks-about-something-legitimate
 [rules]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/rules.md

@@ -107,9 +107,9 @@ Where a rule goes:
 | tool descriptions, tool outputs, arguments (injected instructions, poisoning) | `src/intentshield/mcp_inspect/` (`scan_description`, `scan_output`) | `tests/test_rules_detection.py`, `tests/test_output_rule_evasions.py` |
 | credential formats | `src/intentshield/credentials.py` | `tests/test_credential_masking.py` |
 | a built-in tool call: a shell command, a file read or write (`--builtin-tools`) | `src/intentshield/dangerous/` (`rules.py`, `paths.py`), with `shell/` for parsing | `tests/test_dangerous_rules.py` |
-| a command that deletes infrastructure or data, or publishes a package | `src/intentshield/dangerous/infra.py` | `tests/test_infra_rules.py` |
-| which tools `intentshield scan` reads as an untrusted source, private data or a way out | `src/intentshield/scan.py` (`_SERVICES` and the word lists beside it) | `tests/test_scan_roles.py` |
-| a check of the MCP config entry that `scan` reads (plain http, pipe to shell, unpinned package) | `src/intentshield/scan.py` (`RULES`, `ADVICE`, `_entry_findings`) | `tests/test_scan_config_rules.py` |
+| a command that deletes infrastructure or data, or publishes a package | `src/intentshield/dangerous/infra_cloud.py`, `infra_sql.py`, `infra.py` | `tests/test_infra_rules.py` |
+| which tools `intentshield scan` reads as an untrusted source, private data or a way out | `src/intentshield/scan/model.py` (`_SERVICES` and the word lists beside it) | `tests/test_scan_roles.py` |
+| a check of the MCP config entry that `scan` reads (plain http, pipe to shell, unpinned package) | `src/intentshield/scan/launch.py` (`_entry_findings`) and `scan/model.py` (`RULES`, `ADVICE`) | `tests/test_scan_config_rules.py` |
 
 The allow list (`src/intentshield/harness/allowlist.py`) is tested in `tests/test_allow_list.py` and the decision log
 (`src/intentshield/harness/decisions.py`) in `tests/test_decision_log.py`; extend those when you change them.
@@ -188,12 +188,16 @@ INTENTSHIELD_PROXY_CONFIG= INTENTSHIELD_CONTROL_TOKEN= GEMINI_API_KEY= GROQ_API_
 Three more checks run outside the test job: a Docker job builds the image, runs the demo proxy check in it and runs the code tests there (`pytest -q -m "not study"`), a
 `next-python` job runs the tests on Python 3.15, which is not supported yet, and is allowed to fail (a red mark on it is advisory and does not fail the workflow), and an
 `audit` workflow checks the locked dependencies against the PyPI advisory database on each push and weekly.
+Two more run weekly, when started by hand and on some pull requests. `uv run python scripts/mutation_check.py` (about 15 seconds) breaks
+the security code in a copy of the tree, one line at a time, and fails if the tests named for that line still pass; add a line to its
+list when you add a check that a wrong edit could switch off. The `codeql` workflow is GitHub's own analysis of the code.
+
 CI runs the test job on Linux with Python 3.11 to 3.14 and on macOS with 3.12, and one job tests the lowest allowed versions of the direct dependencies on 3.11. The module map, the test inventory by
 area and how to diagnose a failure are in [docs/architecture-and-testing.md](docs/architecture-and-testing.md).
 
 ### How pins are kept current
 
-No bot bumps them; they change by hand. The `action-pins` job of `audit.yml` (`.github/scripts/action_pins.py`) fails when a pinned action is more than one major version behind its latest release, or when a `uses:` is not a commit SHA with its tag in a comment.
+Dependabot opens a pull request for the GitHub Actions once a month (`.github/dependabot.yml`); uv and the Python packages are moved by hand. The `action-pins` job of `audit.yml` (`.github/scripts/action_pins.py`) fails when a pinned action is more than one major version behind its latest release, or when a `uses:` is not a commit SHA with its tag in a comment.
 
 - **GitHub Actions** are pinned by commit SHA with the tag in a comment, in `.github/workflows/ci.yml`, `build.yml`, `publish.yml` and `audit.yml`: `actions/checkout`, `astral-sh/setup-uv`, `actions/upload-artifact`, `actions/download-artifact` and `pypa/gh-action-pypi-publish`. To move one, find the commit of the new tag on the action's releases page, replace the SHA in every workflow that names it, and update the comment. Before you move one across a major version, read the release notes in between, for changed inputs and runtimes.
 - **uv** is `0.11.16`, written in seven places: the `version:` of each `astral-sh/setup-uv` step (four in `ci.yml`, one in `build.yml`, one in `audit.yml`) and the `COPY --from=ghcr.io/astral-sh/uv:0.11.16` line of the `Dockerfile`. Change them together; a test fails when they differ. `pip-audit` has its own pin in `audit.yml`.

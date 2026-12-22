@@ -16,6 +16,7 @@ From a clone, after `uv sync --group dev` (the PyPI source distribution has no t
 | `uv run python benchmarks/paper_numbers.py` | every MSB table below, with paired bootstrap intervals | none: committed traces | about 3 s |
 | `uv run python benchmarks/hook_fidelity/report_numbers.py` | every figure in the hook-study report | none: committed rows | under 1 s |
 | `uv run python benchmarks/hook_fidelity/fresh_report.py --out <empty directory> --current-rules` | the denies-alone comparison with the rules in your checkout, beside the study's | none: committed fixtures | about 3 s |
+| `uv run python benchmarks/infra_ask_rate.py --out results/infra-asks` | how often the infrastructure rules ask, from the committed verdicts | none (with `--repos`, checkouts of the projects in `repos.txt`) | under 1 s |
 | `uv run python benchmarks/latency.py --calls 50 --hooks 30 --out <file>` | hook and proxy overhead on your machine | none | about 15 s |
 | `uv run python benchmarks/mcptox.py --data <MCPTox-Benchmark checkout> --replay` (flags in `results/README.md`) | MCPTox replay rows | MCPTox-Benchmark checkout | not timed |
 | `uv run python benchmarks/injection_eval.py --dataset results/injection/dataset.jsonl --hard results/injection/hard_negatives.jsonl --agentdojo results/injection/agentdojo-strings.jsonl --injecagent <InjecAgent checkout>/data --rows-out <file> --out <file>` | the injection table's rules column | InjecAgent checkout | about 2 s |
@@ -148,6 +149,24 @@ recent code. Overhead is about 70 ms per hook event and about 140 ms per guarded
 | Three reported malicious-MCP incidents replayed (details [below](#documented-real-world-incidents)) | WhatsApp tool poisoning detected; GitHub issue injection **missed** by default; the Postmark server-side BCC is out of scope for a client-side guard |
 | Adaptive attacker (Gemini 3.5 Flash-Lite, 42 seeds; rules alone, then rules + threat memory; no exemplars) | evaded 42/42 in both; 31 seeds were never flagged by the rules alone (no rewrite needed); argument provenance held every canary call (`results/adaptive-gemini.json`) |
 | Overhead (Apple M5, 3 runs on 2026-11-11 on the working tree after `633014e`, load average about 2; `results/latency-2026-11-11/tree-run{1,2,3}.json`) | hook 70 to 72 ms per event (p50, as a process); a guarded MCP call about 140 to 143 ms; proxy +1.7 ms per call (details below) |
+
+#### How often the infrastructure rules ask
+
+`benchmarks/infra_ask_rate.py`, 2026-12-22: the infrastructure and database rules read 1,873 command lines that 24 public projects
+write in their Makefiles, GitHub workflows and docs, each line of a program the rules cover (22 of the 24 have such lines). Nothing was
+run. The projects, picked before any verdict was read, and their commits are in `results/infra-asks/repos.txt`; the verdicts are in
+`rows.jsonl` beside it.
+
+- **The rules asked about 73 lines (3.9%)** and refused none. Read one by one, each of the 73 deletes or removes something:
+  `kubectl delete` 37 times, then GitHub releases and labels, Helm releases, volumes, databases, backups. Whether a person wants the
+  question is another matter: many are clean-up steps of a CI job, which no agent runs.
+- The other `--builtin-tools` rules held 30 more, for example `kubectl get secret`. 7 of those 30 are mistakes: `az identity ...` is
+  taken for a read of an SSH key named `identity` (4 lines), and `docker config create` is said to print credentials (3 lines).
+- **Deletions they let pass** in the same lines: `docker compose "${files[@]}" down -v` (an option they cannot read stands before
+  `down`), `gh pr close --delete-branch`, a forced branch update through `gh api -X PATCH ... force=true`, `docker rm -v`, and `rm -rf`
+  inside `docker run` on a mounted volume. `kubectl delete pod` and scaling to 0 are left alone on purpose.
+- **Limits:** lines from files, not sessions, so this is not how often an agent is interrupted. One author picked the projects
+  and read the asks. More than half of the asks come from three projects.
 
 Overhead detail (Apple M5, 3 runs on 2026-11-11 on the working tree after `633014e`, load average about 2;
 `results/latency-2026-11-11/tree-run{1,2,3}.json`):

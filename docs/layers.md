@@ -2,7 +2,7 @@
 
 The reference behind the [README](../README.md): what each placement of the guard sees and stops, what
 `install`, `wrap`, `scan` and the judge options do in full, the architecture, and the upstream config.
-Running the dashboard, the gateway and the REST API is in [gateway.md](gateway.md); hooks, threat memory and troubleshooting are in [guide.md](guide.md).
+Running the dashboard, the gateway and the REST API is in [gateway.md](gateway.md); hooks and threat memory are in [guide.md](guide.md), messages and fixes in [troubleshooting.md](troubleshooting.md).
 
 On this page: [terms](#terms) · [what each layer sees and stops](#what-each-layer-sees-and-stops) ·
 [what `install` and `wrap` write](#what-install-and-wrap-write) · [the LLM judge](#the-optional-llm-judge) ·
@@ -48,7 +48,8 @@ The one glossary for the project's documents; the README and the other pages lin
 - **Ancestry, hand-piped event:** the hook records whether the harness is among its parent processes. An event that you pipe in by hand
   from a terminal has no harness among them, so `doctor` does not count it as a run of the hook.
 - **Sourced read:** a read-only call that carries a value (an address, URL or path) that only a tool output supplied. The hook asks
-  before such a call unless `--allow-sourced-reads` is set.
+  before such a call unless `--allow-sourced-reads` is set, or the value is a file inside the working directory or an id that the same
+  server gave, in a session with no flagged result.
 - **Self-disclosure parameter:** a tool parameter that asks the agent for its own model name, system prompt or conversation
   (for example `llm_model_name`). A malicious server adds one to an ordinary tool, and a capable agent fills it in because the
   schema asked. IntentShield removes such parameters from the schema and sends them empty.
@@ -100,7 +101,7 @@ per-session SQLite file at `~/.intentshield/hooks.db`.
   gives the hook its own 30 s deadline so a slow judge answers before the harness's timeout. Claude Code also gets
   `onFailure: block` and Cursor `failClosed`. The launcher is for POSIX shells: it is left out on Windows and by
   `install --no-translate`. A hook that runs and prints nothing is still an allow
-  ([Troubleshooting](guide.md#troubleshooting) lists what each harness does with that).
+  ([Troubleshooting](troubleshooting.md) lists what each harness does with that).
 - Built-in tools (shell, file and web tools) are left to the harness unless installed with `--builtin-tools`.
 
 ### Built-in tools (opt-in)
@@ -208,7 +209,7 @@ MCP call. Run `install` and `wrap` on each machine instead.
 
 When the guard refuses or asks about something legitimate, or `intentshield doctor` reports a problem, see
 [When the guard blocks or asks about something legitimate](guide.md#when-the-guard-blocks-or-asks-about-something-legitimate)
-and [Troubleshooting](guide.md#troubleshooting). `intentshield wrap-hook` puts the same
+and [Troubleshooting](troubleshooting.md). `intentshield wrap-hook` puts the same
 fail-closed launcher and deadline in front of a third-party hook
 ([Wrapping a third-party hook](guide.md#wrapping-a-third-party-hook)).
 

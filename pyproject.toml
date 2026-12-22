@@ -208,10 +208,13 @@ extend-exclude = ["artifacts", "results", "benchmarks/hook_fidelity/prevalence"]
 [tool.ruff.lint]
 # Beyond the base set (E, F, W, I, B, UP): the families the whole tree already passes, so that they stay clean (shadowed builtins,
 # logging calls, debugger statements, version checks, banned relative-import tricks, blanket noqa and type: ignore, __future__),
-# unused noqa comments (RUF100), URLs opened with any scheme (S310: the package sends its requests through ``outbound``) and a
-# ceiling on a function's complexity (C901, below).
-select = ["E", "F", "W", "I", "B", "UP", "A", "G", "LOG", "RSE", "T10", "TID", "PGH", "YTT", "FA", "INT", "RUF100", "C901", "S310", "PLW1514"]
-ignore = ["E741", "E731", "B008", "B023", "B905", "UP035", "UP037"]
+# unused noqa comments (RUF100), the security rules (S, on the package only) and a ceiling on a function's complexity (C901, below).
+# Of S these are off, since here they only find the subject matter: names such as ``token`` (S105), the paths and addresses that the
+# rules look for (S104, S108), and a table's ``shell=True`` field (S604). S603 and S607 fire on every subprocess call; those take a
+# list of words and never a shell (S602 stays on). S608 stays on: each query with a noqa puts in only a table name or ``?`` marks
+# that the code writes, and binds the values.
+select = ["E", "F", "W", "I", "B", "UP", "A", "G", "LOG", "RSE", "T10", "TID", "PGH", "YTT", "FA", "INT", "RUF100", "C901", "S", "PLW1514"]
+ignore = ["E741", "E731", "B008", "B023", "B905", "UP035", "UP037", "S101", "S104", "S105", "S108", "S603", "S604", "S607"]
 
 # PLW1514 (a text-mode open() or Path read or write without encoding=) is a preview rule in this ruff. explicit-preview-rules
 # keeps every other preview rule off; the preview behaviour of the rules above is on, and the tree passes with it.
@@ -224,11 +227,11 @@ explicit-preview-rules = true
 max-complexity = 25
 
 [tool.ruff.lint.per-file-ignores]
-# S310 (a URL opened with any scheme) is kept for the package: the tests, the study scripts and the gateway walkthrough open
-# addresses of their own.
-"tests/*.py" = ["S310"]
-"scripts/*.py" = ["S310"]
-"benchmarks/**/*.py" = ["S310"]
+# The security rules are for the package: the tests, the study scripts and the gateway walkthrough open addresses of their own.
+"tests/*.py" = ["S"]
+"scripts/*.py" = ["S"]
+".github/scripts/*.py" = ["S"]
+"benchmarks/**/*.py" = ["S"]
 # The corpus readings are prose data (long quoted lines, printf-style row builders): not code style.
 "benchmarks/hook_fidelity/corpus_build/*.py" = ["E501", "UP031", "I001"]
 # Guard capture and replay: long prose strings (reasons, quoted payloads, table rows) are data, not code style.

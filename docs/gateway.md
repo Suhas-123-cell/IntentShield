@@ -1,5 +1,7 @@
 # The gateway, dashboard and REST API
 
+> Describes main; the PyPI release 0.4.7 differs: see [CHANGELOG.md#unreleased](../CHANGELOG.md#unreleased).
+
 The gateway is the third way to run IntentShield: an MCP server that your agent calls through `intentshield_call`, with a
 dashboard, an approval queue and a REST API. Most people want hooks and the transparent proxy instead; those are in
 [guide.md](guide.md). This page covers the feature list, the gateway and its upstream servers, production settings, running
