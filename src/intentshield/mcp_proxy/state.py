@@ -29,6 +29,7 @@ class _State:
     _tools: list[MCPTool]
     _bound_fingerprints: dict[str, str]
     _drifted_tools: set[str]
+    _changed_since_accepted: set[str]
     _quarantined: dict[str, list[str]]
     _said_hidden: set[tuple[str, tuple[str, ...]]]
     _left_out: dict[str, str]

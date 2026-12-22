@@ -7,6 +7,7 @@ Where things are in this package:
 * ``schema``: how a tool's input schema is measured, trimmed to its skeleton for the agent, stripped of patterns, and checked
   with a bounded validator, so a hostile schema cannot cost unbounded time or memory.
 * ``hosts``: hosts named in a description, compared with those in a call.
+* ``pins``: the tool fingerprints kept between sessions.
 * ``taint`` and ``errors``: the bounded sets of values a session holds as tainted, and the errors the proxy raises.
 * ``runtime``: ``MCPProxyRuntime``, the one class that does the work. Its methods are spread over these modules, in groups:
 

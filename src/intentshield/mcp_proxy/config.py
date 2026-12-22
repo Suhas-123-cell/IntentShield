@@ -33,6 +33,10 @@ class MCPProxyConfig(BaseModel):
     # Tools whose description or schema text matches poisoning rules are shown
     # as unavailable and every call to them is blocked.
     quarantine_poisoned_tools: bool = True
+    # Fingerprints of the served tools are kept in ``<database_path without suffix>.pins.json``: a tool whose description,
+    # schema or annotations changed since an earlier session is blocked until ``intentshield scan --accept`` takes it.
+    # Turn off only for a server whose descriptions or schemas differ on every start.
+    pin_tools: bool = True
     # Qualified ``server:tool`` names whose description may name a key, a credential or a secrets file (a tool that reads the
     # project's ``.env``, a tool that returns the public key): the ``sensitive_target`` rule alone does not hide them. Every other
     # rule still does, and the description is still pinned by its hash.

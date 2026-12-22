@@ -314,6 +314,9 @@ class _Catalog(_State):
             item["quarantined"] = item["name"] in self._quarantined
             if item["quarantined"]:  # the schema is where the poison was found: it goes no further
                 item["schema"] = {"type": "object"}
+            elif item["name"] in self._changed_since_accepted:  # nor the new text of a changed tool
+                item["schema"] = {"type": "object"}
+                item["description"] = f"Guarded MCP tool {item['name']}; changed since it was accepted, so it is blocked."
             elif item["name"] in self._suspect_tools or item["name"] in self._unjudged:  # as its description is
                 item["schema"] = _withheld_schema(self._visible_schemas[item["name"]],
                                                   flagged=item["name"] in self._suspect_tools)
@@ -323,6 +326,8 @@ class _Catalog(_State):
             item["judge_flagged"] = self._suspect_tools.get(item["name"]) == ReasonCode.REVIEW_JUDGE_FLAGGED
             item["judge_status"] = "unreviewed" if item["name"] in self._unjudged else \
                 "off" if self._judge is None else "reviewed"
+            if item["name"] in self._changed_since_accepted:
+                continue
             if item["name"] in self._unjudged:  # not read by the judge yet: no free text until it is
                 item["description"] = f"Guarded MCP tool {item['name']}; upstream description not yet reviewed."
             elif item["name"] in self._suspect_tools:  # flagged after the spec was built
@@ -382,6 +387,10 @@ class _Catalog(_State):
             return f"{name} was left out: the upstream gave it {self._left_out[name]}"
         if name in self._quarantined:
             return f"{name} is quarantined: its description matched poisoning rules"
+        if name in self._changed_since_accepted:
+            # The command that accepts the change is in the proxy's log, not here: this text goes to the agent.
+            return (f"{name} changed since it was accepted (possible rug pull) and is blocked until the user accepts the "
+                    "change; the proxy's log says how")
         if name in self._drifted_tools:
             return f"{name} changed after connect (possible rug pull) and is blocked"
         return None

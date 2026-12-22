@@ -21,6 +21,9 @@ servers are listed as not scanned.
 - **Changes since the last scan:** a tool description that changed after it was first seen (rug pull).
   The hashes are kept in ``~/.intentshield/scan-pins.json``.
 
+``--accept SERVER --pins FILE`` scans nothing: it accepts the changed tools the MCP proxy holds back, in the proxy's own
+pins file (``mcp_proxy.pins``).
+
 Exit status: 0 when no error-level finding was made and at least one server was read; 1 when an error-level finding
 remains; 2 when nothing could be scanned (no such file, a config that cannot be read, or every server failed to start or
 was left unstarted because a config in the current directory named it).
@@ -1204,6 +1207,9 @@ def add_subcommand(sub: Any) -> None:
                    help="where tool hashes are kept between scans")
     p.add_argument("--no-pins", action="store_true", help="neither read nor update the pins")
     p.add_argument("--update-pins", action="store_true", help="accept every tool as it is now")
+    p.add_argument("--accept", metavar="SERVER",
+                   help="accept the changed tools of SERVER that the MCP proxy is holding back; give the proxy's pins file "
+                        "with --pins (its log names both). Nothing is scanned")
 
 
 def load_pins(path: Path) -> dict[str, str]:
@@ -1245,7 +1251,34 @@ def save_pins(path: Path, pins: dict[str, str]) -> None:
         raise
 
 
+def accept_changes(server_id: str, path: Path) -> int:
+    """Takes what the MCP proxy saw last (``mcp_proxy.pins``) as the accepted form of each of ``server_id``'s changed tools."""
+    pins = load_pins(path)
+    prefix = f"pending|{server_id}|"
+    waiting = sorted(key.removeprefix(prefix) for key in pins if key.startswith(prefix))
+    if not waiting:
+        print(f"intentshield scan: no changed tool of {_plain(server_id)} is waiting in {path}. The proxy's log names the server "
+              "and the --pins file", file=sys.stderr)
+        return 2
+    lines = []
+    for name in waiting:
+        key = f"{server_id}|{name}"
+        pins[f"proxy|{key}"] = pins.pop(prefix + name)
+        description = " ".join(pins.pop(f"pending-text|{key}", "").split())
+        shown = _clip(credentials.mask(description), 600)
+        lines.append(_plain(f"accepted {server_id}:{name}; its description now reads: {shown}"))
+    try:
+        save_pins(path, pins)
+    except OSError as exc:
+        print(f"intentshield scan: could not save {path} ({exc.strerror or exc}); nothing was accepted", file=sys.stderr)
+        return 1
+    print("\n".join(lines) + "\nRestart the client so that the proxy reads this.")
+    return 0
+
+
 def run(args: argparse.Namespace) -> int:
+    if getattr(args, "accept", None):  # a caller may build the Namespace by hand
+        return accept_changes(args.accept, args.pins)
     home, cwd = Path.home(), Path.cwd()
     absent = [str(path) for path in args.files or [] if not Path(path).is_file()]
     if absent:  # a named file that is not there must not end as a green "no MCP configs found"

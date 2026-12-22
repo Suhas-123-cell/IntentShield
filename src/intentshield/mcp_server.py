@@ -838,7 +838,12 @@ def main(argv: list[str] | None = None) -> None:
         except ValueError as exc:
             raise SystemExit(f"intentshield: {exc}") from exc
     configure_logging()
-    parser = argparse.ArgumentParser(description="Run the IntentShield MCP gateway")
+    parser = argparse.ArgumentParser(
+        description="Run the IntentShield MCP gateway",
+        epilog="A tool result that tries to instruct the agent is marked, not removed: the text still reaches the model "
+               "(with --transparent a warning is put in front of it; in a gateway reply it carries injection_findings). "
+               "A tool whose description or schema changed since an earlier start is blocked; accept it with "
+               "`intentshield scan --accept SERVER --pins FILE`, as the proxy's log says.")
     parser.add_argument(
         "--transport", choices=("stdio", "streamable-http"), default="stdio",
         help="stdio for a client that launches this process; streamable-http to listen on --host:--port",

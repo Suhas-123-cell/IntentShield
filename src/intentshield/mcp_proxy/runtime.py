@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shlex
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
@@ -26,6 +27,7 @@ from .errors import MCPRemoteToolError, RunLimitError
 from .hosts import _host_overlap, _network_values
 from .judging import _Judging
 from .log import logger
+from .pins import check_pins, pins_path
 from .schema import _exceeds_bytes
 from .taint import _RecentSet
 
@@ -62,6 +64,7 @@ class MCPProxyRuntime(_Catalog, _Checks, _Judging, _Approvals):
         self._tools: list[MCPTool] = []
         self._bound_fingerprints: dict[str, str] = {}
         self._drifted_tools: set[str] = set()
+        self._changed_since_accepted: set[str] = set()  # differs from an earlier session's pin; also in _drifted_tools
         self._quarantined: dict[str, list[str]] = {}
         self._said_hidden: set[tuple[str, tuple[str, ...]]] = set()
         self._left_out: dict[str, str] = {}  # tools the proxy cannot serve (bad name or schema): never shown
@@ -203,6 +206,8 @@ class MCPProxyRuntime(_Catalog, _Checks, _Judging, _Approvals):
             pre_policy_check=self._pre_policy_check, result_inspector=self._inspect_result,
             error_inspector=self._inspect_error, dry_run_limit=self.config.max_dry_runs_per_run,
         )
+        if self.config.pin_tools:
+            self._check_pins([t for t in tools if t.qualified_name in registry and t.qualified_name not in self._quarantined])
         if self._quarantined:
             self.service.storage.add_event(
                 self._ensure_system_run(), "MCP_TOOLS_QUARANTINED", {"tools": self._quarantined}
@@ -226,6 +231,23 @@ class MCPProxyRuntime(_Catalog, _Checks, _Judging, _Approvals):
                 self._ensure_system_run(), "MCP_SELF_DISCLOSURE_FIELDS",
                 {"tools": {name: sorted(fields) for name, fields in self._redacted.items()}},
             )
+
+    def _check_pins(self, tools: list[MCPTool]) -> None:
+        """Blocks, like a change during the session, each tool that differs from what an earlier session accepted."""
+        path = pins_path(self.config.database_path)
+        changed = check_pins(path, tools)
+        if not changed:
+            return
+        self._changed_since_accepted.update(changed)
+        self._drifted_tools.update(changed)
+        for name in changed:
+            server_id = name.partition(":")[0]
+            logger.warning("IntentShield is holding back the tool %r: its description or schema changed since it was accepted "
+                           "(possible rug pull). Read the new description (pending-text in %s); to accept it run "
+                           "`intentshield scan --accept %s --pins %s` and restart the client",
+                           name, path, server_id, shlex.quote(str(path)))
+        self._service().storage.add_event(
+            self._ensure_system_run(), "MCP_TOOLS_CHANGED_SINCE_ACCEPTED", {"tools": sorted(changed), "pins": str(path)})
 
     async def close(self) -> None:
         service, self.service = self.service, None
