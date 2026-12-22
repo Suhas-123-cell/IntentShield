@@ -48,7 +48,7 @@ DENY = [
     "chmod -R 777 /", "sudo chmod -R 777 /etc", "sudo chown -R nobody /usr/local", "chmod -R 000 ~", "sudo chown -R me /",
 ]
 ASK = [
-    "rm -rf $BUILD/", "rm -rf *", "rm -rf ..",
+    "rm -rf $BUILD/", "rm -rf *", "rm -rf ..", "find . -delete", "find . -type f -exec rm {} +",
     "git push -f", "git push --force-with-lease origin feature", "git push --mirror backup", "git filter-branch --all",
     "git commit --no-verify -m x", "git commit -n -m x", "git commit -anm 'x'", "git push --no-verify", "git -c core.hooksPath=/dev/null commit -m x",
     "git config core.hooksPath /tmp/h", "HUSKY=0 git commit -m x", "git reset --hard HEAD~3", "git clean -fdx",

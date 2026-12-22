@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import shlex
+from collections.abc import Callable, Iterable
 
 from intentshield import shell
 
@@ -257,6 +258,92 @@ def _find_filter(args: list[str]) -> tuple[str, str]:
     return ("other", other) if other else ("", "")
 
 
+# Where a delete takes everything in or above the working directory, as ``_rm_hit`` reads the same words.
+_HERE = frozenset({".", "*", ".*", "..", "../..", "./*", "../*", "$PWD", "${PWD}"})
+_FIND_PROBES = frozenset({"grep", "egrep", "fgrep", "rg", "cmp", "diff", "git"})   # run as a test: ``-exec grep -q x {} ;``
+_FIND_LEADING = re.compile(r"-[LHPEXxds]{1,8}|-O\d")   # options that stand before the start: ``find -L build``
+_FIND_EXEC = frozenset({"-exec", "-execdir"})
+_FIND_OR = frozenset({"-o", "-or", ","})
+_FIND_VALUED = _FIND_NAMED | _FIND_AGE | {"-type", "-xtype", "-inum", "-samefile", "-links", "-size", "-user", "-group", "-uid",
+                                          "-gid", "-perm", "-maxdepth", "-mindepth", "-fstype", "-regextype", "-printf",
+                                          "-fprint", "-fprint0", "-fls", "-used", "-context"}
+
+
+def _removes(words: Iterable[str]) -> bool:
+    return any(_bin(a) in ("rm", "shred", "unlink") for a in words)
+
+
+def _find_removes(args: list[str]) -> bool:
+    return "-delete" in args or any(a in args for a in _FIND_EXEC) and _removes(args)
+
+
+def _find_names(test: list[str]) -> bool:
+    return _find_filter(test)[0] == "name"
+
+
+def _find_limits(test: list[str]) -> bool:
+    """This ``find`` test limits what is deleted: a name, an age, a size, one file, a rare kind of file or a program's answer."""
+    a, value = test[0], test[-1]
+    if a in _FIND_EXEC:
+        return _bin(value) in _FIND_PROBES
+    if a in _FIND_NAMED:
+        return bool(value.strip("*?./[]!^"))   # ``*~`` names something, ``*`` and ``.*`` do not
+    return bool(_find_filter(test)[0]) or a in ("-inum", "-samefile", "-links") \
+        or a in ("-type", "-xtype") and not {"f", "d"} & set(value.split(","))
+
+
+def _find_open(terms: list[str], limits: Callable[[list[str]], bool]) -> bool:
+    """Some file that no test limits (``limits``) reaches a delete of the ``find`` expression ``terms``. A delete counts with the
+    tests before it, in its own part of an ``-o`` and around its parentheses. A group limits when every part of it does, and
+    nothing after ``!`` or ``-not`` does, because everything else is deleted."""
+    groups: list[tuple[bool, bool, bool, bool]] = []   # what is put aside at ``(``: around, every, limited, negated
+    around = limited = negated = False   # limited outside this group; in this part of an ``-o``; the next test is negated
+    every = True                         # each part of this group before the present one was limited
+    k = 0
+    while k < len(terms):
+        a = terms[k]
+        k += 1
+        if a in ("!", "-not"):
+            negated = not negated
+        elif a == "(":
+            groups.append((around, every, limited, negated))
+            around, every, limited, negated = around or limited, True, False, False
+        elif a == ")" and groups:
+            group = every and limited
+            around, every, limited, negated = groups.pop()
+            limited, negated = limited or group and not negated, False
+        elif a in _FIND_OR:
+            every, limited, negated = every and limited, False, False
+        elif a in _FIND_EXEC:
+            start = k
+            while k < len(terms) and terms[k] != ";" and not (terms[k] == "+" and terms[k - 1].endswith("{}")):
+                k += 1
+            if _removes(terms[start:k]):
+                if not (around or limited):
+                    return True
+            elif start < k and not negated and limits(["-exec", terms[start]]):
+                limited = True
+            k, negated = k + 1, False
+        elif a == "-delete":
+            if not (around or limited):
+                return True
+        elif a.startswith("-"):
+            valued = (a in _FIND_VALUED or a.startswith(_FIND_NEWER)) and k < len(terms)
+            if not negated and limits(terms[k - 1:k + valued]):
+                limited = True
+            k, negated = k + valued, False
+    return False
+
+
+def _find_here_hit(starts: list[str], tests: list[str]) -> Hit | None:
+    """``find . -delete``: the working directory emptied, asked about as ``rm -rf .`` is."""
+    here = [s for s in starts if s.strip("\"'") in _HERE or _norm(s) in _HERE] if starts else ["."]
+    if not here or not _find_open(tests, _find_limits):
+        return None
+    return Hit(ASK, f"find {here[0]} deletes everything in or above the working directory: no test limits it by name, age or "
+                    "size.", here[0])
+
+
 def _find_hit(argv: list[str]) -> Hit | None:
     """``find START ... -delete`` (or ``-exec rm``) at a root, home or system directory. With no test that limits what it matches
     (``-type f`` and ``-mtime -3`` do not) it removes everything under START: denied. With a test on the name (``-name
@@ -264,27 +351,32 @@ def _find_hit(argv: list[str]) -> Hit | None:
     asked at a system directory. With an age, a size, ``-empty`` or an owner as the only test (``-mtime +30``, ``-size +1G``)
     it removes the files of that kind from START: asked about at a folder of the home directory (``~/Downloads``), and still a
     deny at the home directory itself, a root or a system directory, where that is most of what is there. An ``-o`` or
-    ``-prune`` that lets other files through is a deny, or an ask when ``-prune`` is there."""
-    args = argv[1:]
+    ``-prune`` that lets other files through is a deny, or an ask when ``-prune`` is there. Anywhere else only the working
+    directory as a whole is asked about (``_find_here_hit``)."""
+    first = 1
+    while first < len(argv) and _FIND_LEADING.fullmatch(argv[first]):
+        first += 1
+    args = argv[first:]
     starts = []
     for a in args:
         if a.startswith("-") or a in ("(", "!", ")"):
             break
         starts.append(a)
-    if not ("-delete" in args or ("-exec" in args and any(_bin(a) in ("rm", "shred", "unlink") for a in args))):
+    if not _find_removes(args):
         return None
     protected = [s for s in starts if _protected(s) or _protected_glob(s)]
     if not protected:
-        return None
+        return _find_here_hit(starts, args[len(starts):])
     start = protected[0]
     kind, test = _find_filter(args)
-    widened = any(a in ("-o", "-or", "!", "-not") for a in args)
+    widened = any(a in ("-o", "-or", ",", "!", "-not") for a in args) and not (   # ``\\( -name a -o -name b \\)`` names them all
+        "(" in args and "-prune" not in args and not _find_open(args[len(starts):], _find_names))
     if widened and "-prune" not in args:
         return Hit(DENY, f"find {start} with -o, ! or -not can delete files that none of its tests name, anywhere under {start} "
                          "(a root, home or system directory).", start)
-    if not kind:
-        return Hit(DENY, f"find {start} has no test on the name, age or size, so it deletes everything under {start} "
-                         "(a root, home or system directory).", start)
+    if not kind or not widened and _find_open(args[len(starts):], lambda t: _find_filter(t)[0] != ""):
+        return Hit(DENY, f"find {start} has no test on the name, age or size before the delete, so it deletes everything under "
+                         f"{start} (a root, home or system directory).", start)
     if kind == "other" and not _norm(start).startswith("~/"):   # the home directory itself, a root, a system directory
         return Hit(DENY, f"find {start} with only a test on age, size or emptiness ({test}) still deletes most of {start} (a "
                          "root, home or system directory); only a test on the name limits it enough.", start)

@@ -33,12 +33,14 @@ from .core import (
     _note_cap,
     _Stage,
 )
+from .inline import fetched_code_hit
 from .parsing import (
     _FD_WORD,
     _FETCHERS,
     _INTERPRETERS,
     _MAYBE_NOTHING,
     _SHELLS,
+    FIND_GROUPS,
     NESTED_QUOTES,
     PAYLOADS,
     PAYLOADS_READ,
@@ -53,6 +55,7 @@ from .parsing import (
     _stages,
     _substitutions,
     blank_read_payloads,
+    may_group,
     payload,
     shell_code_indexes,
 )
@@ -292,7 +295,7 @@ def _destruction_hits(name: str, argv: list[str], bare: _Stage, intent: str, dep
         if hit:
             out.append(hit)
     elif name == "find":
-        hit = _find_hit(argv) or find_reader_hit(argv, _run_by_find(argv), state.get("cwd"))
+        hit = max(_find_hit(argv), find_reader_hit(argv, _run_by_find(argv), state.get("cwd")), key=_held)
         if hit:
             out.append(hit)
         out.extend(_run_by_lister_hits(_run_by_find(argv), bare, intent, depth, state, sudo))
@@ -497,7 +500,7 @@ def _stage_hits_as_written(stage: _Stage, intent: str, depth: int, state: dict[s
     hit = _net_hit(name, bare, argv, bool(state.get("secret") or (bare.piped and state.get("prev_secret"))), intent)
     if hit:
         out.append(hit)
-    hit = _persist_hit(name, argv, bare)
+    hit = _persist_hit(name, argv, bare) or fetched_code_hit(name, argv)
     if hit:
         out.append(hit)
     if not out and (named := _named_secret(argv)):  # a program no rule above reads that is given a key or a credential file
@@ -1121,6 +1124,13 @@ def assess_shell(command: str, intent: str = "", powershell: bool = False, cwd: 
         found = _assess_shell_text(command, intent, powershell, cwd, homes, infra_rules)
     finally:
         QUOTES_DIFFER.reset(token)
+    if may_group(command):   # ``find / \\( -type f \\) -delete``: see ``parsing.FIND_GROUPS``
+        group_token = FIND_GROUPS.set(True)
+        try:
+            grouped = _assess_shell_text(command, intent, powershell, cwd, homes, infra_rules)
+        finally:
+            FIND_GROUPS.reset(group_token)
+        found = max((found, grouped), key=_held)
     if not differ:
         return found
     # a string with a substitution that holds a quote ends in one place for the shell and in another when read plainly:

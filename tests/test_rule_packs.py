@@ -296,6 +296,14 @@ def test_a_hostile_file_is_reported_and_never_raises_out_of_load_or_refresh(tmp_
     assert PackSet(directory, TRUST).packs["test"].version == 1  # and on a fresh start
 
 
+@pytest.mark.parametrize("signature", ["x", 1, [], {}, {"alg": "hmac-sha256"}, {"alg": "hmac-sha256", "value": 7},
+                                       {"alg": "hmac-sha256", "key_id": "default", "value": None}])
+def test_a_malformed_signature_is_refused_even_when_unverified_packs_are_allowed(signature):
+    for trust in (TRUST, Trust(hmac_keys={"default": KEY}, allow_unverified=True)):
+        with pytest.raises(PackError, match="malformed signature"):
+            verify({**pack(rules=[NEW_RULE]), "signature": signature}, trust)
+
+
 def test_a_signature_by_an_unknown_key_is_refused_even_when_unverified_packs_are_allowed():
     data = sign(pack(rules=[NEW_RULE]), b"someone else's key", key_id="other")
     for trust in (TRUST, Trust(hmac_keys={"default": KEY}, allow_unverified=True), Trust(allow_unverified=True)):

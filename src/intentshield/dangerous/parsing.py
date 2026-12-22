@@ -840,16 +840,39 @@ def _wrap_substitutions(text: str) -> str:
 # command: it ends the command that ``find -exec`` and ``tmux`` run, and the rest of the line is still theirs. It is put out of
 # the way of the lexer under a name of its own and put back after.
 _SEMI_WORD = re.compile(r"(?<![^\s])(?:\\;|';'|\";\")(?![^\s])")
-_SEMI_FORMS = {"\\;": "\x01A\x01", "';'": "\x01B\x01", '";"': "\x01C\x01"}
+_SEMI_FORMS = {"\\;": "\x01A\x01", "';'": "\x01B\x01", '";"': "\x01C\x01",
+               "\\(": "\x01D\x01", "'('": "\x01E\x01", '"("': "\x01F\x01",
+               "\\)": "\x01G\x01", "')'": "\x01H\x01", '")"': "\x01I\x01"}
 _SEMI_BACK = {v: k for k, v in _SEMI_FORMS.items()}
-_SEMI_MARK = re.compile("\x01[ABC]\x01")
+_SEMI_MARK = re.compile("\x01[A-I]\x01")
+# An escaped or quoted parenthesis is read as the shell's own ``(``, so a command after it is never missed:
+# ``watch \( rm -rf ~ \)`` runs one. That cuts ``find / \( -type f \) -delete`` in two, so with ``FIND_GROUPS`` on the parenthesis
+# is an argument like the ``;`` above. ``assess_shell`` reads a command that may hold such a ``find`` both ways and the stricter
+# verdict counts.
+FIND_GROUPS: ContextVar[bool] = ContextVar("intentshield_find_groups", default=False)
+_GROUP_WORD = re.compile(r"(?<![^\s])(?:\\[;()]|'[;()]'|\"[;()]\")(?![^\s])")
+_MAY_GROUP = re.compile(r"[\\'\"][()]")
+
+
+def may_group(text: str) -> bool:
+    """``text`` may hold a ``find`` with a parenthesis among its tests."""
+    return "find" in text.lower() and _MAY_GROUP.search(text) is not None
+
+
+def _mark_words(text: str) -> str:
+    """``text`` with each ``;`` that is a word of its own (and with ``FIND_GROUPS`` each parenthesis) under its mark."""
+    if FIND_GROUPS.get():
+        return _GROUP_WORD.sub(lambda m: _SEMI_FORMS[m[0]], text)
+    return _SEMI_WORD.sub(lambda m: _SEMI_FORMS[m[0]], text) if ";" in text else text
 
 
 def _unsemi(token: str) -> str:
-    """``token`` with the marks of ``_SEMI_WORD`` put back: a token that is one mark alone is the argument ``;``."""
+    """``token`` with the marks of ``_mark_words`` put back: one mark alone is the argument ``;``, ``(`` or ``)``."""
     if "\x01" not in token:
         return token
-    return ";" if token in _SEMI_BACK else _SEMI_MARK.sub(lambda m: _SEMI_BACK[m[0]], token)
+    if token in _SEMI_BACK:
+        return _SEMI_BACK[token].strip("\\'\"")
+    return _SEMI_MARK.sub(lambda m: _SEMI_BACK[m[0]], token)
 
 
 class Payload(NamedTuple):
@@ -941,9 +964,7 @@ def _note_payloads(text: str, raw: list[str], kept: list[int], given_text: str) 
             continue
         if "$'" in quoted and _decode_ansi_words(quoted) != quoted:   # a $'...' this shell decodes: read as the stages have it
             continue
-        read = _stage_text(quoted)
-        if ";" in read:
-            read = _SEMI_WORD.sub(lambda m: _SEMI_FORMS[m[0]], read)
+        read = _mark_words(_stage_text(quoted))
         # the text the shell is given: a backslash before CR LF joins the lines here as it does for the stages
         plain = _KEPT_CONTINUATION.sub(lambda m: m[1] + "\\\n", quoted) if "\\\r" in quoted else quoted
         read, plain = _unescape_in_double_quotes(read), _unescape_in_double_quotes(plain.replace("\r", " "))
@@ -1140,9 +1161,7 @@ def _stages(text: str, notes: list[str] | None = None) -> list[_Stage] | None:
     if "#" in text:
         text = _lexical(text, comments=True)
     written = text
-    text = _stage_text(text)
-    if ";" in text:
-        text = _SEMI_WORD.sub(lambda m: _SEMI_FORMS[m[0]], text)
+    text = _mark_words(_stage_text(text))
     text = _unescape_in_double_quotes(text)
     if "$'" in text:
         text = _decode_ansi_words(text)

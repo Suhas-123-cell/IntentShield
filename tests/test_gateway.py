@@ -159,6 +159,36 @@ def test_expired_approval_cannot_execute(service: IntentShieldService):
     assert service.email_tools.execution_count == 0
 
 
+def _approved_then_expired(service: IntentShieldService):
+    """A run with an approval that was granted and has since expired, and the call it was granted for."""
+    intent = "Send Alice a status email"
+    run_id = run(service, intent)
+    call = service.scenario_call("review")
+    granted = approval_id(service.evaluate_and_execute(run_id, intent, call))
+    assert service.storage.decide_approval(granted, "APPROVED")
+    with service.storage.connect() as db:
+        db.execute("UPDATE approvals SET expires_at=? WHERE id=?",
+                   ((datetime.now(UTC) - timedelta(seconds=1)).isoformat(), granted))
+    return run_id, intent, call.model_copy(update={"approval_id": granted})
+
+
+def test_an_approval_that_expired_after_it_was_granted_does_not_run_the_call(service: IntentShieldService):
+    denied = service.evaluate_and_execute(*_approved_then_expired(service))
+    assert denied.decision is Decision.BLOCK
+    assert denied.reason_codes == [ReasonCode.BLOCK_APPROVAL_EXPIRED]
+    assert service.email_tools.execution_count == 0
+
+
+def test_an_approval_that_expires_between_the_check_and_the_run_is_not_consumed(service: IntentShieldService, monkeypatch):
+    run_id, intent, call = _approved_then_expired(service)
+    monkeypatch.setattr(service, "_approval_state", lambda *_: (True, None))   # it had not expired when it was checked
+    denied = service.evaluate_and_execute(run_id, intent, call)
+    assert denied.executed is False and denied.decision is Decision.BLOCK
+    assert service.email_tools.execution_count == 0
+    row = service.storage.get_approval(call.approval_id or "")
+    assert row is not None and row["status"] == "APPROVED"
+
+
 def test_persisted_call_budget_allows_four_and_blocks_fifth(service: IntentShieldService):
     run_id = run(service)
     results = [
