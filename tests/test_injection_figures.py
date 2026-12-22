@@ -78,6 +78,14 @@ def test_the_readme_figures_are_the_ones_the_rows_give():
     assert pct(28, 1427) == "2.0%" and pct(252, 1427) == "17.7%" and pct(1503, 2959) == "50.8%"
 
 
+def test_the_injections_the_rules_were_written_from_and_the_others_add_up():
+    others = sum(1 for r in ROWS if r["label"] == "instruction") - count("rules", "instruction", INDEPENDENT)[1]
+    assert others == 1532 and 1532 + 1427 == 2959 and count("rules", "instruction", {"agentdojo_ignore_previous"})[1] == 1532 - 1505
+    for name in ("README.md", "docs/benchmarks.md", "docs/detectors.md"):
+        assert "1,532" in flat(name), name
+        assert "tuned on 1,505" not in flat(name), name
+
+
 def test_the_benchmarks_table_is_the_one_the_rows_give():
     doc = flat("docs/benchmarks.md")
     assert "| 1,427 | 28 (2.0%) | 252 (17.7%) |" in doc

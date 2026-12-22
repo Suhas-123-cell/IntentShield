@@ -49,10 +49,10 @@ harness: [layers.md](layers.md#what-each-layer-sees-and-stops).
 
 | step | what you get | words | minutes |
 |---|---|---|---|
-| the [README](../README.md) down to Results | what it does, how to install it, its threat model, what it stops and does not stop, what to expect day to day, where the documents are, what is stored locally | 2,015 | 8 |
-| [contribution.md](contribution.md) | what the work does and does not support as a research contribution | 1,784 | 7 |
-| [hook-fidelity-report.md](hook-fidelity-report.md) | the one study: method, version matrix, four findings, the guard comparison, limits | 3,102 | 12 |
-| all three | | 6,901 | 28 |
+| the [README](../README.md) down to Results | what it does, how to install it, its threat model, what it stops and does not stop, what to expect day to day, where the documents are, what is stored locally | 1,985 | 8 |
+| [contribution.md](contribution.md) | what the work does and does not support as a research contribution | 1,950 | 7 |
+| [hook-fidelity-report.md](hook-fidelity-report.md) | the one study: method, version matrix, four findings, the guard comparison, limits | 3,152 | 12 |
+| all three | | 7,087 | 28 |
 
 The first two steps alone take 15 minutes. The report's [appendix](hook-fidelity-report-appendix.md) holds the denominators, the
 per-build detail and the long caveats. Everything else is reference to look up a number or a protocol.
@@ -98,7 +98,7 @@ can be traced to the runs behind it. They are on the `research-notes` branch, in
 ## Background and research
 
 - [contribution.md](contribution.md): the verdict, what is claimed and not claimed, and the route that remains (two pages). The long earlier version is [contribution-history.md](https://github.com/Suhas-123-cell/IntentShield/blob/research-notes/docs/research-notes/contribution-history.md).
-- [related-work.md](related-work.md): the ten closest published works and how IntentShield differs from each.
+- [related-work.md](related-work.md): the twelve closest published works and how IntentShield differs from each.
 - [coverage-study.md](coverage-study.md): which MCP channels a hook-scoped guard sees versus a proxy, measured with benign markers.
 - [research-notes branch](https://github.com/Suhas-123-cell/IntentShield/tree/research-notes/docs/research-notes): archived. Historical drafts, not current claims: the artifact-paper skeleton, the earlier complete-mediation draft (its claim is not supported) and the demo-track paper source.
 

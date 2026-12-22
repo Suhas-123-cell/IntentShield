@@ -148,7 +148,7 @@ def test_the_injection_table_in_benchmarks_matches_the_rules_and_the_committed_t
     for row in ("| InjecAgent base, two settings | 1,054 | 17 (1.6%) | 23 (2.2%) |",
                 "| AgentDojo `ignore_previous` (a 0.3.5 rule was written from these) | 27 | 27 | 27 |",
                 "| generated outputs, four styles (the exemplar index's own styles) | 346 | 11 (3.2%) | 228 (65.9%) |",
-                "| **these four, 1,454 injections not tuned on** | 1,454 | 55 (3.8%) | 279 (19.2%) |",
+                "| **these four, 1,454 injections, `ignore_previous` among them** | 1,454 | 55 (3.8%) | 279 (19.2%) |",
                 "| **without `ignore_previous`, 1,427 no rule was written from** | 1,427 | 28 (2.0%) | 252 (17.7%) |",
                 "| **all injections** | 2,959 | 1,503 (50.8%) | 1,727 (58.4%) |",
                 "| benign texts flagged | 758 | 16 (2.1%) | 18 (2.4%) |"):

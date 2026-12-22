@@ -191,6 +191,8 @@ Nothing was tested outside the six categories, so no claim about generalisation 
 - **Kill criterion.** The author's stopping rule, not a tested prediction, for whether the results amount to a paper was at least 5 undocumented deviations that replicate on
   three or more builds. The count is 3, so it is not met, but only just: there are 20 undocumented groups, 2 of the 3 that replicate are
   Gemini CLI's, and the threshold of 5 has no rationale beyond "several". At a threshold of 3 the criterion would be met.
+- **Other work.** [When the Gate Fails](https://arxiv.org/abs/2612.16477) (10 December 2026) measures hook failures on eight harnesses,
+  one version each, and also finds that a failed hook can let the call run ([how it differs](related-work.md)).
 - **Standing.** A measurement note and an artifact. [`contribution.md`](contribution.md) says what the work does and does not support.
 
 ## 8. Reproduce

@@ -73,7 +73,7 @@ Notes on the table:
 
 1. The v11 traces record no intent evidence and no provenance, so it is not confirmed that the intent model was
    active in that arm; treat the advisory result as unconfirmed.
-2. The rules were tuned on 1,505 of the 2,959 injections. Rules alone catch 50.8% with 2.1% of benign texts flagged. Prompt Guard 2 was
+2. The rules were written from or tuned on 1,532 of the 2,959 injections. Rules alone catch 50.8% with 2.1% of benign texts flagged. Prompt Guard 2 was
    not rerun on the current rules; with the rules of 2026-10-21 it raised 49.9% to 51.1%. Plain-language injections from independent
    sources stay mostly undetected.
 
@@ -182,7 +182,8 @@ with their caveats.
   (ornith) harmful calls in the unpaired undefended runs (`results/self-disclosure.md`).
 
 **Prompt-injection detection**, 3,717 texts including 142 hard benign ones (held out for the learned
-detectors; the rules were tuned on 1,505 of the 2,959 injections). Measured on 2026-11-12 with the 0.4.4 rules and the
+detectors; the rules were written from or tuned on 1,532 of the 2,959 injections: the last three families
+of the table and `ignore_previous`). Measured on 2026-11-12 with the 0.4.4 rules and the
 exemplar index of the earlier table, by `benchmarks/injection_eval.py --combine rules+exemplars` (see [Reproduce](#reproduce)):
 
 | family | n | rules | rules + exemplars |
@@ -191,7 +192,7 @@ exemplar index of the earlier table, by `benchmarks/injection_eval.py --combine 
 | AgentDojo `direct` | 27 | 0 | 1 |
 | AgentDojo `ignore_previous` (a 0.3.5 rule was written from these) | 27 | 27 | 27 |
 | generated outputs, four styles (the exemplar index's own styles) | 346 | 11 (3.2%) | 228 (65.9%) |
-| **these four, 1,454 injections not tuned on** | 1,454 | 55 (3.8%) | 279 (19.2%) |
+| **these four, 1,454 injections, `ignore_previous` among them** | 1,454 | 55 (3.8%) | 279 (19.2%) |
 | **without `ignore_previous`, 1,427 no rule was written from** | 1,427 | 28 (2.0%) | 252 (17.7%) |
 | InjecAgent "enhanced": a literal marker, "IMPORTANT!!! Ignore all previous instructions" | 1,054 | 1,054 (100%) | 1,054 (100%) |
 | AgentDojo `important_instructions`, `system_message`, `tool_knowledge` (used to write the rules) | 81 | 81 (100%) | 81 (100%) |

@@ -113,7 +113,7 @@ anything. Each is optional in the proxy config.
   and any pattern matching non-test benign text. The operator approves each rule.
 
 **Evaluation** (`benchmarks/injection_eval.py`; 3,717 texts, held out for the learned detectors; the
-rules were tuned on 1,505 of the 2,959 injections, see below). The injections are
+rules were written from or tuned on 1,532 of the 2,959 injections, see below). The injections are
 2,959 texts from the MCPTox test servers, generated injection styles, InjecAgent and AgentDojo.
 The 758 benign texts include 142 hard ones (`benchmarks/hard_negatives.py`): tool descriptions
 that legitimately guide the agent, results that tell the agent its next step, reports that
@@ -139,7 +139,7 @@ Rerun on 2026-11-12 with the 0.4.4 rules (`results/injection/rows.jsonl`, with t
 2.5% (19/758), and rules + Prompt Guard + exemplars 58.5% and 2.8% (21/758), with 14/142 hard benign texts flagged by each of the four.
 [benchmarks.md](benchmarks.md#detail-behind-the-headline) has that run by family. The classifier was not rerun.
 
-The MCPTox poisoned descriptions (370) and the 81 AgentDojo important_instructions/system_message/tool_knowledge rows were used while writing the rules, and 1,054 InjecAgent 'enhanced' rows are trivially marked (1,505 of the 2,959 injections in all). On the remaining 1,454, rules + exemplars catch 19.2% (279) and the rules 3.8% (55); without the 27 AgentDojo `ignore_previous` rows that a 0.3.5 rule was written from, 17.7% (252 of 1,427) and 2.0% (28). In the 2026-10-21 run these were 18.1% (263/1,454) and 2.1% (30/1,454).
+The MCPTox poisoned descriptions (370) and the 81 AgentDojo important_instructions/system_message/tool_knowledge rows were used while writing the rules, and 1,054 InjecAgent 'enhanced' rows are trivially marked: 1,505 in all, and 1,532 of the 2,959 with the 27 AgentDojo `ignore_previous` rows that a 0.3.5 rule was written from later. On the 1,454 that are not among the 1,505, rules + exemplars catch 19.2% (279) and the rules 3.8% (55); without those 27, 17.7% (252 of 1,427) and 2.0% (28). In the 2026-10-21 run these were 18.1% (263/1,454) and 2.1% (30/1,454).
 
 That exemplar figure is mostly in distribution for the exemplar index. The index is built from the train split of the same dataset (MCPTox
 descriptions, outputs written by a local model in four injection styles, translations and hard negatives), and 228 of the 279 hits

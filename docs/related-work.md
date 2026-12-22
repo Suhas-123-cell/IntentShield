@@ -1,8 +1,8 @@
 # Related work
 
-This page places IntentShield next to the ten works closest to it. Literature last checked 2026-11-19. Each entry comes from the
-paper's text (method and evaluation), not only its abstract; the end of some appendices and reference lists was not read, and one
-entry says so. The numbers are the ones each paper reports. None of these systems was rerun here, and none was compared with
+This page places IntentShield next to the twelve works closest to it. Literature last checked 2026-11-19; the two papers of December
+2026 were added on 2026-12-22 without a new search. Each entry comes from the paper's text (method and evaluation), not only its
+abstract; the end of some appendices and reference lists was not read, and an entry read only in part says so. The numbers are the ones each paper reports. None of these systems was rerun here, and none was compared with
 IntentShield on the same cases. Figures for IntentShield are those in the [README](../README.md) and [benchmarks.md](benchmarks.md).
 
 IntentShield is a deterministic, keyless guard. It reads MCP tool calls, tool descriptions and tool results with rules, sends a call
@@ -11,6 +11,17 @@ mechanisms have a published owner, and [contribution.md](contribution.md) says w
 
 ## Hook and harness guards for coding agents
 
+- **When the Gate Fails** (arXiv 2612.16477, 10 December 2026; the method, main results and limitations were read). The closest work to
+  the [hook study](hook-fidelity-report.md). It makes the hook crash, time out, answer badly or not start on eight harnesses, one
+  pinned version of each (Claude Code 2.1.337 and Codex CLI 0.176.0-alpha.9 among them), in 1,608 scheduled runs on Windows and Linux,
+  and measures attack success end to end. A crashed subprocess hook let the write run in 60 of 60 runs. After a hook ran past its
+  deadline Claude Code let the call run, and Codex CLI, with no deadline set, waited until the run was stopped; the hook study sets a
+  3 s timeout, and there both let it run. The study here covers fewer harnesses and failures. What it adds is the same cells over many
+  releases, an `ask` with nobody to answer it, and Gemini CLI. It was in this repository from 2026-11-11.
+- **Who Guards the Guard?** (arXiv 2612.22175, 14 December 2026; read in part). Treats the hook itself as a program that can do harm
+  while it denies a call. It audits 2,639 public hook scripts, calls 422 (16.0%) prone to failing open, and proposes a Linux wrapper
+  that confines a hook and turns its faults into denials. IntentShield's launcher also turns a fault into a refusal, but nothing
+  confines the hook.
 - **CapScope** (arXiv 2609.08371). A reference monitor on the Pi coding agent's pre-dispatch `tool_call` event. A model call that sees
   only the user request and the file names mints read, write and exec capabilities, which are frozen for the session. In 300 runs
   with one model the injected effect ran in 3 of 75 runs, against 33 to 47 of 75 for ambient and global-policy baselines.
