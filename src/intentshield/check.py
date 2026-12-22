@@ -1,12 +1,12 @@
 """``intentshield check``: what do the shell rules of ``--builtin-tools`` say about a command, without a hook?
 
-    intentshield check [--infra-rules | --no-infra-rules] [--cwd DIR] [--json] COMMAND      # COMMAND is read, never run
+    intentshield check [--no-infra-rules] [--cwd DIR] [--json] COMMAND      # COMMAND is read, never run
 
 It reads the text of one command with ``dangerous.assess_shell``, the rules the hook applies to a shell tool call, and prints
 the verdict (allow, ask or deny), the reason and two notes on an ask: whether the allow list can relax it and what
 ``--review never`` does with it. It follows the user's install: the options of the installed hooks (``--builtin-tools``,
-``--infra-rules``, ``--db``, ``--review``) are read from the harness settings files the way ``doctor`` reads them, and the allow
-list is applied, so a call the list lets through says so. The verdict is the hook's own (``HarnessGuard.shell``) in a clean
+``--no-infra-rules``, ``--db``, ``--review``) are read from the harness settings files the way ``doctor`` reads them, and the
+allow list is applied, so a call the list lets through says so. The verdict is the hook's own (``HarnessGuard.shell``) in a clean
 session: the text rules, the session rules that need no history (a credential the user did not give sent out, secrets read
 and data sent out), the allow list and ``--review``. A flag on the command line overrides the install. Nothing is run, written
 to a log or stored, and nothing is masked. What needs a session's history (a tool output that tried to instruct the agent, an
@@ -39,7 +39,7 @@ class Install:
     """The user's install as far as it changes what a shell command is checked against."""
     harnesses: list[str] = field(default_factory=list)   # those with an IntentShield hook, in the order of install.HARNESSES
     builtin_tools: bool = False
-    infra_rules: bool = False
+    infra_rules: bool = True
     review: str = "tainted"
     argv: list[str] = field(default_factory=list)        # the command line of the hook that guards the built-in tools
     differs: list[str] = field(default_factory=list)     # harnesses whose --builtin-tools hooks have other options than argv
@@ -85,10 +85,10 @@ def read_install(home: Path, cwd: Path) -> Install:
     guards = [(harness, argv) for harness, argv in hooks if "--builtin-tools" in argv]
     if guards:
         found.builtin_tools, found.argv = True, guards[0][1]
-        found.infra_rules = "--infra-rules" in found.argv
+        found.infra_rules = "--no-infra-rules" not in found.argv
         found.review = _option(found.argv, "--review") or "tainted"
         found.differs = list(dict.fromkeys(h for h, argv in guards[1:]
-                                           if ("--infra-rules" in argv, _option(argv, "--review")) !=
+                                           if ("--no-infra-rules" not in argv, _option(argv, "--review")) !=
                                            (found.infra_rules, _option(found.argv, "--review"))))
     return found
 
@@ -161,10 +161,10 @@ def add_subcommand(sub: Any) -> None:
         "check", help="what the shell rules say about a command (the command is read, never run)",
         description="Asks the shell rules of --builtin-tools what they say about one command: allow, ask or deny, and why. "
                     "The command is never run. It follows your install: the options of your installed hooks "
-                    "(--builtin-tools, --infra-rules, --db, --review) and your allow list apply as the hook applies them, and "
+                    "(--builtin-tools, --no-infra-rules, --db, --review) and your allow list apply as the hook applies them, and "
                     "the output says which install it used. A flag here overrides the install.\n"
                     "Several words are joined with single spaces into one command; put options of the command itself after --"
-                    ".\nExample: intentshield check --infra-rules 'terraform destroy'",
+                    ".\nExample: intentshield check 'terraform destroy'",
         epilog="exit status: 0 allow, 1 ask, 2 deny, 64 a usage error (no command, an empty one, an unknown option, a --cwd that "
                "is not a directory). Give - (or a pipe and no argument) to read the command from stdin; bytes that are not "
                "UTF-8 are read as the replacement character.",
@@ -173,8 +173,8 @@ def add_subcommand(sub: Any) -> None:
     p.add_argument("text", nargs="*", metavar="COMMAND", help="the command text (several words are joined with spaces); "
                                                                  "- reads it from stdin")
     p.add_argument("--infra-rules", action=argparse.BooleanOptionalAction, default=None,
-                   help="apply (or, with --no-infra-rules, leave out) the opt-in rules for cloud, cluster, volume and database "
-                        "commands; default: as your install")
+                   help="apply (or, with --no-infra-rules, leave out) the rules for cloud, cluster, volume, database and "
+                        "publishing commands; default: as your install, and on without one")
     p.add_argument("--cwd", default=None, metavar="DIR",
                    help="the directory the command would run in (default: the current directory); some verdicts depend on it")
     p.add_argument("--json", action="store_true", help="print one JSON object instead of text")
@@ -234,7 +234,7 @@ def run(args: argparse.Namespace) -> int:
     with_infra = ""   # what the infrastructure rules would say to a command that passes without them
     if not infra and raw is None and (more := dangerous.assess_shell(text, cwd=cwd, infra_rules=True)) is not None:
         with_infra = more.reason
-        would = f"with --infra-rules this {'asks' if more.decision == 'ask' else 'is refused'}: {more.reason}"
+        would = f"without --no-infra-rules this {'asks' if more.decision == 'ask' else 'is refused'}: {more.reason}"
     if spared:
         reason = f"allowed by your allow list entry: {spared[0]}. Without it the rules would ask: {spared[1]}"
     elif decision == "allow" and raw is not None:

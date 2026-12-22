@@ -44,7 +44,8 @@ HELD = ("ask", "deny")
 RESULT = ("warn", "replace")
 RELAXED = "relaxed"   # a call the rules would have asked about, let through by an entry of the user's allow list
 _COLUMNS = ("at", "harness", "session", "cwd", "event", "tool", "kind", "decision", "reason", "target", "enforced", "refused")
-# What ``translation.Semantics.mode_note`` puts in a reason (how the session was read). It goes to the harness, not into the log.
+# What ``translation.Semantics.mode_note`` puts in a reason (how the session was read). The log keeps it
+# after the reason, and the reader takes it off again.
 MODE_NOTE = " [IntentShield read this session as "
 # What ``translation.ask_refusal`` puts after the rule's own reason when it sends an ask as a refusal (a harness that cannot ask).
 ASK_REFUSED = " (IntentShield wanted the user to confirm this call, but "
@@ -224,12 +225,13 @@ class DecisionLog:
         self.db.close()
 
     def add(self, *, harness: str, session: str, cwd: str, event: str, tool: str, kind: str, decision: str, reason: str = "",
-            target: str = "", enforced: bool = True, refused: bool = False) -> None:
+            target: str = "", enforced: bool = True, refused: bool = False, note: str = "") -> None:
         self.db.execute(
             "INSERT INTO decisions (at, harness, session, cwd, event, tool, kind, decision, reason, target, enforced, refused) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (self.clock(), harness, _kept(session, _NAME_CHARS), _kept(cwd, _NAME_CHARS * 4), _kept(event, _NAME_CHARS),
-             _kept(tool, _NAME_CHARS), kind, decision, _kept(_without_mode_note(reason), REASON_CHARS),
+             _kept(tool, _NAME_CHARS), kind, decision,
+             _kept(_without_mode_note(reason), REASON_CHARS) + (" " + _kept(note, REASON_CHARS) if note else ""),
              _kept(target, TARGET_CHARS), int(enforced), int(refused)))
 
     def _has_refused(self) -> bool:
@@ -348,14 +350,16 @@ def describe(harness: str, event: dict[str, Any]) -> tuple[str, str, str]:
 
 def record(path: str | Path, harness: str, event: Any, reply: Any = None, *, enforced: bool = True,
            flagged: Verdict | None = None, failure: str = "", builtin_tools: bool = True,
-           relaxed: tuple[str, str] | None = None, ask_refused: bool = False) -> None:
+           relaxed: tuple[str, str] | None = None, ask_refused: bool = False, note: str = "",
+           hide: Callable[[str], str] = str) -> None:
     """Writes the row of one hook event, if it has one: a call (what ``reply`` answers, or a refusal for ``failure``, the reason
     the hook could not check it), or a result the guard flagged (``flagged``, the verdict of the scan). A call to a built-in
     tool that a hook without ``builtin_tools`` let pass was not checked, and leaves no row. A call that passed because an entry
     of the user's allow list covered the rules' ask (``relaxed``: the entry and the rules' reason) keeps its text, like a held
     one, so the user can see what the list let through. A refusal that the hook made of an ask, because the harness cannot ask,
     is kept as an ask with ``refused`` set and the rule's own reason (the reply says so with the translation's note, or the caller
-    does with ``ask_refused``, for a hook that runs without a translation). Never raises: a log that cannot be written is said on
+    does with ``ask_refused``, for a hook that runs without a translation). ``hide`` masks what the guard knows to be secret in
+    the text that is kept. Never raises: a log that cannot be written is said on
     stderr and the hook's answer stands."""
     try:
         if not isinstance(event, dict):
@@ -382,7 +386,8 @@ def record(path: str | Path, harness: str, event: Any, reply: Any = None, *, enf
             return
         session = event.get("session_id") or event.get("conversation_id") or ""  # as the harness named it, or none
         _write(Path(path), dict(harness=harness, session=str(session), cwd=_text(event.get("cwd")), event=name, tool=tool,
-                                kind=kind, decision=decision, reason=reason, target=target, enforced=enforced, refused=refused))
+                                kind=kind, decision=decision, reason=hide(reason), target=hide(target), enforced=enforced,
+                                refused=refused, note=note))
     except Exception as exc:  # a locked, full or unwritable log
         print(f"IntentShield could not write its decision log {path}: {type(exc).__name__}: {exc}", file=sys.stderr)
 

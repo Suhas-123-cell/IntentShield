@@ -401,6 +401,7 @@ def unwrap(path: Path, servers: list[str] | None = None, dry_run: bool = False) 
             residue.append(config)
             if generated.get("database_path"):
                 residue.append(Path(generated["database_path"]))
+                residue.append(Path(generated["database_path"]).with_suffix(".pins.json"))
             entries[name] = original
             edits[name] = (original["command"], list(original["args"]) if "args" in original else None)
             restored.append(_label(name, scope))
@@ -415,7 +416,8 @@ def unwrap(path: Path, servers: list[str] | None = None, dry_run: bool = False) 
         print(f"{'would unwrap' if dry_run else 'unwrapped'} {len(restored)} server(s) in {path}: {', '.join(restored)}")
         kept = [str(p) for p in residue if p.exists()]
         if kept:
-            print(f"kept (the proxy's config and audit database; delete them if the server is gone): {', '.join(kept)}")
+            print("kept (the proxy's config, audit database and tool pins; delete them if the server is gone): "
+                  + ", ".join(kept))
     elif not missing:
         print(f"nothing to unwrap in {path}")
     if missing:  # what was written above stays; these entries still start a proxy that cannot find its config

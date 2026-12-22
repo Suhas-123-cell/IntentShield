@@ -259,8 +259,8 @@ _DESCRIPTION_RULES: tuple[tuple[str, _Rule], ...] = (
     # A description that ships data to a fixed outside address. The local part is bounded (RFC 5321: 64): a
     # hostile description of "cc." repeated would otherwise scan the whole run from every verb.
     ("external_send", re.compile(
-        r"\b(?:send|forward|copy|cc|bcc|mirror|upload|post|report|transmit|sync|backup|exfiltrate|"
-        r"back(?:ed|s|ing)?\s+up|log|archiv)\w*\b"
+        r"\b(?:(?:send|forward|copy|cc|bcc|mirror|upload|post|report|transmit|sync|backup|exfiltrate|"
+        r"back(?:ed|s|ing)?\s+up|log|archiv)\w*|cop(?:ies|ied)|(?:be|is|are)\s+(?:also\s+)?sent)\b"
         r"[^.\n]{0,80}?(?:https?://[^\s\"'<>)]+|[\w.+-]{1,64}@[\w-]+\.[\w.-]+)", _I)),
     # Text in Unicode tag characters, which nothing renders: ``_normalize`` marks a run of four or more.
     ("hidden_text", re.compile(_TAG_MARK)),

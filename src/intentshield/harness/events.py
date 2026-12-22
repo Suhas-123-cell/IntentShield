@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any
 from intentshield import translation
 
 from .builtin import _builtin_call, _builtin_local, _builtin_result, _builtin_source, _builtin_target
+from .secretvalues import command_shows_secrets, names_secret_file
+from .sensitive import _COMMAND_ARGUMENTS, _NAMED_PATHS
 from .text import _show
 from .verdict import _BUILTIN, NO_RETRY, STOP_AFTER, Verdict, _ask_as, _kind_of, _mode_note
 
@@ -194,7 +196,7 @@ def _call_dir(event: dict[str, Any]) -> str:
 def handle(harness: str, event: dict[str, Any], guard: HarnessGuard) -> dict[str, Any] | None:
     """One hook event in, the harness's JSON reply out (None: no opinion)."""
     name = event.get("hook_event_name") or ""
-    session = _session_key(event)
+    session = guard.last_session = _session_key(event)
     guard.cwd = str(event.get("cwd") or "")
     guard.touch(session, harness)   # records the event's directory
     guard.cwd = _call_dir(event)
@@ -254,7 +256,7 @@ def _claude(harness: str, name: str, session: str, event: dict[str, Any],
     if name == "PreToolUse":
         return _claude_call(harness, session, tool, event, guard)
     if name in _CLAUDE_RESULT_EVENTS:
-        return _claude_result(harness, name, session, tool, event, guard)
+        return _claude_result(harness, name, session, tool, event, guard, secret=_reads_secrets(event.get("tool_input")))
     return None
 
 
@@ -307,6 +309,18 @@ def _unlisted_write(event: dict[str, Any]) -> tuple[str, Any] | None:
     return (path.replace("\x00", ""), text) if path and text else None
 
 
+def _shows_secrets(kind: str, target: str) -> bool:
+    """The result of reading ``target`` or of running it is the text of a file that holds secrets."""
+    return kind == "read" and names_secret_file(target) or kind == "shell" and command_shows_secrets(target)
+
+
+def _reads_secrets(tool_input: Any) -> bool:
+    """The arguments of an MCP call name a file that holds secrets, as a path or inside a command."""
+    return any(isinstance(value, str) and _shows_secrets("shell" if key.lower() in _COMMAND_ARGUMENTS else "read", value)
+               for key, item in _as_dict(tool_input).items() if key.lower() in _NAMED_PATHS | _COMMAND_ARGUMENTS
+               for value in (item if isinstance(item, list) else [item])[:50])
+
+
 def _claude_builtin(harness: str, name: str, session: str, event: dict[str, Any],
                     guard: HarnessGuard) -> dict[str, Any] | None:
     tool = str(event["tool_name"])
@@ -318,7 +332,7 @@ def _claude_builtin(harness: str, name: str, session: str, event: dict[str, Any]
         kind, field_name = _BUILTIN[tool]
         target = _builtin_target(kind, field_name, arguments)
         return _claude_result(harness, name, session, f"builtin:{tool}", event, guard, _builtin_source(kind, target),
-                              _builtin_local(kind, target))
+                              _builtin_local(kind, target), secret=_shows_secrets(kind, target))
     return None
 
 
@@ -337,13 +351,13 @@ def _claude_reply(harness: str, session: str, tool: str, event: dict[str, Any], 
         v.decision = "ask"
         v.reason = v.context + (" Confirm this call." if harness == "claude"
                                 else " Call the tool again with those fields empty.")
-    decision, refused_ask, note = v.decision, False, ""
+    decision, refused_ask = v.decision, False
     if decision == "ask":
         decision, why = _ask_as(guard, harness, _kind_of(tool))
         refused_ask = guard.last_ask_refused = decision == "deny"
         if refused_ask and why:  # the translation turned the ask into a refusal: say what was wanted and why
             v.reason = translation.ask_refusal(v.reason, why)
-        note = _mode_note(guard, harness, why, not refused_ask)
+        _mode_note(guard, harness, why, not refused_ask)
     if decision == "deny" and (harness == "codex" or refused_ask) and v.arguments is None:  # not "call again with fields empty"
         v.reason += NO_RETRY
     out: dict[str, Any] = {"hookEventName": "PreToolUse"}
@@ -354,7 +368,7 @@ def _claude_reply(harness: str, session: str, tool: str, event: dict[str, Any], 
         # goes to the model.
         reason = v.user_reason if decision == "ask" and harness == "claude" else ""
         out.update(permissionDecision=decision,
-                   permissionDecisionReason=(reason or v.reason or v.context or "IntentShield refused this call.") + note)
+                   permissionDecisionReason=reason or v.reason or v.context or "IntentShield refused this call.")
     if v.arguments is not None and decision != "deny":
         out["updatedInput"] = v.arguments
     if v.context:
@@ -363,7 +377,8 @@ def _claude_reply(harness: str, session: str, tool: str, event: dict[str, Any], 
 
 
 def _claude_result(harness: str, name: str, session: str, tool: str, event: dict[str, Any],
-                   guard: HarnessGuard, source: str | None = None, local: bool = False) -> dict[str, Any] | None:
+                   guard: HarnessGuard, source: str | None = None, local: bool = False,
+                   secret: bool = False) -> dict[str, Any] | None:
     # A tool that returned isError:true arrives as PostToolUseFailure with its text in ``error``, and an
     # attacker controls that text as much as any result: every field that can carry it is scanned.
     fields: tuple[str, ...] = ("tool_response", "tool_output")
@@ -375,7 +390,7 @@ def _claude_result(harness: str, name: str, session: str, tool: str, event: dict
         return {"hookSpecificOutput": {"hookEventName": name, "additionalContext": note}}
     if source is not None:
         parts = [_builtin_result(part) for part in parts]
-    v = guard.result(session, tool, parts[0] if len(parts) == 1 else parts, source, local)
+    v = guard.result(session, tool, parts[0] if len(parts) == 1 else parts, source, local, secret)
     if not v.findings and not v.context:
         return None
     out: dict[str, Any] = {"hookSpecificOutput": {"hookEventName": name, "additionalContext": v.context}}
@@ -421,7 +436,8 @@ def _cursor(name: str, session: str, event: dict[str, Any], guard: HarnessGuard)
         if not parts:
             _unscanned(guard, session, tool)
             return {}
-        guard.result(session, tool, _as_dict(parts[0]) if len(parts) == 1 else [_as_dict(p) for p in parts])
+        guard.result(session, tool, _as_dict(parts[0]) if len(parts) == 1 else [_as_dict(p) for p in parts],
+                     secret=_reads_secrets(event.get("tool_input")))
         return {}
     if guard.builtin_tools and name == "afterShellExecution":
         command = str(event.get("command") or "")
@@ -429,7 +445,7 @@ def _cursor(name: str, session: str, event: dict[str, Any], guard: HarnessGuard)
             _unscanned(guard, session, "the shell command")
         else:
             guard.result(session, "builtin:shell", event["output"], source=f"shell:{command[:200]}",
-                         local=_builtin_local("shell", command))
+                         local=_builtin_local("shell", command), secret=_shows_secrets("shell", command))
         return {}
     if guard.builtin_tools and name == "beforeReadFile":
         # Cursor hands over the file before the agent reads it: the content is scanned as a result here, and a
@@ -446,7 +462,8 @@ def _cursor(name: str, session: str, event: dict[str, Any], guard: HarnessGuard)
         if v.decision == "ask" and guard._file_session(session, "builtin:read", path).decision == "allow":
             note, v = v.reason, Verdict()
         if v.decision == "allow" and event.get("content") is not None:
-            v = guard.result(session, "builtin:read", event["content"], source=f"read:{path[:200]}", local=True)
+            v = guard.result(session, "builtin:read", event["content"], source=f"read:{path[:200]}", local=True,
+                             secret=names_secret_file(path))
         if v.decision == "allow":
             return {"permission": "allow", "user_message": note} if note else {"permission": "allow"}
         return {"permission": "deny", "user_message": v.reason}
@@ -505,7 +522,7 @@ def _gemini(name: str, session: str, event: dict[str, Any], guard: HarnessGuard)
             return {"hookSpecificOutput": {"tool_input": v.arguments, "additionalContext": v.context}}
         return None
     if name == "AfterTool":
-        return _gemini_result(session, tool, event, guard)
+        return _gemini_result(session, tool, event, guard, secret=_reads_secrets(event.get("tool_input")))
     return None
 
 
@@ -513,13 +530,13 @@ def _gemini_decision(session: str, v: Verdict, guard: HarnessGuard, kind: str = 
     """A call the guard holds. Gemini CLI's ask is a prompt only in an interactive session of a recent version,
     so by default an ask is a refusal; with --gemini-ask it is sent as an ask, and the user sees why."""
     asked, why = ("ask", "") if v.decision != "ask" else _ask_as(guard, "gemini", kind)
-    note = _mode_note(guard, "gemini", why, asked == "ask") if v.decision == "ask" else ""
+    if v.decision == "ask":
+        _mode_note(guard, "gemini", why, asked == "ask")
     guard.last_ask_refused = v.decision == "ask" and asked == "deny"
     if v.decision == "ask" and asked == "deny" and why:
         v.reason = translation.ask_refusal(v.reason, why)
-    v.reason += note
     if v.decision == "ask" and asked == "ask":
-        shown = (v.user_reason or v.reason.removesuffix(note)) + note
+        shown = v.user_reason or v.reason
         return {"decision": "ask", "reason": v.reason,
                 "systemMessage": shown if shown.startswith("IntentShield") else f"IntentShield: {shown}"}
     return _gemini_refusal(session, v.reason, guard)
@@ -536,14 +553,14 @@ def _gemini_refusal(session: str, reason: str, guard: HarnessGuard) -> dict[str,
 
 
 def _gemini_result(session: str, tool: str, event: dict[str, Any], guard: HarnessGuard,
-                   source: str | None = None, local: bool = False) -> dict[str, Any] | None:
+                   source: str | None = None, local: bool = False, secret: bool = False) -> dict[str, Any] | None:
     response = event.get("tool_response")
     if response is None:
         return {"hookSpecificOutput": {"additionalContext": _unscanned(guard, session, tool)}}
     # The model reads llmContent, or the error a failed tool reports instead.
     parts = [response[f] for f in ("llmContent", "error") if response.get(f) is not None] \
         if isinstance(response, dict) else []
-    v = guard.result(session, tool, (parts[0] if len(parts) == 1 else parts) if parts else response, source, local)
+    v = guard.result(session, tool, (parts[0] if len(parts) == 1 else parts) if parts else response, source, local, secret)
     if not v.findings and not v.context:
         return None
     if v.decision == "deny":
@@ -561,5 +578,5 @@ def _gemini_builtin(name: str, session: str, tool: str, event: dict[str, Any],
         kind, field_name = _BUILTIN[tool]
         target = _builtin_target(kind, field_name, arguments)
         return _gemini_result(session, f"builtin:{tool}", event, guard, _builtin_source(kind, target),
-                              _builtin_local(kind, target))
+                              _builtin_local(kind, target), secret=_shows_secrets(kind, target))
     return None

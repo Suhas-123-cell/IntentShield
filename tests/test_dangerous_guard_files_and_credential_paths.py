@@ -277,8 +277,8 @@ def test_with_builtin_tools_an_mcp_tool_that_is_given_a_path_or_command_meets_th
     ("mcp__filesystem__write_file", {"path": "/Users/me/.zshrc", "content": "alias x=y"}),
     ("mcp__desktop-commander__execute_command", {"command": "rm -rf ~"}),
 ])
-def test_without_builtin_tools_the_same_mcp_calls_are_left_as_they_were(tmp_path, tool, arguments):
-    assert _mcp(tmp_path, tool, arguments, builtin=False) is None
+def test_without_builtin_tools_the_same_mcp_calls_are_still_read(tmp_path, tool, arguments):
+    assert _decision(_mcp(tmp_path, tool, arguments, builtin=False)) in ("ask", "deny")
 
 
 @pytest.mark.parametrize("tool, arguments", [

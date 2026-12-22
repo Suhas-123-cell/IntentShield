@@ -120,7 +120,7 @@ _NEEDS_MODEL = ("openai", "openrouter", "custom")  # the user's own key: they na
 
 def hook_command(harness: str, hook: str = _HOOK, review: str | None = None, judge: str | None = None,
                  judge_outputs: bool = False, builtin_tools: bool = False, gemini_ask: bool = False,
-                 deadline: float | None = None, log_only: bool = False, infra_rules: bool = False) -> str:
+                 deadline: float | None = None, log_only: bool = False, infra_rules: bool = True) -> str:
     """The shell command the harness runs on every event. Every piece is quoted and validated:
     the harness hands the string to a shell."""
     command = f"{shlex.quote(hook)} {harness}"
@@ -140,10 +140,8 @@ def hook_command(harness: str, hook: str = _HOOK, review: str | None = None, jud
             command += " --judge-outputs"
     if builtin_tools:
         command += " --builtin-tools"
-    if infra_rules:
-        if not builtin_tools:
-            raise ValueError("--infra-rules needs --builtin-tools: without it no shell command is checked")
-        command += " --infra-rules"
+    if builtin_tools and not infra_rules:  # on unless said otherwise; without --builtin-tools no command is checked at all
+        command += " --no-infra-rules"
     if gemini_ask:
         if harness != "gemini":
             raise ValueError("--gemini-ask is for Gemini CLI only")
@@ -314,7 +312,7 @@ def codex_toml(command: str, builtin_tools: bool = False, translate: bool = True
     return "\n".join(lines) + "\n"
 
 
-_NO_VALUE = frozenset({"--builtin-tools", "--log-only", "--infra-rules", "--gemini-ask", "--judge-outputs"})
+_NO_VALUE = frozenset({"--builtin-tools", "--log-only", "--infra-rules", "--no-infra-rules", "--gemini-ask", "--judge-outputs"})
 
 
 def _hook_flags(commands: list[str]) -> set[str]:

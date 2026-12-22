@@ -205,11 +205,15 @@ def test_guard_dir_reads_the_directory_and_what_a_glob_over_it_reaches(path: str
 ])
 def test_an_mcp_servers_delete_and_move_tools_read_their_path_like_rm_and_mv(tmp_path: Path, tool: str, arguments: dict[str, Any],
                                                                             expected: str):
-    assert tool_decision(HarnessGuard(tmp_path / "hooks.db", builtin_tools=True), tool, arguments) == expected
+    guard = HarnessGuard(tmp_path / "hooks.db", builtin_tools=True)
+    guard.prompt("s", "delete and remove what I name")   # so that only the path rules speak, not the tool's name
+    assert tool_decision(guard, tool, arguments) == expected
 
 
-def test_an_mcp_delete_tool_is_not_read_without_builtin_tools(tmp_path: Path):
-    assert tool_decision(HarnessGuard(tmp_path / "hooks.db"), "mcp__fs__delete_directory", {"path": "~/.claude"}) == "allow"
+def test_an_mcp_delete_tool_has_its_path_read_without_builtin_tools(tmp_path: Path):
+    guard = HarnessGuard(tmp_path / "hooks.db")
+    guard.prompt("s", "delete what I name")
+    assert tool_decision(guard, "mcp__fs__delete_directory", {"path": "~/.claude"}) == "ask"
 
 
 # --- a partial-name glob over a protected path ------------------------------------------------------------------------------

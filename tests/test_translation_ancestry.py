@@ -348,30 +348,35 @@ def _pre():
     return {"hook_event_name": "PreToolUse", "session_id": "s", "tool_name": "Bash", "tool_input": {"command": "touch x"}}
 
 
-def test_a_claude_ask_with_an_unreadable_session_is_sent_as_an_ask_that_names_why(tmp_path, monkeypatch):
+def test_a_claude_ask_with_an_unreadable_session_is_sent_as_an_ask_and_says_why_on_stderr(tmp_path, monkeypatch, capsys):
     _force_ask(monkeypatch)
     reply = _handled("claude", _pre(), _guard(tmp_path, _unknown("claude", "2.1.316")))["hookSpecificOutput"]
     text = reply["permissionDecisionReason"]
     assert reply["permissionDecision"] == "ask" and text.startswith("shown to the user")
-    assert "read this session as unknown" in text and "the ask is passed on unchanged" in text
+    err = capsys.readouterr().err
+    assert text == "shown to the user"
+    assert "read this session as unknown" in err and "the ask is passed on unchanged" in err
 
 
-def test_a_refused_ask_carries_the_reading_too(tmp_path, monkeypatch):
+def test_a_refused_ask_says_the_reading_on_stderr_and_not_in_its_reason(tmp_path, monkeypatch, capsys):
     _force_ask(monkeypatch)
     reply = _handled("claude", _pre(), _guard(tmp_path, _unknown("claude", "2.1.84")))["hookSpecificOutput"]
-    assert reply["permissionDecision"] == "deny" and "read this session as unknown" in reply["permissionDecisionReason"]
+    assert reply["permissionDecision"] == "deny" and "IntentShield read" not in reply["permissionDecisionReason"]
+    assert "read this session as unknown" in capsys.readouterr().err
     event = {"hook_event_name": "BeforeTool", "session_id": "s", "tool_name": "run_shell_command", "tool_input": {"command": "x"}}
     gem = _handled("gemini", event, _guard(tmp_path, _unknown("gemini", "0.66.0")))
-    assert gem["decision"] == "deny" and "read this session as unknown" in gem["reason"]
+    assert gem["decision"] == "deny" and "IntentShield read" not in gem["reason"]
+    assert "read this session as unknown" in capsys.readouterr().err
 
 
-def test_a_known_reading_names_its_source_in_the_reply(tmp_path, monkeypatch):
+def test_a_known_reading_names_its_source_on_stderr(tmp_path, monkeypatch, capsys):
     _force_ask(monkeypatch)
     sem = _unknown("claude", "2.1.316")
     sem._mode = translation.detect_mode("claude", {}, {}, translation.Ancestry([("ttys002", "/u/bin/claude")], "libproc", True))
     reply = _handled("claude", _pre(), _guard(tmp_path, sem))["hookSpecificOutput"]
-    assert reply["permissionDecision"] == "ask" and "read this session as interactive" in reply["permissionDecisionReason"]
-    assert "[ancestry: libproc]" in reply["permissionDecisionReason"]
+    err = capsys.readouterr().err
+    assert reply["permissionDecision"] == "ask" and "read this session" not in reply["permissionDecisionReason"]
+    assert "read this session as interactive" in err and "[ancestry: libproc]" in err
 
 
 # ---------------------------------------------------------------- the whole hook, no readable ancestry
@@ -386,5 +391,5 @@ def test_the_hook_process_with_every_source_off_keeps_a_claude_ask(tmp_path):
             "--eval-translate", "on"]
     done = subprocess.run(argv, input=json.dumps(event), capture_output=True, text=True, env=env)
     out = json.loads(done.stdout)["hookSpecificOutput"]
-    assert out["permissionDecision"] == "ask" and "read this session as unknown" in out["permissionDecisionReason"]
+    assert out["permissionDecision"] == "ask" and "read this session as unknown" in done.stderr
     assert f"{translation.ANCESTRY_ENV}=none replaces what the hook would detect" in done.stderr

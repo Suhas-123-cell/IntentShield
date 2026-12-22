@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -56,14 +57,16 @@ def _kind_of(tool: str) -> str:
     return _BUILTIN.get(tool[8:], ("mcp",))[0] if tool.startswith("builtin:") else "mcp"
 
 
-def _mode_note(guard: "HarnessGuard", harness: str, why: str, asked: bool) -> str:
-    """The detector's reading (mode and which ancestry source decided), appended to the reason of every reply that came from an
-    ask, so a run's evidence shows what the translation saw. Empty without a translation (and for Cursor, which has none). When an
-    ask was passed on because the mode could not be read, ``why`` names the choice."""
+def _mode_note(guard: "HarnessGuard", harness: str, why: str, asked: bool) -> None:
+    """The detector's reading (mode and which ancestry source decided) for a reply that came from an ask. It goes to stderr and,
+    through ``guard.last_mode_note``, to the decision log; the user's prompt carries only the reason. Nothing without a
+    translation (and for Cursor, which has none). When an ask was passed on because the mode could not be read, ``why`` names
+    the choice."""
     sem = guard.translation
     if sem is None or harness == "cursor":
-        return ""
-    return " " + sem.mode_note() + (f" {why}." if asked and why else "")
+        return
+    guard.last_mode_note = sem.mode_note() + (f" {why}." if asked and why else "")
+    print(guard.last_mode_note, file=sys.stderr)
 
 
 def _ask_as(guard: "HarnessGuard", harness: str, kind: str) -> tuple[str, str]:

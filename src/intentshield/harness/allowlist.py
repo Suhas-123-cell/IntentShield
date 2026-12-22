@@ -447,7 +447,7 @@ def _effect(kind: str, pattern: str, cwd: str) -> tuple[bool, str]:
         hit = dangerous.assess_file(pattern, None, kind == "write", cwd=cwd)
     pack = ""
     if hit is None and kind == "command" and (hit := dangerous.assess_shell(pattern, cwd=cwd, infra_rules=True)):
-        pack = " This is a rule of --infra-rules, so only a hook that runs with that option asks."
+        pack = " This is a rule about infrastructure, databases or publishing, which a hook with --no-infra-rules leaves out."
     if hit is None:
         return True, "Note: the rules do not ask about it as written, so this entry changes nothing today."
     reason = _show(hit.reason, 400) + pack

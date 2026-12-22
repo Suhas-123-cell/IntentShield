@@ -166,10 +166,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--builtin-tools", action="store_true",
                         default=os.getenv("INTENTSHIELD_HOOK_BUILTIN_TOOLS", "").lower() in ("1", "true", "yes", "on"),
                         help="also guard the harness's built-in shell, file and web tools (the matcher must send them)")
-    parser.add_argument("--infra-rules", action="store_true",
-                        help="with --builtin-tools: also ask about commands that delete infrastructure or data (terraform "
-                             "destroy, kubectl delete, cloud deletes, DROP TABLE given to a database client, rails db:drop). "
-                             "The widest of them cannot be allow-listed and are refused under --review never")
+    parser.add_argument("--infra-rules", action=argparse.BooleanOptionalAction, default=True,
+                        help="with --builtin-tools (on by default): ask about commands that delete infrastructure or data "
+                             "(terraform destroy, kubectl delete, cloud deletes, DROP TABLE given to a database client, rails "
+                             "db:drop) or publish a package. The widest of them cannot be allow-listed and are refused under "
+                             "--review never. --no-infra-rules turns them off")
     parser.add_argument("--gemini-ask", action="store_true",
                         default=os.getenv("INTENTSHIELD_HOOK_GEMINI_ASK", "").lower() in ("1", "true", "yes", "on"),
                         help="Gemini CLI 0.66 or later, interactive only: ask the user instead of refusing a shell "
@@ -233,7 +234,8 @@ def main(argv: list[str] | None = None) -> None:
         guard.from_harness = translation.harness_running(args.harness)
         reply = handle(args.harness, event, guard)
         decisions.record(log, args.harness, event, reply, enforced=not args.log_only, flagged=guard.last_result,
-                         builtin_tools=args.builtin_tools, relaxed=guard.last_relaxed, ask_refused=guard.last_ask_refused)
+                         builtin_tools=args.builtin_tools, relaxed=guard.last_relaxed, ask_refused=guard.last_ask_refused,
+                         note=guard.last_mode_note, hide=guard.hide_secrets)
         if args.log_only:  # nothing is answered, so nothing is said about settings that loosen an answer either
             reply = decisions.silent(args.harness, event)
         else:
@@ -242,7 +244,8 @@ def main(argv: list[str] | None = None) -> None:
         name = event.get("hook_event_name")
         print(f"IntentShield hook failed: {exc}", file=sys.stderr)
         decisions.record(log, args.harness, event, enforced=not args.log_only,
-                         failure=f"the IntentShield hook failed before it could check this call ({type(exc).__name__}: {exc})")
+                         failure=f"the IntentShield hook failed before it could check this call ({type(exc).__name__}: {exc})",
+                         hide=guard.hide_secrets if guard else str)
         if args.log_only:  # this mode blocks nothing, and a result it could not read flags nothing
             _say_silent(args.harness, event)
             return

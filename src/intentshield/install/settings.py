@@ -60,7 +60,7 @@ def install(harness: str, scope: str = "user", review: str | None = None, hook: 
             ask: Callable[[str], str] = getpass.getpass,
             judge_outputs: bool = False, builtin_tools: bool = False, gemini_ask: bool = False,
             judge_url: str | None = None, translate: bool = True, allow_ephemeral: bool = False,
-            log_only: bool = False, infra_rules: bool = False) -> Path:
+            log_only: bool = False, infra_rules: bool = True) -> Path:
     """Register the hooks in the harness's settings file. Returns the file touched. With ``translate`` (the default) the hooks
     that check a call carry the hook's own deadline and the fail-closed launcher (translation.py), and the harness's version
     is recorded for the hook. With ``log_only`` the hooks record what they would answer and block nothing: they carry
@@ -195,11 +195,12 @@ def _inline_hooks_advice(path: Path, text: str) -> str:
             "(`--dry-run` prints the block it adds)")
 
 
-def _say_reach(harness: str, builtin_tools: bool, gemini_ask: bool, infra_rules: bool = False) -> None:
+def _say_reach(harness: str, builtin_tools: bool, gemini_ask: bool, infra_rules: bool = True) -> None:
     """What the hooks written cover: MCP calls only, unless ``--builtin-tools`` adds the harness's own tools."""
-    if infra_rules:
-        print("--infra-rules: the hooks also ask about commands that delete infrastructure or data (terraform destroy, kubectl "
-              "delete, cloud deletes, DROP TABLE given to a database client). Rules and limits: "
+    if builtin_tools and infra_rules:
+        print("The hooks also ask about commands that delete infrastructure or data (terraform destroy, kubectl delete, cloud "
+              "deletes, DROP TABLE given to a database client) or publish a package; --no-infra-rules turns that off. Rules "
+              "and limits: "
               "https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/rules.md#the-infrastructure-and-database-rules")
     if builtin_tools:
         return

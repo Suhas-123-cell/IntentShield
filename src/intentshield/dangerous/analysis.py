@@ -8,6 +8,7 @@ from dataclasses import replace
 from typing import Any
 
 from intentshield import shell
+from intentshield.shell import decoding
 from intentshield.shell.lexical import _STDIN_FILES, env_glob_name
 
 from . import infra, links
@@ -410,7 +411,7 @@ def _stage_hits(stage: _Stage, intent: str, depth: int, state: dict[str, Any]) -
 def _stage_hits_once(stage: _Stage, intent: str, depth: int, state: dict[str, Any]) -> list[Hit]:
     if not infra.ENABLED.get():
         return _stage_hits_read(stage, intent, depth, state)
-    # --infra-rules: what this command starts (a nested shell, a remote one) is read with the servers its variables name, and
+    # Infra rules: what this command starts (a nested shell, a remote one) is read with the servers its variables name, and
     # as running on another host when the command is a remote shell
     bare, _ = _unwrap(stage)
     with infra.line_variables([*stage.assigns, *(a for a in bare.assigns if a not in stage.assigns)]):
@@ -422,7 +423,7 @@ def _stage_hits_once(stage: _Stage, intent: str, depth: int, state: dict[str, An
 
 def _stage_hits_read(stage: _Stage, intent: str, depth: int, state: dict[str, Any]) -> list[Hit]:
     found = _stage_hits_as_written(stage, intent, depth, state)
-    if infra.ENABLED.get():   # --infra-rules: the words as written only, since a verb or a name of theirs is no path
+    if infra.ENABLED.get():   # Infrastructure rules: the words as written only, since a verb or a name of theirs is no path
         bare, _ = _unwrap(stage)
         if bare.argv:
             # first, so that of two asks the one that names the deletion speaks (gsutil rm is also read as an upload)
@@ -690,7 +691,7 @@ def _piped_xargs(prev: _Stage, st: _Stage, intent: str, depth: int, state: dict[
 
 
 def _piped_sql(prev: _Stage, st: _Stage) -> list[Hit]:
-    """With ``--infra-rules``: what ``echo`` or ``printf`` pipes into a database client is the SQL it runs."""
+    """With the infrastructure rules: what ``echo`` or ``printf`` pipes into a database client is the SQL it runs."""
     if not infra.ENABLED.get():
         return []
     maker, _ = _unwrap(prev)
@@ -863,6 +864,140 @@ def _walk_stages(stages: list[_Stage], intent: str, depth: int, state: dict[str,
     return hits
 
 
+# Interpreters that run the program they read from their input, with the option that takes the same program as a word.
+_PROGRAM_OPTION = {"python": "-c", "python3": "-c", "node": "-e", "nodejs": "-e", "perl": "-e", "ruby": "-e", "php": "-r"}
+# The text before a ``$(`` or a backtick when what the substitution prints is run: by ``eval``, ``sh -c`` or ``<<<``, or by
+# an interpreter's ``-c`` or ``-e``.
+_RUNS_SUBSTITUTION = re.compile(
+    r"""(?:^|[\s;&|({/])(?:(?P<eval>eval)[ \t-]{0,6}"""
+    r"""|(?P<sh>(?:ba|z|da|k)?sh|source[ \t]{1,8}/dev/stdin)[ \t\w+-]{0,60}?(?:[ \t]-\w{0,6}c[ \t-]{0,6}|<<<[ \t]{0,8})"""
+    r"""|(?P<code>python[\d.]{0,6}|node|perl|ruby|php)[ \t\w+-]{0,60}?[ \t]-[cer][ \t]{1,8})"?$""")
+# A command or a part of one with none of these has no decoder in it, and is not looked at further.
+_DECODER_WORD = re.compile(r"base64|base32|openssl|xxd|\brev\b|\\(?:x[0-9A-Fa-f]|[0-7]|u[0-9A-Fa-f]|U[0-9A-Fa-f])")
+_COMMAND_START = re.compile(r"(?:^|[;&|\n({]|\b(?:then|do|else|sudo))[ \t]*$")
+
+
+def _made_by_decoding(stages: list[_Stage]) -> list[tuple[str, str | None] | None]:
+    """For each stage, ``(program, text)`` when what it prints went through a decoder (``base64 -d``, ``xxd -r -p``, ``rev``,
+    ``printf`` with hex escapes): the decoder's name and the decoded text, or None for the text when the command does not
+    hold it (a file or a command's output is decoded, or another program changes it on the way). None for any other stage."""
+    at = {id(st): k for k, st in enumerate(stages)}
+    made: list[tuple[str, str | None] | None] = [None] * len(stages)
+    printed: list[str | None] = [None] * len(stages)   # what a stage prints, where the command says
+    for _ in range(2):   # twice: the stages of a ``<(...)`` stand after the stage that reads them
+        for k, st in enumerate(stages):
+            bare, _extras = _unwrap(st)
+            if not bare.argv:
+                continue
+            name, args = _bin(bare.argv[0]), bare.argv[1:]
+            feeder = next((at[id(f)] for f in st.fed if id(f) in at), None)
+            before = k - 1 if st.piped and k else feeder
+            given = [t for op, t in bare.redirects if op == "<<<"]
+            data: str | None = None
+            if given:
+                data = None if "$" in given[-1] or "`" in given[-1] else given[-1]
+            elif before is not None and not any(op == "<" for op, _ in bare.redirects):
+                data = printed[before]
+            kind = decoding.decoder(name, args)
+            said = decoding.printed_text(name, args)
+            if said is not None and decoding.has_coded_escapes(name, args):
+                text = None if "$" in said or "`" in said else decoding.unescaped(said)
+                made[k], printed[k] = (name, text), text
+            elif kind:
+                unread = data is None or decoding.reads_a_file(kind, name, args)
+                text = None if unread else decoding.decode(kind, args, data or "")
+                made[k], printed[k] = (name, text), text
+            elif said is not None:
+                printed[k] = None if "$" in said or "`" in said else said
+                if printed[k] is None and ("$(" in said or "`" in said) and (word := _DECODER_WORD.search(said)):
+                    made[k] = (word[0], None)   # echo "$(... | base64 -d)" | sh
+            elif name == "tee" or name == "cat" and all(a.startswith("-") or a == _FD_WORD for a in args):
+                made[k], printed[k] = made[before] if before is not None else None, data
+            else:
+                earlier = made[before] if before is not None else None
+                made[k] = (earlier[0], None) if earlier else None
+    return made
+
+
+def _runs_its_input(bare: _Stage) -> str | None:
+    """The name of the program when it runs what it is given as its input (or, run by ``xargs``, as its code)."""
+    name = _bin(bare.argv[0])
+    if bare.argv[0] in ("$SHELL", "${SHELL}", "$BASH", "${BASH}") and _reads_stdin_program(["sh", *bare.argv[1:]]):
+        return "the shell"
+    if _reads_stdin_program(bare.argv):
+        return name
+    if bare.xargs and (name == "eval" or name in _SHELLS and (not (at := shell_code_indexes(bare.argv))
+                                                              or any("{}" in bare.argv[j] for j in at))):
+        return name
+    if name not in _PROGRAM_OPTION or any(a.startswith(("-c", "-e", "-m", "-r", "-p", "--eval")) for a in bare.argv[1:]):
+        return None
+    words = [a for a in bare.argv[1:] if a == "-" or not a.startswith("-")]
+    return name if not words or words[0] in _STDIN_FILES or words[0] in ("-", _FD_WORD) else None
+
+
+def _run_decoded(program: str, text: str | None, sink: str, intent: str, depth: int, sudo: bool) -> list[Hit]:
+    """The hits of decoded text that ``sink`` runs, or the ask for text that cannot be read."""
+    if text is None:
+        return [_limit_hit(f"{sink} runs what {program} decodes, and that text could not be read from the command, "
+                           "so it was not checked.")]
+    if not text.strip():
+        return []
+    if depth >= _MAX_DEPTH:
+        return [_limit_hit(_TOO_DEEP)]
+    if sink in _PROGRAM_OPTION:
+        code = _Stage([sink, _PROGRAM_OPTION[sink], text], [], False, 0, sudo)
+        return [*_text_hits(text, text, depth + 1, sudo), *_stage_hits(code, intent, depth + 1, {})]
+    return _analyse(text, intent, depth + 1, {}, sudo)
+
+
+def _decoded_stage_hits(stages: list[_Stage], intent: str, depth: int, sudo: bool) -> list[Hit]:
+    """``base64 -d | sh``: what a decoder pipes (or feeds through ``<(...)``) into a program that runs its input."""
+    if not any(_DECODER_WORD.search(a) for st in stages for a in st.argv):
+        return []
+    made = _made_by_decoding(stages)
+    if not any(made):
+        return []
+    at = {id(st): k for k, st in enumerate(stages)}
+    out: list[Hit] = []
+    for k, st in enumerate(stages):
+        bare, _extras = _unwrap(st)
+        sink = _runs_its_input(bare) if bare.argv else None
+        if not sink:
+            continue
+        sources = [k - 1] if st.piped and k else []
+        for i in [*sources, *(at[id(f)] for f in st.fed if id(f) in at)]:
+            if found := made[i]:
+                out.extend(_run_decoded(*found, sink, intent, depth, st.sudo or bare.sudo or sudo))
+    return out
+
+
+def _decoded_substitution_hits(text: str, start: int, end: int, intent: str, depth: int, sudo: bool) -> list[Hit]:
+    """``eval "$(echo ... | base64 -d)"``: a substitution that decodes, where what it prints is run."""
+    head = text[max(0, start - 200):start]
+    opened = 2 if head.endswith("$(") else 1 if head.endswith("`") else 0
+    if not opened:
+        return []
+    head = head[:-opened]
+    runner = _RUNS_SUBSTITUTION.search(head)
+    plain = head.rstrip('"')
+    command = not runner and text[:start - opened].count('"') % 2 == 0 and bool(_COMMAND_START.search(plain))
+    if not (runner or command) or not _DECODER_WORD.search(text, start, end):
+        return []
+    stages = _stages(text[start:end])
+    if not stages:
+        return []
+    found = _made_by_decoding(stages)[-1]
+    if not found:
+        return []
+    program, decoded = found
+    sink = "the shell"
+    if runner:
+        sink = _bin(runner["code"]) if runner["code"] else runner["sh"] or "eval"
+    elif decoded is not None:   # $(... | base64 -d) -rf ~ : the words after it are arguments of what it prints
+        decoded += re.split(r"[;&|\n]", text[end + 1:end + 2001], maxsplit=1)[0]
+    return _run_decoded(program, decoded, sink, intent, depth, sudo)
+
+
 def _analyse(command: str, intent: str, depth: int, state: dict[str, Any], sudo: bool = False) -> list[Hit]:
     text = _normalise(command[:_MAX + 4096])[:_MAX]
     data = _mask_data(text)  # what the raw patterns read: single-quoted data is not code
@@ -877,7 +1012,7 @@ def _analyse(command: str, intent: str, depth: int, state: dict[str, Any], sudo:
     if stages is None:   # not read: asked about, never passed
         hits.append(_limit_hit("the command could not be read (quotes or escapes that do not match), so it was not checked."))
         return hits
-    hits.extend(infra.heredoc_hits(text))   # nothing unless the hook runs with --infra-rules
+    hits.extend(infra.heredoc_hits(text))   # nothing unless the infrastructure rules are on
     read: list[tuple[int, str, str]] = []
     read_token = PAYLOADS_READ.set(read)  # the words of this text whose text a shell was given (see parsing.payload)
     try:
@@ -894,8 +1029,10 @@ def _analyse(command: str, intent: str, depth: int, state: dict[str, Any], sudo:
     spans = _substitutions(scanned)
     if "#" in scanned:   # read again without the comments: a backtick in one must not pair with a real one and hide it
         spans += [span for span in _substitutions(_blank_comments(scanned)) if span not in spans]
+    ran = _decoded_stage_hits(stages, intent, depth, sudo)
     for a, b in spans[:_MAX_SUBSTITUTIONS]:
         body = text[a:b]  # from the unmasked text: the code inside may quote
+        ran.extend(_decoded_substitution_hits(text, a, b, intent, depth, sudo))
         if body.strip() and depth < _MAX_DEPTH:
             hits.extend(_analyse(body, intent, depth + 1, {}, sudo))
         elif body.strip():
@@ -906,6 +1043,8 @@ def _analyse(command: str, intent: str, depth: int, state: dict[str, Any], sudo:
     if len(spans) > _MAX_SUBSTITUTIONS:
         hits.append(_limit_hit(
             f"the command has more than {_MAX_SUBSTITUTIONS} command substitutions, too many to read in full."))
+    # last, so that another rule's verdict on the same command keeps its reason
+    hits.extend(h for h in ran if h not in hits)
     return hits
 
 
@@ -972,7 +1111,7 @@ def assess_shell(command: str, intent: str = "", powershell: bool = False, cwd: 
     """The verdict on a shell command by its text, or None when nothing here objects. ``powershell``: the command is the input of
     the PowerShell tool, read as POSIX shell as well as by its cmdlets (see ``_ps_posix``). ``cwd``: the directory the command
     runs in, from which a relative path is opened where a rule must look inside the file. ``homes``: home directories the event
-    names, besides those of the running user (see ``paths._homes``). ``infra_rules``: also apply the opt-in rules for
+    names, besides those of the running user (see ``paths._homes``). ``infra_rules``: also apply the rules for
     infrastructure and database commands (``infra``)."""
     if not command or not command.strip():
         return None

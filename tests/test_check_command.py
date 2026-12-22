@@ -102,8 +102,8 @@ def test_the_output_says_in_one_line_what_it_does_not_cover(capsys):
 # --- --infra-rules ------------------------------------------------------------------------------------------------------------
 
 def test_a_grave_ask_with_infra_rules_is_allowed_without_them(capsys):
-    with_rules = verdict(capsys, "--infra-rules", "kubectl delete ns x")
-    without = verdict(capsys, "kubectl delete ns x")
+    with_rules = verdict(capsys, "kubectl delete ns x")
+    without = verdict(capsys, "--no-infra-rules", "kubectl delete ns x")
     assert (with_rules["decision"], with_rules["grave"], with_rules["infra_rules"]) == ("ask", True, True)
     assert (without["decision"], without["grave"], without["infra_rules"]) == ("allow", False, False)
 
@@ -112,12 +112,12 @@ def test_a_plain_infra_ask_is_not_grave(capsys):
     found = verdict(capsys, "--infra-rules", "terraform destroy")
     assert found["decision"] == "ask"
     assert found["grave"] is False
-    assert verdict(capsys, "terraform destroy")["decision"] == "allow"
+    assert verdict(capsys, "--no-infra-rules", "terraform destroy")["decision"] == "allow"
 
 
 def test_the_text_says_whether_the_infrastructure_rules_were_on(capsys):
-    assert "infrastructure rules on" in check(capsys, "--infra-rules", "ls")[1]
-    assert "infrastructure rules off" in check(capsys, "ls")[1]
+    assert "infrastructure rules on" in check(capsys, "ls")[1]
+    assert "infrastructure rules off" in check(capsys, "--no-infra-rules", "ls")[1]
 
 
 # --- --cwd --------------------------------------------------------------------------------------------------------------------
@@ -225,7 +225,7 @@ def test_json_prints_one_object_with_the_seven_keys_first_and_the_install_after_
     assert list(found)[7:] == ["allow_list_entry", "without_allow_list", "with_infra_rules", "install"]
     assert found["decision"] == "ask"
     assert "environment file" in found["reason"]
-    assert (found["grave"], found["firm"], found["limit"], found["infra_rules"]) == (False, False, "", False)
+    assert (found["grave"], found["firm"], found["limit"], found["infra_rules"]) == (False, False, "", True)
     assert found["cwd"] == str(tmp_path)
     assert code == 1
 
@@ -366,10 +366,10 @@ def _allow(*patterns: str) -> None:
 
 def test_with_nothing_installed_it_says_so_and_uses_the_built_in_rules(capsys, work):
     code, out, _ = check(capsys, "--cwd", str(work), "terraform destroy")
-    assert code == 0
+    assert code == 1
     assert "Your install: none found" in out
     found = verdict(capsys, "--cwd", str(work), "ls")
-    assert found["install"] == {"found": False, "harnesses": [], "builtin_tools": False, "infra_rules": False,
+    assert found["install"] == {"found": False, "harnesses": [], "builtin_tools": False, "infra_rules": True,
                                 "review": "tainted"}
 
 
@@ -448,19 +448,19 @@ def test_an_entry_of_another_directory_does_not_cover_this_one(capsys, work, tmp
 
 
 def test_a_command_the_infra_pack_would_ask_about_says_so_when_the_pack_is_off(capsys, work):
-    _install(work, builtin_tools=True)
+    _install(work, builtin_tools=True, infra_rules=False)
     code, out, _ = check(capsys, "--cwd", str(work), "terraform destroy")
     assert code == 0
-    assert "with --infra-rules this asks: " in out
+    assert "without --no-infra-rules this asks: " in out
     found = verdict(capsys, "--cwd", str(work), "terraform destroy")
     assert found["with_infra_rules"] and found["infra_rules"] is False
-    assert "with --infra-rules" not in check(capsys, "--cwd", str(work), "ls")[1]
+    assert "without --no-infra-rules" not in check(capsys, "--cwd", str(work), "ls")[1]
     assert verdict(capsys, "--cwd", str(work), "ls")["with_infra_rules"] == ""
 
 
 def test_hooks_with_different_options_are_named(capsys, work):
-    _install(work, "claude", builtin_tools=True, infra_rules=True)
-    _install(work, "gemini", builtin_tools=True)
+    _install(work, "claude", builtin_tools=True)
+    _install(work, "gemini", builtin_tools=True, infra_rules=False)
     out = check(capsys, "--cwd", str(work), "ls")[1]
     assert "claude, gemini, --builtin-tools, infrastructure rules on (the hooks of gemini have other options" in out
 

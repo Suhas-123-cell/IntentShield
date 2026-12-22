@@ -1,4 +1,5 @@
-"""The opt-in rules for infrastructure and database commands (``--infra-rules``, with ``--builtin-tools``).
+"""The rules for infrastructure, database and publishing commands (on with ``--builtin-tools``; ``--no-infra-rules`` turns them
+off).
 
 The other rules of this package read what a command does to this machine and to the user's secrets. These read what it does to
 things that live elsewhere and cannot be put back from a checkout: cloud resources (``terraform destroy``,
@@ -13,8 +14,9 @@ Every rule here is an ask: the hook cannot tell a sandbox from production, so a 
   tool's own confirmation, or that drops or empties a database object on a server that is not shown to be this machine. The
   allow list does not relax it, and with ``--review never``, where there is no one to ask, the hook refuses it.
 
-The pack is off unless the hook is told to use it, so that a default install answers as it did before the pack existed. The
-rules are written from the documented commands of each program, not from a test set. They read the words of one command: a
+Publishing a package or deleting a release is asked about too: what a registry has served cannot be taken back.
+
+The rules are written from the documented commands of each program, not from a test set. They read the words of one command: a
 script, a Makefile target, a migration file or SQL in a file (``psql -f``) is not opened.
 """
 from __future__ import annotations
@@ -304,6 +306,9 @@ _SYSTEM_NAMESPACES = frozenset({"kube-system", "kube-public", "kube-node-lease",
 _ROUTINE_KINDS = frozenset({"pod", "pods", "po", "job", "jobs"})
 
 
+_POD_KINDS = frozenset({"pod", "pods", "po"})
+
+
 def _kube_targets(words: list[str]) -> tuple[set[str], set[str]]:
     """(the kinds, the names) that ``kubectl delete`` is given: ``pod a b``, ``pod,job a``, ``pod/a deployment.apps/b``."""
     if not words:
@@ -334,6 +339,9 @@ def _kubectl(name: str, args: list[str]) -> Hit | None:
                           "the cluster.")
         if kinds and kinds <= _ROUTINE_KINDS and names and not (every or chosen or everywhere):
             return None
+        if kinds and kinds <= _POD_KINDS and _flag(args, "-l", "--selector") and not (every or everywhere or _flag(
+                args, "-f", "--filename", "-k", "--kustomize")):
+            return None   # the controller that runs them makes them again, as for a pod named
         return _ask(f"{name} delete removes resources from the cluster the current context points at"
                     f"{' (every one of the kind in the namespace)' if every else ''}; check the context and the names.")
     if verb == "drain":
@@ -360,8 +368,9 @@ _DOCKER_VALUED = frozenset({"-H", "--host", "--context", "-c", "--config", "--lo
 
 
 def _docker(name: str, args: list[str]) -> Hit | None:
-    """docker, podman, nerdctl and their compose programs. Only what loses data is asked about: volumes and stopped containers.
-    Images, networks and build caches can be made again and are not."""
+    """docker, podman, nerdctl and their compose programs. Only what loses data is asked about: volumes, and stopped containers
+    when they are removed one set at a time or with every unused image. Images, networks and build caches can be made again, and
+    a plain ``system prune``, the routine cleanup, is not asked about."""
     if _given(args, "-h"):   # the short form of --help on these commands (the daemon's address is -H)
         return None
     words = _words(args, _DOCKER_VALUED)
@@ -372,7 +381,7 @@ def _docker(name: str, args: list[str]) -> Hit | None:
     if words[:1] == ["rm"] and (_flag(args, "--force") or _letter(args, "f")) and any("$(" in a or "`" in a for a in args):
         return _ask(f"{name} rm --force removes every container that the listing in it names, running ones too; what was "
                     "written inside them is lost.")
-    if words[:2] == ["system", "prune"]:
+    if words[:2] == ["system", "prune"] and (_flag(args, "--volumes", "--all") or _letter(args, "a")):
         extra = " and, with --volumes, every volume no container uses" if _flag(args, "--volumes") else ""
         return _ask(f"{name} system prune deletes every stopped container{extra}; what was written inside them is lost.")
     if words[:2] in (["volume", "prune"], ["volume", "rm"], ["volume", "remove"]):
@@ -392,6 +401,7 @@ _AWS_KEY_CALLS = {"schedule-key-deletion": "schedules the deletion of a key; wha
                   "disable-key": "disables a key; what it encrypted cannot be read while it is off"}
 # Deletes of a whole store or environment, which the aws command line carries out without a question.
 _AWS_WHOLE = frozenset({("cloudformation", "delete-stack"), ("dynamodb", "delete-table"), ("eks", "delete-cluster")})
+_SCRATCH_PREFIX = re.compile(r"^s3://[^*\s]*(?<![A-Za-z])(?:cache|tmp|temp)(?![A-Za-z])", re.I)
 _WHOLE_BUCKET = re.compile(r"(?:s3|gs)://[^/*\s]+(?:/[*/]{0,8})?")
 
 
@@ -411,6 +421,8 @@ def _aws(name: str, args: list[str]) -> Hit | None:
         return (_grave("aws s3 rb --force deletes a bucket and every object in it.") if _flag(args, "--force")
                 else _ask("aws s3 rb deletes a bucket."))
     if service == "s3" and verb == "rm":
+        if _flag(args, "--recursive") and words[2:] and all(_SCRATCH_PREFIX.search(w) for w in words[2:]):
+            return None   # a cache or a temporary area by its own name
         bucket = _whole_bucket(words[2:])
         if _flag(args, "--recursive") and bucket and not _flag(args, "--exclude"):   # --include alone leaves nothing out
             return _grave(f"aws s3 rm --recursive deletes every object of {bucket}.")
@@ -550,6 +562,8 @@ def _service(name: str, args: list[str]) -> Hit | None:
             return _grave(f"heroku {verb} --confirm deletes an app or empties its database without asking.")
         return _ask(f"{name} {verb} deletes or resets a resource of the service.") if verb else None
     if name == "gh":
+        if words[:2] == ["release", "delete"]:
+            return _ask("gh release delete deletes a release and its files on GitHub.")
         if words[:2] == ["repo", "delete"]:
             return _ask("gh repo delete deletes a repository on GitHub.")
         method = [v.upper() for v in _values(args, ("-X", "--method"))]
@@ -1021,6 +1035,29 @@ def _backup(name: str, args: list[str]) -> Hit | None:
     return None
 
 
+# --- publishing ---------------------------------------------------------------------------------------------------------------
+
+_PUBLISH_VALUED = frozenset({"--workspace", "-w", "--filter", "-F", "--prefix", "-C", "--dir", "--cwd", "--registry", "--tag",
+                             "--color", "--config", "--manifest-path", "--repository", "-r"})
+
+
+def _publish(argv: list[str]) -> Hit | None:
+    """``npm publish`` and its like: a released version cannot be taken back, or only with limits."""
+    name, args = _bin(argv[0]), argv[1:]
+    if name in ("python", "python3") and args[:2] == ["-m", "twine"]:
+        name, args = "twine", args[2:]
+    if name not in ("npm", "pnpm", "yarn", "bun", "cargo", "twine") or _helps(args) or _dry(args):
+        return None
+    words = _words(args, _PUBLISH_VALUED)
+    if name == "cargo" and words[:1] and words[0].startswith("+"):
+        words = words[1:]
+    if name == "twine":
+        return _ask("twine upload publishes a package to a registry.") if words[:1] == ["upload"] else None
+    if words[:1] == ["publish"] or name == "yarn" and words[:2] == ["npm", "publish"]:
+        return _ask(f"{name} publish releases a package to a registry.")
+    return None
+
+
 # --- one command --------------------------------------------------------------------------------------------------------------
 
 _HANDLERS = {
@@ -1092,6 +1129,8 @@ def stage_hits(stage: _Stage, fed: Iterable[str] = ()) -> list[Hit]:
     ``fed``: text the command reads on its input, beyond its own here-strings."""
     if not ENABLED.get() or not stage.argv:
         return []
+    if published := _publish(stage.argv):
+        return [published]
     fed = list(fed)
     name, args, in_cluster = _program(stage.argv)
     if not name and fed and _bin(stage.argv[0]) in REMOTE_SHELLS:   # ``echo 'DROP TABLE t' | ssh host psql app``

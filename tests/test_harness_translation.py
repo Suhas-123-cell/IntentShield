@@ -176,7 +176,7 @@ def test_claude_interactive_ask_stays_an_ask_with_the_users_own_reason(tmp_path,
     _force(monkeypatch, "ask")
     reply = handle("claude", _claude_pre(), _guard(tmp_path, _sem("claude", "2.1.200", "interactive")))["hookSpecificOutput"]
     assert reply["permissionDecision"] == "ask" and reply["permissionDecisionReason"].startswith("shown to the user")
-    assert "IntentShield read this session as interactive" in reply["permissionDecisionReason"]   # the reading rides along
+    assert reply["permissionDecisionReason"] == "shown to the user"   # how the session was read is not the user's concern
 
 
 def test_translation_off_is_the_hook_as_it_was(tmp_path, monkeypatch):

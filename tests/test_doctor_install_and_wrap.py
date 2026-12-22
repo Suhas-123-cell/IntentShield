@@ -699,8 +699,8 @@ def test_install_says_that_shell_and_file_tools_are_guarded_only_with_the_option
     ({}, "; the shell and file tools are not guarded, only MCP calls "
          "(`intentshield install claude --builtin-tools` guards them)"),
     ({"builtin_tools": True}, "; shell, file and web tools guarded (--builtin-tools)"),
-    ({"builtin_tools": True, "infra_rules": True},
-     "; shell, file and web tools guarded (--builtin-tools); infrastructure rules on (--infra-rules)"),
+    ({"builtin_tools": True, "infra_rules": False},
+     "; shell, file and web tools guarded (--builtin-tools); infrastructure rules off (--no-infra-rules)"),
 ])
 def test_the_ok_line_of_a_hook_says_which_options_are_on(tmp_path: Path, home: Path, capsys, options, said):
     cwd = tmp_path / "work"

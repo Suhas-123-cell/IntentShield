@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 import sqlite3
 import time
 from collections.abc import Generator
@@ -10,13 +11,15 @@ from pathlib import Path
 
 from intentshield.storage import Migration, add_column, migrate
 
-from .text import _private_dir, _window
+from .text import _no_surrogates, _private_dir, _window
 
 SESSION_TTL = 7 * 86_400  # seconds an idle session's prompts are kept; every hook event of it renews them
 FLAGGED_TTL = 30 * 86_400  # a session with taint or a flag is forgotten only after this much idle time
 # The reasons a session is flagged softly (state-changing calls ask), kept as bits of the ``soft`` column: the LLM judge suspected
-# an output (1), or a result was too long to read in full (2).
-SOFT_JUDGE, SOFT_UNREAD = 1, 2
+# an output (1), or a result was too long to read in full (2). ``SEEN_LOCAL`` (4) in the same column is no flag: the user's own
+# files or a local command's output held injection wording, which only stops that wording from being read gently in a later call.
+SOFT_JUDGE, SOFT_UNREAD, SEEN_LOCAL = 1, 2, 4
+_SOFT = SOFT_JUDGE | SOFT_UNREAD
 
 
 def _schema_1(db: sqlite3.Connection) -> None:
@@ -76,11 +79,30 @@ class SessionStore:
             self.db.execute("DELETE FROM sessions WHERE (updated < ? AND taint = '[]' AND flagged = 0 AND soft = 0 "
                             "AND inflight = 0) OR updated < ?", (now - SESSION_TTL, now - FLAGGED_TTL))
             self.db.execute("DELETE FROM observed WHERE session NOT IN (SELECT id FROM sessions)")
+            if self._has_secrets():
+                self.db.execute("DELETE FROM secrets WHERE session NOT IN (SELECT id FROM sessions)")
             self.db.execute("DELETE FROM harness_dirs WHERE last < ?", (now - FLAGGED_TTL,))
         except sqlite3.Error:
             if self.schema_version <= SCHEMA_VERSION:
                 raise  # a locked or corrupt database: the hook fails closed
             # Written by a newer release, which may have changed what this tidying reads: the old rows stay, the hook goes on.
+
+    def _has_secrets(self) -> bool:
+        return self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'secrets'").fetchone() is not None
+
+    def _secrets_known(self, session: str) -> set[tuple[str, int]]:
+        if not self._has_secrets():
+            return set()
+        return {(row[0], row[1]) for row in self.db.execute("SELECT digest, length FROM secrets WHERE session = ?", (session,))}
+
+    def _salt(self) -> str:
+        """The salt of the hashes of secret values, and their tables: both made the first time a session reads one. They are
+        not a schema version, so an older release opens the database as before and leaves them alone."""
+        self.db.execute("CREATE TABLE IF NOT EXISTS secrets (session TEXT NOT NULL, digest TEXT NOT NULL, length INTEGER "
+                        "NOT NULL, PRIMARY KEY (session, digest))")
+        self.db.execute("CREATE TABLE IF NOT EXISTS salt (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL)")
+        self.db.execute("INSERT OR IGNORE INTO salt VALUES (1, ?)", (secrets.token_hex(16),))
+        return str(self.db.execute("SELECT value FROM salt WHERE id = 1").fetchone()[0])
 
     @contextmanager
     def _tx(self) -> Generator[None, None, None]:
@@ -122,13 +144,17 @@ class SessionStore:
         """Flagged by an output, or a scan of one is still running (or died) in some hook process.
         ``soft`` also counts an output only the LLM judge suspected."""
         row = self.db.execute("SELECT flagged, inflight, soft FROM sessions WHERE id = ?", (session,)).fetchone()
-        return bool(row and (row[0] or row[1] > 0 or (soft and row[2])))
+        return bool(row and (row[0] or row[1] > 0 or (soft and row[2] & _SOFT)))
+
+    def _seen_local(self, session: str) -> bool:
+        row = self.db.execute("SELECT soft FROM sessions WHERE id = ?", (session,)).fetchone()
+        return bool(row and row[0] & SEEN_LOCAL)
 
     def _flag_reason(self, session: str, taint: set[str]) -> str:
         row = self.db.execute("SELECT flagged, inflight, soft FROM sessions WHERE id = ?", (session,)).fetchone()
         if taint or (row and row[0]):
             return "A tool output in this session tried to instruct the agent; confirm this call."
-        if row and row[2] and not row[1]:
+        if row and row[2] & _SOFT and not row[1]:
             judged, unread = bool(row[2] & SOFT_JUDGE), bool(row[2] & SOFT_UNREAD)
             if judged and unread:
                 return ("IntentShield's LLM judge thought a tool output in this session tried to instruct the agent, and "
@@ -153,7 +179,7 @@ class SessionStore:
         self.db.execute("INSERT INTO sessions (id, intent, taint, updated, flagged) VALUES (?, ?, ?, ?, ?) "
                         "ON CONFLICT(id) DO UPDATE SET intent = excluded.intent, taint = excluded.taint, "
                         "updated = excluded.updated, flagged = max(flagged, excluded.flagged)",
-                        (session, intent, json.dumps(sorted(taint)), time.time(), int(flagged)))
+                        (session, _no_surrogates(intent), json.dumps(sorted(taint)), time.time(), int(flagged)))
 
     def refused(self, session: str) -> int:
         """Counts a refused call; returns how many were refused since the user's last prompt."""

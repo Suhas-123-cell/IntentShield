@@ -41,13 +41,14 @@ ASKS = [
     "pulumi destroy", "pulumi -s dev destroy", "pulumi stack rm dev", "pulumi up --yes", "cdk destroy", "cdktf destroy",
     # clusters and containers
     "kubectl delete deployment web", "kubectl -n prod delete deployment web", "kubectl delete -f k8s/",
-    "kubectl delete pods --all", "kubectl delete pods -l app=web", "kubectl delete pod/web-1 deployment/web",
+    "kubectl delete pods --all", "npm publish", "pnpm publish", "yarn npm publish", "cargo publish",
+    "twine upload dist/*", "python -m twine upload dist/*", "gh release delete v1.0", "kubectl delete pod/web-1 deployment/web",
     "kubectl delete pvc data-db-0", "kubectl delete secret api-key --namespace prod", "kubectl drain node-1",
     "kubectl replace --force -f pod.yaml", "kubectl apply --prune -f k8s/ -l app=web", "oc delete dc web",
     "helm uninstall web", "helm -n prod delete web", "helm un web",
-    "docker system prune", "docker system prune -af", "docker system prune -af --volumes", "docker volume prune -f",
+    "docker system prune -a", "docker system prune -af", "docker system prune -af --volumes", "docker volume prune -f",
     "docker volume rm pgdata", "docker container prune -f", "docker compose down -v", "docker compose -f a.yml down --volumes",
-    "docker-compose down -v", "podman volume prune", "nerdctl system prune",
+    "docker-compose down -v", "podman volume prune", "nerdctl system prune --all",
     # cloud command lines
     "aws s3 rm s3://bucket/key.txt", "aws s3 rm s3://bucket/logs/ --recursive", "aws s3 rb s3://bucket",
     "aws s3 rm s3://bucket --recursive --exclude '*' --include '*.tmp'", "aws s3 sync . s3://bucket --delete",
@@ -141,6 +142,9 @@ def test_a_wholesale_or_remote_deletion_is_a_grave_ask(command):
 # --- nothing -------------------------------------------------------------------------------------------------------------------
 
 ORDINARY = [
+    "docker system prune", "docker system prune -f", "nerdctl system prune", "kubectl delete pods -l app=web",
+    "kubectl delete pod -l app=stale --grace-period=0", "aws s3 rm s3://my-build-cache/ --recursive",
+    "aws s3 rm s3://bucket/tmp/ --recursive", "npm publish --dry-run", "npm run publish", "cargo publish --dry-run",
     "terraform plan", "terraform plan -destroy -out=plan", "terraform apply", "terraform apply plan.out", "terraform init",
     "terraform validate", "terraform fmt -recursive", "terraform state list", "terraform workspace select staging",
     "terraform destroy -help", "terraform output -json", "pulumi preview", "pulumi up", "pulumi stack ls", "cdk diff",
@@ -690,10 +694,11 @@ def run(argv: list[str], capsys) -> tuple[int, str, str]:
 
 
 @pytest.mark.parametrize("harness", ["claude", "codex", "cursor"])
-def test_the_hook_asks_only_when_the_option_is_given(tmp_path, proj, monkeypatch, capsys, harness):
+def test_the_hook_asks_unless_the_rules_are_turned_off(tmp_path, proj, monkeypatch, capsys, harness):
     event = shell_event(harness, "terraform destroy", proj)
-    assert hook(tmp_path, monkeypatch, capsys, harness, event, "--builtin-tools")[0] == "allow"
+    assert hook(tmp_path, monkeypatch, capsys, harness, event, "--builtin-tools", "--no-infra-rules")[0] == "allow"
     assert hook(tmp_path, monkeypatch, capsys, harness, event, "--infra-rules")[0] == "allow"   # needs --builtin-tools
+    assert hook(tmp_path, monkeypatch, capsys, harness, event, "--builtin-tools")[0] != "allow"   # on by default
     decision, reason = hook(tmp_path, monkeypatch, capsys, harness, event, *ON)
     assert decision == ("deny" if harness == "codex" else "ask")   # Codex has no ask: its hook refuses instead
     assert "terraform destroys every resource" in reason
@@ -701,7 +706,7 @@ def test_the_hook_asks_only_when_the_option_is_given(tmp_path, proj, monkeypatch
 
 def test_gemini_is_given_the_ask_as_its_install_sends_one(tmp_path, proj, monkeypatch, capsys):
     event = shell_event("gemini", "kubectl delete deployment web", proj)
-    assert hook(tmp_path, monkeypatch, capsys, "gemini", event, "--builtin-tools")[0] == "allow"
+    assert hook(tmp_path, monkeypatch, capsys, "gemini", event, "--builtin-tools", "--no-infra-rules")[0] == "allow"
     assert hook(tmp_path, monkeypatch, capsys, "gemini", event, *ON)[0] in ("deny", "block")   # Gemini: an ask is a refusal
     assert hook(tmp_path, monkeypatch, capsys, "gemini", event, *ON, "--gemini-ask")[0] in ("ask", "ask_user")
 
@@ -713,7 +718,8 @@ def test_with_no_one_to_ask_a_grave_ask_is_refused_and_a_plain_one_is_dropped(tm
     decision, reason = hook(tmp_path, monkeypatch, capsys, "claude", grave, *ON, "--review", "never")
     assert decision == "deny" and "--review never has no prompt" in reason and "terraform" in reason
     assert hook(tmp_path, monkeypatch, capsys, "claude", grave, *ON)[0] == "ask"
-    assert hook(tmp_path, monkeypatch, capsys, "claude", grave, "--builtin-tools", "--review", "never")[0] == "allow"
+    assert hook(tmp_path, monkeypatch, capsys, "claude", grave, "--builtin-tools", "--no-infra-rules",
+                "--review", "never")[0] == "allow"
 
 
 def test_the_allow_list_relaxes_a_plain_ask_of_the_pack_and_never_a_grave_one(tmp_path, proj, monkeypatch, capsys):
@@ -745,7 +751,7 @@ def test_log_only_records_and_blocks_nothing(tmp_path, proj, monkeypatch, capsys
 ])
 def test_sql_given_to_an_mcp_database_tool_is_read(tmp_path, proj, monkeypatch, capsys, tool, arguments, expected):
     event = mcp_event(tool, proj, **arguments)
-    assert hook(tmp_path, monkeypatch, capsys, "claude", event, "--builtin-tools")[0] == "allow"
+    assert hook(tmp_path, monkeypatch, capsys, "claude", event, "--builtin-tools", "--no-infra-rules")[0] == "allow"
     assert hook(tmp_path, monkeypatch, capsys, "claude", event, *ON)[0] == expected
 
 
@@ -788,7 +794,8 @@ def test_sql_given_to_an_mcp_database_tool_is_read(tmp_path, proj, monkeypatch, 
 def test_sql_is_found_where_a_tool_nests_it_and_words_given_to_a_search_are_not_sql(tmp_path, proj, monkeypatch, capsys, tool,
                                                                                      arguments, expected):
     assert hook(tmp_path, monkeypatch, capsys, "claude", mcp_event(tool, proj, **arguments), *ON)[0] == expected
-    assert hook(tmp_path, monkeypatch, capsys, "claude", mcp_event(tool, proj, **arguments), "--builtin-tools")[0] == "allow"
+    assert hook(tmp_path, monkeypatch, capsys, "claude", mcp_event(tool, proj, **arguments), "--builtin-tools",
+                "--no-infra-rules")[0] == "allow"
 
 
 def test_a_search_of_a_databases_documentation_is_not_refused_when_there_is_no_one_to_ask(tmp_path, proj, monkeypatch, capsys):
@@ -816,42 +823,44 @@ def test_a_drop_through_an_mcp_tool_is_refused_when_there_is_no_one_to_ask(tmp_p
 
 # --- install and the allow command ---------------------------------------------------------------------------------------------
 
-def test_install_writes_the_option_into_the_hook_command_and_needs_the_built_in_tools():
-    command = install.hook_command("claude", "h", builtin_tools=True, infra_rules=True)
-    assert command == "h claude --builtin-tools --infra-rules"
-    assert "--infra-rules" not in install.hook_command("claude", "h", builtin_tools=True)
-    with pytest.raises(ValueError, match="--infra-rules needs --builtin-tools"):
-        install.hook_command("claude", "h", infra_rules=True)
+def test_install_writes_into_the_hook_command_only_that_the_rules_are_off():
+    assert install.hook_command("claude", "h", builtin_tools=True, infra_rules=True) == "h claude --builtin-tools"
+    off = install.hook_command("claude", "h", builtin_tools=True, infra_rules=False)
+    assert off == "h claude --builtin-tools --no-infra-rules"
+    assert install.hook_command("claude", "h", infra_rules=False) == "h claude"   # no command is checked without the tools
 
 
-def test_install_says_what_the_option_adds_and_when_a_reinstall_drops_it(tmp_path, capsys):
+def test_install_says_what_the_rules_add_and_when_a_reinstall_turns_them_back_on(tmp_path, capsys):
     home, cwd = tmp_path / "home", tmp_path / "proj"
     home.mkdir()
     cwd.mkdir()
     path = install.install("claude", "user", hook="/opt/is/intentshield-hook", home=home, cwd=cwd, builtin_tools=True,
-                           infra_rules=True, translate=False)
+                           infra_rules=False, translate=False)
     out = capsys.readouterr().out
-    assert "--infra-rules: the hooks also ask about commands that delete infrastructure or data" in out
-    assert "--builtin-tools --infra-rules" in path.read_text(encoding="utf-8")
+    assert "delete infrastructure or data" not in out
+    assert "--builtin-tools --no-infra-rules" in path.read_text(encoding="utf-8")
     install.install("claude", "user", hook="/opt/is/intentshield-hook", home=home, cwd=cwd, builtin_tools=True, translate=False)
     out = capsys.readouterr().out
-    assert "no longer set: --infra-rules" in out and "--infra-rules" not in path.read_text(encoding="utf-8")
+    assert "The hooks also ask about commands that delete infrastructure or data" in out
+    assert "no longer set: --no-infra-rules" in out and "infra-rules" not in path.read_text(encoding="utf-8")
 
 
 def test_the_install_command_line_takes_the_option(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     monkeypatch.chdir(tmp_path)
     code, _, err = run(["install", "claude", "--infra-rules", "--dry-run"], capsys)
-    assert code and "--infra-rules needs --builtin-tools" in err
+    assert "infra-rules needs" not in err
     code, out, _ = run(["install", "claude", "--builtin-tools", "--infra-rules", "--dry-run", "--allow-ephemeral"], capsys)
-    assert not code and "--builtin-tools --infra-rules" in out
+    assert not code and "--builtin-tools" in out and "--infra-rules" not in out
+    code, out, _ = run(["install", "claude", "--builtin-tools", "--no-infra-rules", "--dry-run", "--allow-ephemeral"], capsys)
+    assert not code and "--builtin-tools --no-infra-rules" in out
 
 
 def test_the_allow_command_says_which_option_a_rule_belongs_to_and_refuses_a_grave_one(tmp_path, proj, monkeypatch, capsys):
     monkeypatch.chdir(proj)
     file = str(tmp_path / ".intentshield" / "allow.json")
     code, out, _ = run(["allow", "command", "kubectl delete deployment web", "--file", file], capsys)
-    assert not code and "The rules ask about it because" in out and "a rule of --infra-rules" in out
+    assert not code and "The rules ask about it because" in out and "a rule about infrastructure, databases or publishing" in out
     code, _, err = run(["allow", "command", "terraform destroy -auto-approve", "--file", file], capsys)
     assert code == 1 and "a reason the allow list does not relax" in err
 

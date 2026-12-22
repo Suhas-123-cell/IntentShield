@@ -5,13 +5,26 @@ from __future__ import annotations
 import re
 from typing import Any
 
-# What an MCP tool's arguments are called when it takes a command, a path or the text it writes (``--builtin-tools`` reads them
-# with the rules for the harness's own tools), and the words of a tool name that mean it only lists names or changes the file.
+# What an MCP tool's arguments are called when it takes a command, a path or the text it writes (they are read with the rules
+# for the harness's own tools), and the words of a tool name that mean it only lists names or changes the file.
 _COMMAND_ARGUMENTS = frozenset({"command", "cmd"})
-# With ``--infra-rules``: the arguments that hold SQL for a database tool to run. ``query`` is one only when the name of the
+# ``script`` is a command only for a tool whose name says it runs one (a browser's ``evaluate`` takes a script too).
+_SHELL_WORDS = frozenset({"run", "exec", "execute", "shell", "bash", "terminal", "command"})
+# The path arguments read without ``--builtin-tools``; the others (``source``, ``target``, ...) only when the value starts at
+# the root or the home directory.
+_NAMED_PATHS = frozenset({"path", "paths", "file", "filename", "file_path", "filepath"})
+# Servers that keep files elsewhere, and the arguments that say which repository a path is in.
+_CODE_HOSTS = re.compile(r"github|gitlab|bitbucket|gitea")
+_REPOSITORY_ARGUMENTS = frozenset({"owner", "repo", "repository", "branch", "ref", "project_id", "projectid"})
+# The words of a tool name that send or publish what the call carries, when its arguments name no address.
+_SENDS = frozenset({"send", "post", "publish", "share", "upload", "comment", "reply", "email", "message", "tweet", "gist",
+                    "issue", "request", "notify"})
+# The words of a tool name that, with a path argument, write a file.
+_FILE_WRITES = frozenset({"file", "files", "edit", "write", "append", "insert", "replace", "patch", "save", "directory"})
+# With ``--builtin-tools``: the arguments that hold SQL for a database tool to run. ``query`` is one only when the name of the
 # tool or its server says it is a database's (a web search also takes a ``query``).
-# With --infra-rules: the arguments of an MCP tool that hold SQL. One named ``query`` or ``queries`` is SQL only when the name of
-# the tool or its server says a database, the tool's own name says it runs something, and neither name says it only looks
+# With --builtin-tools: the arguments of an MCP tool that hold SQL. One named ``query`` or ``queries`` is SQL only when the name
+# of the tool or its server says a database, the tool's own name says it runs something, and neither name says it only looks
 # something up (a search of a database's documentation is given words, not SQL). The names are read word by word
 # (``run_information_query`` holds no word ``format``).
 # Argument names are compared without case and without ``_`` or ``-`` (``sql_query``, ``sqlQuery``, ``raw-sql``).
@@ -119,6 +132,9 @@ _PERSISTENT = re.compile(r"(?:^|/)(?:" + _PERSISTENT_PATHS + "|" + _BUILD_FILES 
                          re.I)
 # The same inside a command line, where a path follows a space, a quote or an operator, not only a slash.
 _PERSISTENT_IN_COMMAND = re.compile(r"(?:^|[/\s'\"=:<>])(?:" + _PERSISTENT_PATHS + ")" + _NOT_A_COPY, re.I)
+# More files whose text a build or an install runs, for the one check of injection wording in what a call writes.
+_BUILD_TEXT = re.compile(r"(?:^|/)(?:package\.json|(?:docker|container)file(?:\.[\w-]+)?|[\w-]+\.dockerfile|"
+                         r"(?:docker-)?compose(?:\.[\w-]+)?\.ya?ml|pyproject\.toml|cargo\.toml|\.env(?:\.[\w-]+)?)$", re.I)
 # Fields of a built-in result that describe it rather than carry what the tool read.
 _RESULT_META = frozenset({"url", "filePath", "file_path", "durationMs", "durationSeconds", "code", "codeText", "bytes",
                           "query", "interrupted", "isImage", "numLines", "startLine", "totalLines", "type",

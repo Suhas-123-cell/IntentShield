@@ -18,7 +18,7 @@ from any test set. They are text rules: a command built at run time from pieces 
 is not seen, and that is a limit, not a feature.
 
 The package: ``core`` (limits, ``Hit``), ``parsing`` (command text into stages), ``runners`` (wrappers such as sudo, flock,
-ssh), ``infra`` (the opt-in rules for infrastructure and database commands), ``paths`` (path and credential-store rules),
+ssh), ``infra`` (the rules for infrastructure, database and publishing commands), ``paths`` (path and credential-store rules),
 ``links`` (the real path of a symbolic link), ``reach`` (a link to a protected directory, a search of the home, a ``find`` that
 runs a reader), ``rules`` (git, rm, find, disks, modes, network), ``variables`` (variables, braces, ``cd``), ``writes`` (which
 paths a command writes), ``selfguard`` (the guard's own files), ``powershell`` (cmdlets read as POSIX commands) and

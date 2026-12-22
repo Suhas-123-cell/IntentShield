@@ -318,6 +318,8 @@ def _own_command(argv: list[str]) -> Hit | None:
         elif state == "program":
             if word in ("uninstall", "unwrap", "install", "wrap") and not dry:
                 return Hit(ASK, f"intentshield {word} changes or removes the guard.")
+            if word == "scan" and any(_is_opt(a, "--accept") for a in argv):
+                return Hit(ASK, "intentshield scan --accept lets a changed tool back in, which is the user's decision.")
             if re.search(r"[$`]", word):
                 return Hit(ASK, "the intentshield command to run is built when the line runs, so it may be one that changes or "
                                 "removes the guard.")

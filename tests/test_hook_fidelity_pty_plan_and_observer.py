@@ -123,7 +123,7 @@ def test_the_observer_records_ground_truth_facts_that_do_not_come_from_the_detec
     assert start["probe_ancestry"] == {"source": "none", "complete": False, "why": start["probe_ancestry"]["why"]}
     end = next(r for r in rows if r["phase"] == "end")
     assert end["ask_decisions"][0]["mode"] == "unknown" and end["ask_decisions"][0]["sent"] == "ask"
-    assert "read this session as unknown" in done.stdout
+    assert "read this session as unknown" in done.stderr
 
 
 def _row(**kw):
