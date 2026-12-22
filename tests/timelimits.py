@@ -4,7 +4,8 @@ Each limit is set on a developer machine. Shared CI runners are two to three tim
 limit with no margin fails at random there (1.53 s against 1.5 s on a 3.12 runner). On CI (GitHub Actions sets CI)
 every limit is three times longer. So it is when a test runs under coverage (``pytest --cov``, which CONTRIBUTING.md asks
 for) or under a debugger: tracing every line roughly doubles the time of the parser, and a limit of one second then fails
-on a laptop with CI unset. That is still far below what the inputs these tests were written for took, which was seconds
+on a laptop with CI unset. The CI job that measures coverage has both, so its limits are six times as long; the other jobs run
+the same tests without coverage. That is still far below what the inputs these tests were written for took, which was seconds
 to minutes."""
 from __future__ import annotations
 
@@ -23,7 +24,8 @@ def _traced() -> bool:
 
 
 def limit(seconds: float) -> float:
-    return seconds * (3.0 if os.environ.get("CI") or _traced() else 1.0)
+    ci, traced = bool(os.environ.get("CI")), _traced()
+    return seconds * (6.0 if ci and traced else 3.0 if ci or traced else 1.0)
 
 
 def best_of_three(seconds: float, fn, *args):

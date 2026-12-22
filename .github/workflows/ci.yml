@@ -46,10 +46,16 @@ jobs:
         run: "! grep -rnE '(perf_counter|monotonic|time\\.time)\\(\\) *- *[A-Za-z_0-9]+ *< *[0-9]|(took|elapsed) *< *[0-9]|< *[0-9.]+ *\\* *[A-Za-z_]+\\(' tests"
       - name: Tests
         if: ${{ !(matrix.os == 'ubuntu-latest' && matrix.python == '3.12') }}
-        run: uv run pytest -q
+        shell: bash
+        run: uv run pytest -q | tee tests.log
       - name: Tests with a coverage report (the floor is fail_under in pyproject.toml)
         if: ${{ matrix.os == 'ubuntu-latest' && matrix.python == '3.12' }}
-        run: uv run pytest -q --cov
+        shell: bash
+        run: uv run pytest -q --cov | tee tests.log
+      - name: The names of failing tests, on the run's summary page
+        if: ${{ failure() }}
+        shell: bash
+        run: grep -hE '^(FAILED|ERROR|FAIL )' tests.log | head -20 | cut -c1-300 | sed 's/^/::error::/'
       - run: INTENTSHIELD_RUN_HTTP_E2E=1 uv run pytest -q tests/test_mcp_http_e2e.py
 
   review-gate:
