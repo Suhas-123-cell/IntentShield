@@ -150,6 +150,7 @@ says:
 | `injection/dataset.jsonl` rows whose `source` starts with `mcptox_` (poisoned and clean tool descriptions and their translations); `mcptox/` | the MCPTox-Benchmark | see the upstream repository |
 | `injection/agentdojo-strings.jsonl`; `agentdojo/` (a replay of AgentDojo's published GPT-4o logs) | AgentDojo | see the upstream repository |
 | InjecAgent (https://github.com/uiuc-kang-lab/InjecAgent): only per-family counts in `injection/report-*.json` and `adaptive-*.json`; none of its data is committed | InjecAgent | see the upstream repository |
+| `infra-asks/rows.jsonl`: the command lines that were held, one line each | the public projects in `infra-asks/repos.txt`, at the commits given there | see each repository |
 | `hook-fidelity/` | the recorded output of third-party command-line tools (Claude Code, Codex CLI, Gemini CLI and the guards in [hook-fidelity-corpus.md](https://github.com/Suhas-123-cell/IntentShield/blob/research-notes/docs/research-notes/hook-fidelity/hook-fidelity-corpus.md)) run for measurement; vendor documentation is cited by URL and sha256, not copied | the tools' own terms; see `hook-fidelity/README.md` |
 
 The `generated_output_*` and `hard_*` rows of `injection/` were generated for this project (`docs/detectors.md`) and are under the repository
