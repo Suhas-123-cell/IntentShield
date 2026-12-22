@@ -4,7 +4,7 @@
 #   docker run --rm intentshield pytest -q                          # the code tests; the study's tests need docs/ and results/
 #                                                                   # from a clone, which the image leaves out, and skip
 #   echo '<hook event JSON>' | docker run --rm -i intentshield intentshield-hook claude
-FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+FROM python:3.15-slim@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f
 COPY --from=ghcr.io/astral-sh/uv:0.11.16@sha256:440fd6477af86a2f1b38080c539f1672cd22acb1b1a47e321dba5158ab08864d /uv /usr/local/bin/uv
 WORKDIR /app
 # The dependencies first: a change of the code does not install them again.
