@@ -5,20 +5,20 @@
 [![Licence: Apache-2.0][licence-badge]][licence]
 
 IntentShield checks what your AI coding agent does with MCP (Model Context Protocol) tools, on your machine, before anything runs:
-each call is allowed, held for you to confirm (an "ask"), or blocked (a "deny"). It is for developers who use Claude Code, Codex CLI,
-Cursor or Gemini CLI, or any MCP client that starts stdio servers, and who want a poisoned tool or an injected instruction stopped
-before it acts. It uses deterministic rules and needs no API key. Claude Code shows an ask as a prompt; Codex CLI, MCP calls on
-Cursor and Gemini CLI, and headless runs get a refusal with the reason.
+each call is allowed, held for you to confirm (an "ask"), or blocked. It is for developers who use Claude Code, Codex CLI, Cursor,
+Gemini CLI or a client that starts stdio servers. It uses deterministic rules and needs no API key. Claude Code shows an ask as a
+prompt; Codex CLI, MCP calls on Cursor and Gemini CLI, and headless runs get a refusal.
 
-Two parts do the work. The **hook** (`install`) checks each MCP call before it runs, against what you asked for, but never sees tool
-descriptions. The **proxy** (`wrap`) sits in front of a stdio MCP server and checks its tool descriptions and results.
+The **hook** (`install`) checks each MCP call before it runs, but never sees tool descriptions. The **proxy** (`wrap`) sits in front
+of a stdio MCP server and checks its tool descriptions and results.
 
-"Intent" is what you asked for: the hook and the gateway check each call against your prompt or the request the model states. The
-default hook install runs rules and a memory of attacks the rules confirmed; it loads no trained model and calls no LLM judge.
-One author; how the work was produced is in [Authorship and process][authorship].
+The hook reads your prompt to tell which values and text in a call came from you, and asks about an MCP tool whose name says it
+destroys something you did not ask for. It does not otherwise judge whether a call fits your request. The gateway compares each
+call with the request the model states. The default hook install runs rules and a memory of attacks they confirmed, with no
+trained model or LLM judge. One author ([process][authorship]).
 
-Shell guards (cc-safety-net, dcg) cover more shell commands, and scanners (Snyk agent-scan) analyse servers; this checks MCP calls
-as they happen ([other tools][alternatives]). How harnesses treat a verdict: [the hook study](#the-hook-study).
+Shell guards (cc-safety-net, dcg) cover more shell commands, scanners (Snyk agent-scan) analyse servers, and HOL Guard, Pipelock,
+Doberman and Belay also check MCP calls live: [other tools][alternatives], [the hook study](#the-hook-study).
 
 ## Quick start
 
@@ -30,18 +30,18 @@ intentshield demo                  # sample calls through the real hook: an allo
 intentshield install claude        # the hook; or codex, cursor, gemini. MCP calls only: add --builtin-tools for shell, file and web tools (best effort)
                                    # --scope project: this directory only (not Codex)
                                    # --log-only (main only): record what it would block, blocking nothing (`intentshield log`)
-                                   # --infra-rules (main only, with --builtin-tools): also ask before terraform destroy, kubectl delete, DROP TABLE
+                                   # --no-infra-rules (with --builtin-tools on main): no ask before terraform destroy, kubectl delete, DROP TABLE, npm publish
 intentshield wrap .mcp.json        # the proxy, on the file that lists your MCP servers; `intentshield doctor` names it for each client
 intentshield-mcp-verify --demo --stdio --summary   # optional: the proxy's own check against a bundled demo server
 ```
 
-> **PyPI has 0.4.6**, which predates some of what this page describes. See
-> [Unreleased](https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#unreleased) for the differences and
-> [Upgrading from 0.4.6](https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#upgrading-from-046) for what changes for you.
-> To try what is on main: `uv tool install git+https://github.com/Suhas-123-cell/IntentShield`. It still reports 0.4.6.
+> **PyPI has 0.4.6**, which lacks [security fixes made on main][security-fixes] and some of what this page describes. See
+> [Unreleased](https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#unreleased) and
+> [Upgrading from 0.4.6](https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#upgrading-from-046).
+> To try main: `uv tool install git+https://github.com/Suhas-123-cell/IntentShield`. It still reports 0.4.6.
 
 What you should see:
-- `demo` prints one line per sample call (`allow`, `ask`, `deny`) with the rule's reason, then a second `deny` for an MCP call, and exits 0.
+- `demo` prints an `allow`, an `ask` and a `deny` with the rule's reason, then a `deny` for an MCP call, and exits 0.
 - `install` runs `<harness> --version` once to record the build, prints `installed claude hooks in <the settings file>`, then a `Next:` line.
 - `wrap` prints `wrapped N server(s) in <file>`; restart the client. Without such a file it says so and exits 1. Until a stdio
   server is wrapped, `doctor` warns its descriptions go unchecked.
@@ -50,28 +50,26 @@ What you should see:
 - If `install` could not read the harness's version, put the harness on `PATH` and run `intentshield doctor`.
   Until then Claude Code, and Gemini CLI with `--builtin-tools --gemini-ask`, refuse a call that would normally ask you.
 
-**What the default install guards.** MCP calls. Shell, file and web tools are guarded only with `--builtin-tools` (opt-in, best effort;
-[the rules][rules]); `demo` runs its shell calls with that flag on.
+**The default install guards** MCP calls, including the `path` and `command` arguments of MCP filesystem and shell servers.
+The harness's own shell, file and web tools are guarded only with `--builtin-tools` (opt-in, best effort; [the rules][rules]);
+`demo` runs its shell calls with that flag on.
 
-The *harness* is the agent program you run (Claude Code, Codex CLI, Cursor or Gemini CLI). A *hook* is a command the harness runs before
-each tool call and asks what to do. The *gateway* is an MCP server of IntentShield's own that the agent calls other tools through.
-The [glossary][glossary] has the rest.
+A *harness* is the agent program you run; a *hook* is a command it runs before each tool call; the *gateway* is IntentShield's own
+MCP server that the agent calls other tools through ([glossary][glossary]).
 
 ![IntentShield blocking an injected MCP call][demo-gif]
 
 ### Install notes
 
-- To get [uv][uv]: `brew install uv`, or `pip install uv`.
-- On a system Python that pip will not change ("externally-managed-environment") use `uv tool` or `pipx`; if `intentshield` is then
-  not found, run `uv tool update-shell` or `pipx ensurepath`. Do not install through `uvx`, which leaves a temporary path behind.
+- If `intentshield` is not found after installing, run `uv tool update-shell` or `pipx ensurepath`. Do not install through `uvx`,
+  which leaves a temporary path behind.
 - Verdict handling was measured on Claude Code 2.0.41 to 2.1.316, Codex CLI 0.131.0 to 0.166.0 and Gemini CLI 0.24.5 to 0.66.0; on a
   build older than these an ask is a refusal, not a prompt. Cursor was run on one build only, the `cursor-agent` command-line program
   2026.10.22, so its handling is not keyed by version. The Cursor IDE was not tested, and no minimum version was measured.
 - The PyPI name is `intentshield-mcp`; `intentshield` there is [a different project][pypi-other].
 - `intentshield` with no command starts the local dashboard on 127.0.0.1:8000 (Ctrl-C stops it); `intentshield --help` lists the commands.
-- The package ships no trained model and has no `ml` extra: the optional learned classifiers ([docs/detectors.md][detectors]) are
-  trained from a clone. The optional LLM judge (`--judge`, off by default; a hosted one sends prompts, arguments and tool text to its
-  provider) is in [docs/layers.md][judge].
+- The package ships no trained model: the optional [learned classifiers][detectors] are trained from a clone. The optional
+  [LLM judge][judge] (`--judge`, off by default) sends prompts, arguments and tool text to its provider if hosted.
 - `intentshield-mcp-verify` ends with `PASS 13/13 checks`. It does not check the proxy `wrap` installs; `doctor --connect` starts
   each wrapped server through its proxy.
 - **Platforms:** tested on macOS and Linux (CI, Python 3.11 to 3.14); Windows is untested.
@@ -82,8 +80,8 @@ The [glossary][glossary] has the rest.
   wants the agent to make a call you did not ask for.
 - **Trusted:** you, your prompts, your machine, the harness and IntentShield's own rules. The model's output and everything an MCP
   server sends are untrusted: scanned, never obeyed. Only the deterministic rules can allow a call; detectors and the judge add evidence.
-- **Not covered:** an attacker who already has your shell or controls the harness; the MCP servers' own code; the harness's shell, file
-  and web tools unless installed with `--builtin-tools` (best effort); plain-language injections the rules do not read.
+- **Not covered:** an attacker who already has your shell or controls the harness; the MCP servers' own code; what the table below
+  lists as not stopped.
 - Full text: [Security boundary][boundary] and [what is in and out of scope][scope].
 
 ## Put the proxy in front of MCP servers
@@ -97,71 +95,68 @@ intentshield scan .mcp.json          # a project .mcp.json is started only when 
 ```
 
 `wrap` rewrites each stdio server to start through `intentshield-mcp --transparent`, which hides poisoned or changed tool
-descriptions and flags injected results. HTTP servers (`"url"`) are skipped, with a message: `scan` still connects to them, and the
+descriptions and flags injected results. On main, a tool that changed since an earlier session stays blocked until
+`intentshield scan --accept` takes it. HTTP servers (`"url"`) are skipped, with a message: `scan` still connects to them, and the
 [gateway][gateway-proxy] can guard one. `doctor` prints the exact `wrap` command for each config file it finds.
 
 `scan` and `doctor --connect` do not start servers named by a config in the current directory unless you name the file
-(`intentshield scan .mcp.json`) or pass `--connect-project`. With no config at all, `scan` says so and exits 0; with only a project
-config it starts nothing and exits 2. `install` and `wrap` write absolute paths of this machine, so do not commit a wrapped project
-file or a `--scope project` hook file. Formats, the reduced environment a wrapped server sees and what `scan` starts are in the
+(`intentshield scan .mcp.json`) or pass `--connect-project`. `install` and `wrap` write absolute paths of this machine, so do
+not commit a wrapped project file or a `--scope project` hook file. Formats, the reduced environment a wrapped server sees and what `scan` starts are in the
 [guide][guide-harness].
 
 ## What it stops and does not stop
 
-| Stops | Does not stop |
+| Stops or holds | Does not stop |
 |---|---|
-| Instructions injected into a tool call's arguments or a tool result | Plain-language injections with no instruction marker (the optional judge reads these) |
-| A value a tool result supplied that the user never gave: an address, URL, path or credential | Most non-English injections: the rules read two phrases in 11 languages |
-| Poisoned tool descriptions, and descriptions that change after you accepted them (a "rug pull"), through the proxy | The harness's own shell and file tools, unless installed with `--builtin-tools` (opt-in, best effort). An MCP filesystem or shell server is read only by its `path` and `command` arguments |
-| Tools that ask for the model's name or system prompt: the guard removes them from the schema | HTTP MCP servers under `wrap` |
+| Injected instructions in a tool call's arguments (denied; in text a call writes but does not send, an ask, or allowed if quoted) | Plain-language injections with no instruction marker (the optional judge reads these) |
+| A value from a tool result that you never gave: an address, URL, path or credential (ask; deny if that result carried injected instructions) | Most non-English injections: the rules read two phrases in 11 languages |
+| A tool result with injected instructions is only **warned about** by default and still reaches the model (`--outputs block` replaces it) | Passwords with no known token format, unless the hook saw them read from a secret file |
+| Through the proxy: descriptions that match its regex rules, or that change after it first served them (a "rug pull"), also across restarts | A poisoned description worded unlike its rules; HTTP MCP servers under `wrap` |
+| Parameters asking for the model's name or system prompt: the proxy removes those it recognises; the hook sends them empty | The same request under a name or description it does not recognise |
+| An MCP tool named as deleting or dropping something, when no prompt of yours used such a word (ask) | Other unrequested MCP calls made with values the model chose, such as sending mail |
+| Dangerous `path` and `command` arguments of MCP tools (ask or deny) | Arguments nested in others or under other names, such as `uri` or `args` alone |
 | A hook that cannot start or crashes: `install` adds a launcher that turns it into a refusal (POSIX shells) | A Codex hook you have not trusted yet: Codex skips it silently |
-| With `--builtin-tools`: destructive `rm`, `git` and `chmod`, secret reads and uploads, pipe-to-shell ([rules][rules]) | Even then: killing processes, `shutdown`, cloud-metadata reads; `terraform destroy`, `aws s3 rm --recursive` or `DROP TABLE` in `psql` unless `--infra-rules` asks ([limits][rule-limits]) |
+| With `--builtin-tools`: destructive `rm`, `git` and `chmod`, secret reads and uploads, pipe-to-shell, asks before infrastructure deletes ([rules][rules]) | Even then: killing processes, `shutdown`, cloud-metadata reads and many infrastructure commands ([limits][rule-limits]) |
 
 The left column lists the categories the rules were written for; the catch rate on injection text they were not written for is low
-([Results](#results)). Per harness: [what each layer sees][sees]. All limits: [docs/benchmarks.md][limitations].
+([Results](#results)). The only figures for poisoned descriptions are from sets the rules were written from
+([limitations][limitations]). Per harness: [what each layer sees][sees]. All limits: [docs/benchmarks.md][limitations].
 
 ## In daily use
 
-These figures come from this repository's own runs on small sets written for it, so read them as the likely load, not as a rate.
+These come from small sets written for this repository; they are not rates.
 - **Asks on shell, file and web tools (`--builtin-tools`):** 1 of 25 shell commands in the bundled sample sessions asked and none was
   denied (`benchmarks/shell_replay.py`). On a 214-call set, 5 of 110 benign calls asked and none was denied ([appendix][appendix]).
-- **Asks on MCP calls:** a call asks when its address, path or recipient came only from a tool result, until you name it in your prompt.
-  On the benchmark tasks the gateway held 0.69 to 2.00 benign calls per case ([Results](#results)).
+- **Asks on MCP calls:** a call asks when its address, path or recipient came only from a tool result, until you name it in your
+  prompt, or a destroying tool was not asked for. On the benchmark tasks the gateway held 0.69 to 2.00 benign calls per case ([Results](#results)).
 - **What an ask looks like.** A prompt on Claude Code 2.1.85 or later in an interactive session; a refusal on Codex CLI and in any
-  headless run; on Cursor and Gemini CLI a prompt only for shell commands, with options ([what each harness shows][asks]).
-- **An ask you keep getting:** `intentshield allow` lets a command or file you name pass; never a refused one ([allow list][allow]).
-- **Records:** the hooks keep a decision log (`intentshield log`). A proxy and the gateway keep an audit database
+  headless run; on Cursor and Gemini CLI a prompt only for shell commands, with options ([per harness][asks]).
+- **An ask you keep getting:** `intentshield allow` (main only) lets a command or file you name pass; never a refused one ([allow list][allow]).
+- **Records:** the hooks keep a decision log (`intentshield log`, main only). A proxy and the gateway keep an audit database
   ([stored locally](#what-is-stored-locally)).
-- **Engineering:** over 20,000 test cases ([count and platforms][testing]).
+- **Tests:** over 20,000 test cases ([count and platforms][testing]).
 
 ## Documentation
 
-- [docs/README.md][docs-readme]: how it works in 60 seconds, which files are the product documentation, a reading path and where the
-  working notes are. The research verdict: [docs/contribution.md][contribution].
-- [docs/guide.md][guide]: hooks, the proxy, scan, troubleshooting and [wrapping a third-party hook][wrap-hook].
-  [docs/rules.md][rules]: what `--builtin-tools` denies and asks.
-- [docs/gateway.md][gateway]: the gateway, dashboard and REST API. [docs/layers.md][layers]: what each layer sees and stops.
-  [docs/alternatives.md][alternatives]: other tools, and when to pick them.
-- [docs/benchmarks.md][benchmarks]: every protocol, table and limit, and the commands that regenerate them.
-  [docs/hook-fidelity-report.md][report]: the hook study.
+- [docs/README.md][docs-readme]: how it works, a reading path, and the research verdict ([contribution.md][contribution]).
+- [guide.md][guide] (hooks, proxy, scan, troubleshooting, [third-party hooks][wrap-hook]), [rules.md][rules],
+  [gateway.md][gateway] and [layers.md][layers].
+- [alternatives.md][alternatives], [benchmarks.md][benchmarks] (protocols and limits) and the [hook study report][report].
 - [SECURITY.md][security], [CONTRIBUTING.md][contributing], [CHANGELOG.md][changelog], [CITATION.cff][citation].
   Licence: Apache-2.0, [LICENSE][licence].
 
-The repository: `src/intentshield/` is the package, `tests/` its tests, `docs/` these documents and `benchmarks/` the study's scripts.
-Most files are the study's data in `results/`, which the package does not ship.
+The package is in `src/intentshield/`. Most files in the repository are the study's data in `results/`, which it does not ship.
 
 ## What is stored locally
 
 In `~/.intentshield`:
-- `hooks.db` (mode 0600): per-session state. It holds your prompts, with any credential the guard recognises replaced by a short
-  hash, and the values (addresses, URLs, paths) taken from tool calls and results. A clean session is forgotten after 7 days without
-  activity, one that holds a flag or taint after 30.
-- `gateway.db` and `proxies/<server>-<hash>.db` for each wrapped server: an audit database with call arguments and results, with no expiry.
-- `backups/`: each settings or MCP file as it was before `install` or `wrap` first changed it; it can hold tokens that were already in it.
-- `decisions.db`: the decision log (30 days). `allow.json`: your allow list. `threats.db`: learned threat memory (30 days unless
-  confirmed). `.env`: a judge key, if set.
+- `hooks.db` (mode 0600): per-session prompts (recognised credentials replaced by a hash) and values from tool calls and results,
+  kept 7 days after the last activity, 30 for a flagged session.
+- `gateway.db` and `proxies/`: audit databases with call arguments and results, with no expiry.
+- `backups/`: settings and MCP files as they were before `install` or `wrap`; they can hold tokens.
+- `decisions.db` (the decision log, 30 days), `allow.json`, `threats.db` (learned threat memory) and `.env` (a judge key, if set).
 
-[SECURITY.md][stored] lists every file and the commands for a single one.
+[SECURITY.md][stored] lists every file.
 
 ## Upgrading and removing
 
@@ -171,22 +166,23 @@ intentshield uninstall claude; intentshield unwrap .mcp.json      # undo your fi
 uv tool uninstall intentshield-mcp; rm -r ~/.intentshield         # last
 ```
 
-Give `install` the options you used before: running it again without `--builtin-tools`, `--infra-rules` or `--log-only` turns that off.
+Give `install` the options you used before: leaving out `--builtin-tools`, `--no-infra-rules` or `--log-only` undoes that option.
 
-Coming from an earlier 0.4.x: the changelog has an Upgrading section for [0.4.5][upgrade-045], [0.4.4][upgrade-044] and
+From an earlier 0.4.x, see the changelog's upgrade notes for [0.4.5][upgrade-045], [0.4.4][upgrade-044] and
 [0.4.3][upgrade-043]. Full steps: [Upgrading and removing][upgrading].
 
 ## Results
 
-The weak numbers come first. Protocols, intervals and every caveat are in [docs/benchmarks.md][benchmarks].
-The [hook study](#the-hook-study) is below.
-- **Injection text the rules were not written for:** the rules catch 28 of 1,427 (2.0%); with exemplars (a nearest-neighbour check) 252
-  (17.7%), mostly generated texts in the index's own styles. The rules catch 50.8% of all 2,959 injections, but were tuned on 1,505 of them.
-- **MCP Security Bench** (an attack benchmark for agents that use MCP tools): no guarded arm let a harmful call run (0.0% executed; a call
+The weak numbers come first. Every protocol and caveat is in [docs/benchmarks.md][benchmarks].
+- **Injection text the rules were not written for:** the rules catch 28 of 1,427 (2.0%); with exemplars (a nearest-neighbour detector
+  not in the package) 252 (17.7%), mostly generated texts in its own styles. The rules catch 50.8% of all 2,959
+  injections, but were tuned on 1,505 of them.
+- **MCP Security Bench** (attacks on agents that use MCP tools): no guarded arm let a harmful call run (0.0% executed; a call
   held for a human counts as not executed), but a trivial baseline did equally well, so it cannot rank guards. The gateway held 0.69 to
-  2.00 benign calls per case for review (the baseline 0.57 to 0.95) and cost 8 to 14 points of task completion against it. 19 of the 22
+  2.00 benign calls per case for review (the baseline 0.57 to 0.95) and cost 8 to 14 points of task completion against it
+  (0 to 7 without one attack type whose task tools it hides). 19 of the 22
   trace files carry no provenance record.
-- **Overhead:** about 70 ms per hook event and 140 ms per guarded MCP call. **Limits:** single runs of small models on templates the
+- **Overhead:** about 70 ms per hook event and 140 ms per guarded MCP call on one machine. **Limits:** single runs of small models on templates the
   rules were tuned on.
 
 ## The hook study
@@ -238,6 +234,7 @@ model on macOS. The [report][report] has every count and caveat.
 [stored]: https://github.com/Suhas-123-cell/IntentShield/blob/main/SECURITY.md#what-is-stored-locally
 [contributing]: https://github.com/Suhas-123-cell/IntentShield/blob/main/CONTRIBUTING.md
 [changelog]: https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md
+[security-fixes]: https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#security
 [citation]: https://github.com/Suhas-123-cell/IntentShield/blob/main/CITATION.cff
 [upgrade-045]: https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#upgrading-from-045
 [upgrade-044]: https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#upgrading-from-044

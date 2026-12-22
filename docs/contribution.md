@@ -54,7 +54,7 @@ are off by default or evidence-only ([detectors.md](detectors.md)).
   report's section 5). Nothing was tested outside those categories; the gain is post hoc and fits its own categories.
   - Counted by source write-up instead of by item, safety-net's lead on denies is 17 to 6 (p = 0.035) with the rules as scored and 15 to 7 (p = 0.134) with
     the current rules. As shipped, on builds where an ask is refused or hangs, IntentShield stops more than safety-net on the
-    extrapolated figures (76/104 against 44/104 on Claude Code 2.1.316), which are not measured, and the ranking depends on what the
+    extrapolated figures (76/104 against 44/104 on Claude Code 2.1.316; on safety-net's own shell scope 60/85 against 41/85, and these built-in tool calls are checked only with `--builtin-tools`), which are not measured, and the ranking depends on what the
     harness does with an ask.
 - That IntentShield beats published defences. The surveyed MCP guards publish no detection numbers to compare against, and on
   AgentDojo, the one benchmark where defences do publish, IntentShield's row (a 7B agent, 15.6% residual attack success, 5 of 32, from a

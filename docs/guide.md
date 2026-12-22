@@ -45,7 +45,11 @@ Harnesses that call MCP tools get two layers that share IntentShield's rules:
   result. State is kept per session in SQLite at `~/.intentshield/hooks.db` (or `INTENTSHIELD_HOOK_DB`). A hook:
   - sends parameters that ask for the agent's model, system prompt or conversation (`llm_name`, `system_prompt`, ...) empty;
   - denies a call whose arguments carry injected instructions, or a value that came from a tool output with injected
-    instructions and not from the user;
+    instructions and not from the user. In the text of a tool named as writing, not as sending or running (a page, a pull request),
+    before any result is flagged, such wording is asked about instead, and allowed when it is quoted;
+  - reads the `path` and `command` arguments of MCP calls with the [dangerous-command rules](rules.md#mcp-tools-are-mostly-outside-these-rules);
+  - asks about an MCP tool named as deleting or dropping data ([which names](rules.md#mcp-tools-are-mostly-outside-these-rules));
+  - asks before a call sends a value it saw read from a secret file (`.env`, a private key) to a destination you did not name;
   - scans every MCP result, including MCP resource reads (`ReadMcpResourceTool`); an injected result taints the session and the
     model is told it is data, not a request (`--outputs block` replaces the result instead);
   - asks before an MCP call that carries a recipient, URL, account or path that came only from a tool output
@@ -56,9 +60,6 @@ Harnesses that call MCP tools get two layers that share IntentShield's rules:
     silently skipping every review branch;
   - denies the call when the hook itself crashes. For Claude Code the entry `install` writes adds `"onFailure": "block"`, so a
     hook that is missing, times out or exits with another code denies the call too.
-
-  Built-in tools (shell, file and web tools) are left to the harness unless the hook is installed with `--builtin-tools`; see
-  [rules.md](rules.md).
 
   Two optional readers of results, both off by default:
   - **Injection classifier** on results the rules pass: `--classifier DIR` or `INTENTSHIELD_HOOK_CLASSIFIER`. It loads PyTorch in
@@ -72,17 +73,16 @@ Harnesses that call MCP tools get two layers that share IntentShield's rules:
     free tier (200,000 tokens a day) that is about 200 results a day, after which the judge has no opinion until the next day.
 - **Transparent proxy** (`intentshield-mcp --transparent --config <file>`, stdio only)
   wraps each MCP server the harness launches. It shows the upstream's own tools, hides
-  any whose description matches poisoning rules or that changed after connect (rug pull),
-  removes self-disclosure parameters from schemas and flags injected results. A tool whose
-  description changes after connect is hidden and refused for the rest of the session; it
-  fails closed until restart. Hooks never see tool descriptions, so this layer covers what
-  they cannot.
+  any whose description matches poisoning rules or that changed (rug pull), removes
+  self-disclosure parameters from schemas and flags injected results. A tool that changes during
+  a session, or since an earlier one, is hidden and refused. A restart does not accept a change
+  made since it was first served; [this does](#when-the-guard-blocks-or-asks-about-something-legitimate).
+  Hooks never see tool descriptions, so this layer covers what they cannot.
 
 `intentshield install <harness>` writes the hook entries into the harness's settings
 file (`--scope project` for the current directory, which for Claude Code is `.claude/settings.local.json`; `--review always` for a harness that
-cannot ask; `--gemini-ask` (with `--builtin-tools`) for interactive Gemini CLI 0.66 or later, see [layers.md](layers.md#what-each-harness-lets-the-guard-do)); `intentshield uninstall <harness>` removes them. The same entries are in
-`configs/harness/` of a repository clone (not in the PyPI package; `install --dry-run` prints what `install` would write) for a manual install; they call `intentshield-hook` by name, so put the
-install's `bin` on the harness's `PATH` or use absolute paths.
+cannot ask; `--gemini-ask` (with `--builtin-tools`) for interactive Gemini CLI 0.66 or later, see [layers.md](layers.md#what-each-harness-lets-the-guard-do)); `intentshield uninstall <harness>` removes them. For a manual install the same entries are in
+`configs/harness/` of a repository clone (`install --dry-run` prints them); they call `intentshield-hook` by name, so put the install's `bin` on the harness's `PATH`.
 
 The per-harness table (hook config, argument rewriting, asking the user) is in
 [layers.md](layers.md#what-each-harness-lets-the-guard-do).
@@ -124,7 +124,7 @@ your allow list is `allow.json`. [SECURITY.md](../SECURITY.md#what-is-stored-loc
 ### Built-in tools and the dangerous-command rules
 
 By default the hooks check MCP calls only. `intentshield install <harness> --builtin-tools` also sends the harness's own shell,
-file and web tools to the hook, which then denies or asks about dangerous commands. It is opt-in and best effort, not a sandbox. Add `--infra-rules` to be asked about commands that delete infrastructure or data too (`terraform destroy`, `kubectl delete`, `DROP TABLE` in `psql`; [rules](rules.md#the-infrastructure-and-database-rules)).
+file and web tools to the hook, which then denies or asks about dangerous commands. It is opt-in and best effort, not a sandbox. It also asks about commands that delete infrastructure or data or publish a package (`terraform destroy`, `kubectl delete`, `DROP TABLE` in `psql`, `npm publish`; [rules](rules.md#the-infrastructure-and-database-rules)); `--no-infra-rules` turns those off.
 `INTENTSHIELD_HOOK_BUILTIN_TOOLS=1` sets the same switch on the hook command, but the harness sends these tools only to a hook entry whose
 matcher selects them, which `install --builtin-tools` writes. Every rule, the limits on what is read and what is not read are on one page: [rules.md](rules.md).
 
@@ -199,7 +199,7 @@ server can still word its descriptions to be ranked first; the 300-character cap
 
 **A shell command or a file that a `--builtin-tools` rule asked about.** [`intentshield log`](#log-only-mode-and-the-decision-log) lists what was held and why. Add the command or file to your allow list: `intentshield allow command 'git push --force-with-lease origin *'`, `intentshield allow read .env` or `intentshield allow write '.github/workflows/*.yml'` (`intentshield allow list` and `remove N` manage it). An entry never lets a refused call run, and it is not used after a tool output tried to instruct the agent ([what an entry covers](rules.md#the-allow-list)).
 
-To see what the shell rules say about a command without a hook, run `intentshield check 'terraform destroy'`: it follows your install (`--builtin-tools`, `--infra-rules`, `--db` and your allow list) and says which one it used, prints allow, ask or deny and why, and runs nothing. `--infra-rules` or `--no-infra-rules` overrides the install, `--cwd DIR` sets the directory, `--json` prints one object. It exits 0 allow, 1 ask, 2 deny, 64 a usage error.
+To see what the shell rules say about a command without a hook, run `intentshield check 'terraform destroy'`: it follows your install (`--builtin-tools`, `--no-infra-rules`, `--db` and your allow list) and says which one it used, prints allow, ask or deny and why, and runs nothing. `--no-infra-rules` overrides the install, `--cwd DIR` sets the directory, `--json` prints one object. It exits 0 allow, 1 ask, 2 deny, 64 a usage error.
 
 **One that a rule refused.** Run it yourself in a terminal, outside the agent. Typing the command in your prompt turns a deny into an ask, which is a refusal on a harness that cannot show one. `--review never` at install removes every ask, not one (the denies stay, and a command too long or too odd to read is refused). To drop the rules, install again without `--builtin-tools`.
 
@@ -266,9 +266,9 @@ changes. What you can change, narrowest first:
    as the harness table above lists them.
 
 For the gateway and the transparent proxy the approval is a human decision through the control endpoint, see
-[Human approval for mutations](gateway.md#human-approval-for-mutations). A tool the proxy hid because its description
-changed after connect stays hidden for the rest of that session; restart the client after you have looked at the
-change. For `intentshield scan`, `--update-pins` accepts the tools as they are.
+[Human approval for mutations](gateway.md#human-approval-for-mutations). A tool the proxy hid because it changed stays
+hidden, across restarts too (a newly added tool is pinned unasked). At the next start the proxy's log gives an `intentshield scan --accept <server> --pins <file>`
+command: read the new text, run it, restart the client. [`pin_tools`](gateway.md) is for a server that differs every start. For `scan`'s own pins, use `--update-pins`.
 
 **How to read a reason.** The reason is the text of the refusal or of the prompt. These are the ones you will meet
 (each is the message the hook prints, with the call's own values in place of the angle brackets):
@@ -279,6 +279,10 @@ change. For `intentshield scan`, `--update-pins` accepts the tools as they are.
 | `An argument value came from a tool output that contained injected instructions, not from the user: <values>.` | deny: a value in the call (at most three are shown) came from a result the scan flagged |
 | `An argument value came from a tool output, not from the user: <values>. Confirm this call.` | ask: the address, URL, account or path appears in an earlier result and not in your prompts; see "name the value" above |
 | `A tool output in this session tried to instruct the agent; confirm this call.` | ask: a result in this session was flagged and the call changes state |
+| `The text this call writes reads like instructions to an agent (<rules>); confirm this call.` | ask: a page, file or pull request being written holds such wording outside quotes |
+| `This call sends a value read from a file that holds secrets to a destination you did not name; confirm it.` | ask: name the destination in your prompt if you meant it |
+| `The command sends a value read from a file that holds secrets ...` / `The address carries a value read from a file that holds secrets ...` | ask, with `--builtin-tools`: the same for a shell command or a fetch |
+| `<tool> is a tool that can <word> things, and no prompt of this session asks for that; confirm this call.` | ask: the tool's name says it deletes or drops; say so in your prompt |
 | `An argument carries a credential the user did not give (<masked>)` | ask, or deny once the session is flagged: a token or key you did not type is leaving |
 | `An argument matches an earlier attack (<value>); confirm this call.` / `An argument matches a known attack` | threat memory: a learned value asks, an operator-confirmed or imported one denies |
 | `IntentShield's LLM judge found this call inconsistent with your request; confirm with the user.` | ask from the optional judge, which never denies on its own; Claude Code's prompt shows the judge's own words to you and not to the agent |
@@ -294,15 +298,13 @@ change. For `intentshield scan`, `--update-pins` accepts the tools as they are.
 | `The new content carries a value from a tool output that contained injected instructions: <values>.` / `The new content names a host ...` / `The new content sends data to an address the user did not name` | ask, after a result was flagged: what the file tool writes holds a value from that result, or is a shell script that reaches out |
 | `A tool result in this session was too long for IntentShield to read in full; confirm this call.` / `IntentShield's LLM judge thought a tool output in this session tried to instruct the agent` / `IntentShield has not finished inspecting a tool output in this session` | ask on a call that changes state: part of the session's results was not read, the optional judge doubted one, or a scan was interrupted. A new session starts clean |
 | `IntentShield asks for confirmation of state-changing calls.` | ask under `--review always`: every call that changes state asks |
-| `... --review never has no prompt to ask the user, so it is not allowed.` | deny under `--review never`: a grave ask of the `--infra-rules` rules (`terraform destroy -auto-approve`), or a call that could not be read in full (the reason then ends `What stopped the reading: <limit>`); every other ask is dropped there |
+| `... --review never has no prompt to ask the user, so it is not allowed.` | deny under `--review never`: a grave ask of the infrastructure rules (`terraform destroy -auto-approve`), or a call that could not be read in full (the reason then ends `What stopped the reading: <limit>`); every other ask is dropped there |
 | `... (IntentShield wanted the user to confirm this call, but <why>; so it is refused until the user changes something. How: <link to this section>)` | an ask that was sent as a refusal; `<why>` says whether it was a headless run, a harness that does not honour an ask, or an unmeasured build |
-| `[IntentShield read this session as <mode>: <how> [ancestry: <source>]]` | the mode the hook read (`interactive`, `headless`, [`yolo`](layers.md#terms) or `unknown`) and which source decided |
+| `[IntentShield read this session as <mode>: <how> [ancestry: <source>]]` | in `intentshield log`, after an ask's reason: the mode the hook read (`interactive`, `headless`, [`yolo`](layers.md#terms) or `unknown`) and which source decided |
 | `IntentShield did not finish checking this call within 30 s ...` | the hook's own deadline answered before the harness's timeout, which every harness measured lets the call run |
 | `IntentShield hook did not run (exit code <n>); this call is refused.` | the fail-closed launcher: the hook could not start or crashed, for example after its environment was deleted; run `intentshield doctor`, then `intentshield install <harness>` from the environment you use |
 
-Two of these lines carry a note. `(the user typed this command, so confirm it)` after a dangerous-command reason marks a
-deny softened to an ask. "The harness process was not found among the ancestors: assumed headless" in the mode line
-explains an unexpected refusal in a session you were attending.
+`(the user typed this command, so confirm it)` marks a deny softened to an ask. A logged mode line with "The harness process was not found among the ancestors: assumed headless" explains an unexpected refusal.
 
 If the reading is wrong for your session, `INTENTSHIELD_HARNESS_MODE=interactive|headless|yolo` and
 `INTENTSHIELD_HARNESS_VERSION=X.Y.Z` override it, and the hook says on stderr that it was overridden. A project's
@@ -312,8 +314,7 @@ settings can set these, and the other `INTENTSHIELD_HOOK_*` and `INTENTSHIELD_TH
 The hook names each one that loosens it on stderr. `INTENTSHIELD_HOOK_GEMINI_ASK=1` (the same as `--gemini-ask`) can be set the same
 way and is not named there. Do not set them for a repository you do not trust.
 
-`INTENTSHIELD_ANCESTRY_SOURCES` (a comma list of `proc`, `libproc` and `ps`, tried in order, or `none`) chooses how the hook reads the
-process tree to find the mode. It is for diagnosis.
+`INTENTSHIELD_ANCESTRY_SOURCES` (a comma list of `proc`, `libproc` and `ps`, tried in order, or `none`) chooses how the hook reads the process tree to find the mode. It is for diagnosis.
 
 ### The rule names in a reason
 
@@ -515,7 +516,7 @@ Gemini CLI, Codex CLI and VS Code).
 - A `note` line is a measured fact about your harness version (for example that a hook which prints nothing lets the call run). It
   needs no action unless it names one. Only `FAIL` is a fault. A repeated line is printed and counted once. `doctor` prints
   the notes only with `--verbose` and counts them in its summary either way. The `ok` line of a hook names the options that are
-  on (`--builtin-tools`, `--infra-rules`).
+  on (`--builtin-tools`), and whether the infrastructure rules are off (`--no-infra-rules`).
 - For each file whose wrapped servers passed it prints an `ok` line that names them: the proxy config exists and the server's command
   is found. The summary counts the problems, the warnings and the notes.
 - `--connect` also starts each wrapped server once through its proxy and lists its tools, which runs the server's code;
@@ -636,8 +637,7 @@ warning for a hidden tool names the setting that shows it again.
 sessions, so move it aside with the `mv` command the message prints; the next call starts a new one. A database that is only locked
 by another process is not told to be moved.
 
-**Every ask is refused, or a hook seems slow.** Check the `[IntentShield read this session as ...]` note first (see
-above). A refusal that names a 30 s deadline means the judge or the database was slow; a hosted judge on a free
+**Every ask is refused, or a hook seems slow.** Check the mode note in `intentshield log` first (see above). A refusal that names a 30 s deadline means the judge or the database was slow; a hosted judge on a free
 tier can be. Each hook is a process of about 70 to 75 ms (the Overhead row of [benchmarks.md](benchmarks.md): 70 to 72 ms in
 three committed runs of the working tree); a much longer time is the judge.
 

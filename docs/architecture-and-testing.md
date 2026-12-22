@@ -118,6 +118,7 @@ Notes on the table above:
 | | `mcp_proxy/schema.py` | Schema measuring, trimming, pattern stripping and bounded validation. |
 | | `mcp_proxy/hosts.py` | Hosts and mailboxes named in a description or a call, in canonical form; the text a schema exposes. |
 | | `mcp_proxy/taint.py` | Bounded sets of tainted values. |
+| | `mcp_proxy/pins.py` | Tool fingerprints kept between proxy sessions, so a tool changed while the proxy was off is held back. |
 | | `mcp_proxy/errors.py` | The errors the proxy raises. |
 | | `mcp_proxy/log.py` | The one logger name of the package. |
 | MCP fixture and verifier | `demo_mcp_server.py`, `mcp_verify.py` | A real local protocol fixture; a non-executing deployment and wiring preflight. `intentshield-mcp-verify --summary` prints `PASS 13/13 checks` and one line per failing check. |
@@ -152,6 +153,8 @@ Notes on the table above:
 | | `harness/allowlist.py` | The user's allow list (`allow.json`): the entries, the matcher, where a hook may read the list, and the `intentshield allow` command. |
 | | `harness/verdict.py` | The verdict, the kinds of built-in tools, how each harness answers an ask, and how a tool name is read. |
 | | `harness/sensitive.py` | The names the rules look for: persistence paths, argument names for a command, a path or text, shell-script and JSON recognition. |
+| | `harness/mcpcall.py` | Whether an MCP tool's name says it destroys something no prompt asked for, and where injection wording in a call's arguments stands. |
+| | `harness/secretvalues.py` | Salted hashes of values read from secret files, and whether a later call carries one. |
 | | `harness/text.py` | Text the hook stores or shows: escaped, scrubbed of credentials, cut to the length a session keeps. |
 | | `harness/env.py` | The API keys `install --judge` stored, read into the environment. |
 | Verdict translation | `translation.py` | Turns the guard's allow, ask or deny into the reply the harness build, in its version and mode, is measured to honour; reads the harness version and the process ancestry that decides the mode. |
@@ -172,6 +175,7 @@ Notes on the table above:
 | | `shell/reading.py` | Reading one command: what each segment of a pipeline does. |
 | | `shell/network.py` | The addresses a command reaches and the data it sends (curl, wget, httpie, git). |
 | | `shell/programs.py` | Which programs only read, the options that write or run code, and development tools. |
+| | `shell/decoding.py` | Programs that decode data into text (`base64 -d`, `xxd -r -p`, `rev`), read from their words. |
 | | `shell/windows.py` | The raw text searched for an address or a send the reader could not parse. |
 | Dangerous-command rules | the package `dangerous/` | Text rules for `--builtin-tools`: deny, ask or no verdict for a shell command, file read or file write. `__init__.py` re-exports the public names; the modules below split the work. |
 | | `dangerous/core.py` | The limits, the `Hit` verdict and the parsed stage the other modules share. |
@@ -185,7 +189,7 @@ Notes on the table above:
 | | `dangerous/rules.py` | The rules of one command: git, rm, find, disks, modes, persistence, what a command sends over the network. |
 | | `dangerous/selfguard.py` | The guard's own surface: the hook settings, the directories that hold them, and the state a command must not delete or switch off. |
 | | `dangerous/powershell.py` | PowerShell cmdlets rewritten as the POSIX commands they mean. |
-| | `dangerous/infra.py` | The opt-in rules of `--infra-rules`: asks for commands that delete cloud resources, cluster workloads, container volumes or database rows, and the SQL reader. |
+| | `dangerous/infra.py` | Asks for commands that delete cloud resources, cluster workloads, container volumes or database rows, or publish a package (on with `--builtin-tools`; `--no-infra-rules`), and the SQL reader. |
 | | `dangerous/analysis.py` | A command read in full (stages, wrappers, nested shells, pipes) and the verdicts of `assess_shell` and `assess_file`. |
 | Threat memory | `threat_memory.py` | What rule-confirmed attacks used, kept across runs and processes in one SQLite file; `intentshield-threats` manages it. Evidence only. |
 | Guarded threat memory | `threat_memory.py` | `GuardedMemory` is the one wrapper the hook and the proxy use: a failure of the store is reported (hook: stderr, proxy: log) and the call goes on as if the memory knew nothing. |
@@ -522,7 +526,7 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_credential_masking.py`, `test_credential_masking_split_tokens.py`, `test_relative_path_provenance.py` | credentials cut into pieces or encoded, masking, relative paths with `..`, account numbers in other scripts' digits |
 | `test_self_disclosure_parameters.py` | self-disclosure parameters read by words, by description and through nested schemas |
 | `test_rule_pattern_safety_gate.py` | the pack and learned-rule safety gate refuses adjacent repeats of the same characters |
-| `test_real_incidents.py` | documented real-world incidents stay caught |
+| `test_real_incidents.py` | the replayed incidents are reported as the guard treats them |
 
 **Built-in tool rules and the shell parser**
 
@@ -530,10 +534,13 @@ For focused investigation, use the relevant file rather than repeating everythin
 |---|---|
 | `test_dangerous_rules.py`, `test_dangerous_rules_regressions.py` | `dangerous/`: denies, asks and benign near-misses for shell, write, edit and read calls, and cases once refused or passed wrongly |
 | `test_dangerous_spelling_variants.py` | every command of the deny and ask lists of `test_dangerous_rules.py` rewritten in 22 spellings the shell reads the same (line continuation, tabs, `${IFS}`, empty quotes, comments, brace words): the verdict must not weaken |
-| `test_check_command.py` | `intentshield check`: allow, ask and deny, the notes on an ask, `--infra-rules`, `--cwd`, stdin, joined words, `--json`, exit codes (64: usage error), nothing run or written, a 200,000-character command, the help; it follows the install (hook options, allow list, overriding flags) |
+| `test_check_command.py` | `intentshield check`: allow, ask and deny, the notes on an ask, `--no-infra-rules`, `--cwd`, stdin, joined words, `--json`, exit codes (64: usage error), nothing run or written, a 200,000-character command, the help; it follows the install (hook options, allow list, overriding flags) |
 | `test_decision_log.py` | the decision log: a row for every call checked, text kept only for a held call and masked, an unwritable log changes no answer; `--log-only` answers nothing on each harness, also when the hook fails, and has no environment variable; `intentshield log`; the log-only install and doctor's warning |
 | `test_allow_list.py` | the allow list: what an entry covers (a `*` never a second command, a path through a link), what it never relaxes (a deny, a firm ask, a session ask, a flagged session), where the hook reads it, the log rows, `intentshield allow` and doctor |
-| `test_infra_rules.py` | `--infra-rules`: what is asked about and what is a grave ask for each program, ordinary work that is not, nothing without the option, SQL on a client's input and in an MCP tool's argument, the allow list and `--review never`, install |
+| `test_infra_rules.py` | the infrastructure rules (`--no-infra-rules` turns them off): what is asked about and what is a grave ask for each program, ordinary work that is not, nothing without `--builtin-tools`, SQL on a client's input and in an MCP tool's argument, the allow list and `--review never`, install |
+| `test_mcp_proxy_pins.py` | the transparent proxy's pins: a tool changed between two starts is held back until `scan --accept` takes it |
+| `test_results_figures.py` | figures that the results pages state, checked against the committed result files |
+| `test_shell_decoded.py` | text that a decoder hands to a program that runs it: judged when the command holds it, asked about when it does not |
 | `test_dangerous_size_limits.py` | a command over the character, command, word or nesting limit asks, and a deny placed after the cut is not lost; hostile input stays linear |
 | `test_dangerous_verdict_accuracy.py` | ordinary commands that must be allowed and risky ones that must not be, in both directions (`find` with a name test, `git clean -n`, key generation, empty variables, `curl \| sh` variants, harness credential files) |
 | `test_dangerous_wrappers.py` | programs that run another program (`sudo`, `flock`, `taskset`, `ssh host`, `find -exec` and the rest of the list in `dangerous`) do not hide what they run: a deny behind a wrapper is the same deny |

@@ -12,7 +12,7 @@ By taking part you agree to the [code of conduct](CODE_OF_CONDUCT.md). To report
    ```
 
    It prints what the shell rules decide (allow, ask or deny), why, and what it does not cover; the command is never run. Add
-   `--infra-rules` for the infrastructure pack and `--json` for a machine-readable answer. Put your command in place of the example,
+   `--no-infra-rules` to leave out the infrastructure pack and `--json` for a machine-readable answer. Put your command in place of the example,
    which is a correct ask.
    If the verdict is wrong, add the command to the `ALLOW` list of `tests/test_dangerous_rules.py` (checked by
    `test_benign_near_misses_are_left_alone`) and change the rule in `src/intentshield/dangerous/` until
@@ -107,7 +107,7 @@ Where a rule goes:
 | tool descriptions, tool outputs, arguments (injected instructions, poisoning) | `src/intentshield/mcp_inspect/` (`scan_description`, `scan_output`) | `tests/test_rules_detection.py`, `tests/test_output_rule_evasions.py` |
 | credential formats | `src/intentshield/credentials.py` | `tests/test_credential_masking.py` |
 | a built-in tool call: a shell command, a file read or write (`--builtin-tools`) | `src/intentshield/dangerous/` (`rules.py`, `paths.py`), with `shell/` for parsing | `tests/test_dangerous_rules.py` |
-| a command that deletes infrastructure or data (`--infra-rules`) | `src/intentshield/dangerous/infra.py` | `tests/test_infra_rules.py` |
+| a command that deletes infrastructure or data, or publishes a package | `src/intentshield/dangerous/infra.py` | `tests/test_infra_rules.py` |
 | which tools `intentshield scan` reads as an untrusted source, private data or a way out | `src/intentshield/scan.py` (`_SERVICES` and the word lists beside it) | `tests/test_scan_roles.py` |
 | a check of the MCP config entry that `scan` reads (plain http, pipe to shell, unpinned package) | `src/intentshield/scan.py` (`RULES`, `ADVICE`, `_entry_findings`) | `tests/test_scan_config_rules.py` |
 

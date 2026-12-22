@@ -31,7 +31,7 @@ from a clone, the Gemini proposal path and the REST API. What each placement of 
 - A real MCP client (Python SDK 2.2) over stdio and Streamable HTTP
 - Guarded connections to multiple real upstream MCP servers over stdio or Streamable HTTP
 - Upstream JSON Schema validation, namespaced tool identities, and fail-closed catalog drift checks
-- MCP poisoning defense: description scanning with quarantine, cross-server shadowing detection, and rug-pull fingerprints over descriptions and annotations
+- MCP poisoning defense: description scanning with quarantine, cross-server shadowing detection, and rug-pull fingerprints over descriptions, schemas and annotations, kept across restarts (`pin_tools`)
 - Tool-output injection scanning (including user impersonation and task hijack) with session taint, and argument-provenance blocking of attacker-supplied values
 - Self-disclosure parameter redaction: parameters that ask for the agent's model, system prompt or conversation are hidden from the agent and never reach the server with a value
 - Harness hooks for Claude Code, Codex CLI, Cursor and Gemini CLI (`intentshield-hook`), bound to the user's real prompt
@@ -370,6 +370,10 @@ it: `Storage()`, `IntentShieldService.default()` and `create_mcp_server()` use `
 config with no `database_path` uses `~/.intentshield/intentshield-mcp.db`. `INTENTSHIELD_DB` still overrides. The committed
 `configs/mcp-proxy.demo.json` and `mcp-proxy.uvx.json` name `intentshield-mcp.db` in the working directory themselves. A
 database of that name an earlier version left in the working directory keeps being used; move or delete it to switch.
+
+Beside its database a proxy or gateway writes `<database name>.pins.json`, a hash of each tool it served. A tool whose
+description, schema or annotations differ at a later start is blocked until `intentshield scan --accept <server> --pins <file>`
+takes the new text; the log prints the command. Set `"pin_tools": false` only for a server whose tools differ on every start.
 
 `configs/policy.json` is validated strictly: unknown keys, a tool both allowed and prohibited, and catch-all destination patterns are rejected at startup.
 

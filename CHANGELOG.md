@@ -6,30 +6,39 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
 
 ## Unreleased
 
-Added: a decision log with `--log-only`, an allow list for the `--builtin-tools` rules, and opt-in `--infra-rules`.
-Changed: the shell reader reads more, and some verdicts are weaker than in 0.4.6 (listed under Upgrading).
-Security: the proxy and gateway close three gaps; upgrade for them.
+Added: a decision log with `--log-only`, an allow list and infrastructure rules for `--builtin-tools`, and `scan --accept`.
+Changed: MCP path and command arguments are read by default, the shell reader reads more, and some verdicts are weaker than
+in 0.4.6 (listed under Upgrading).
+Security: the proxy, the gateway and the hooks close gaps; upgrade for them.
 Fixed: a traceback in `serve`, Codex CLI refusals of file text, and unclear messages.
 
 ### Upgrading from 0.4.6
 
 Nothing to run: installed hooks and wrapped servers keep working. The hooks now also write a decision log,
 `~/.intentshield/decisions.db` (what it keeps is under Added). With `--builtin-tools`, these are now asked about: a command that
-changes the allow list (`intentshield allow command|read|write|remove`, or one that names `allow.json` together with
-`.intentshield`), `intentshield` with an option or `--` before `uninstall`, `unwrap`, `install` or `wrap`, the same commands run
+accepts a changed tool (`intentshield scan --accept`), one that changes the allow list
+(`intentshield allow command|read|write|remove`, or one that names `allow.json` together with `.intentshield`),
+`intentshield` with an option or `--` before `uninstall`, `unwrap`, `install` or `wrap`, the same commands run
 through `uvx --from` or `pipx run --spec`, and one whose subcommand is built when the line runs (`intentshield $(...)`).
-Verdicts that are weaker than 0.4.6:
 
-- **Only with `--builtin-tools`:** `X+=1 ls ~/.ssh/*`, `eval -- 'ls ~/.ssh/*'`, `ssh host -- ls ~/.ssh/*` and
-  `coproc NAME { ls ~/.ssh/*; }` are allowed, as `ls ~/.ssh/*` is: 0.4.6 asked because it took `X+=1`, `--` or `coproc` for
-  the program. A `find -exec` that runs a `find` more than three levels deep asks, where a `rm -rf ~` at the bottom was a deny
+Expect new asks and refusals (details under Changed and Security). For everyone: MCP calls with a dangerous path or command,
+MCP tools named as deleting that no prompt asked for, values from secret files leaving, and, through the proxy, tools whose
+description changes between starts. With `--builtin-tools`, hooks already installed also get the infrastructure and publishing
+asks; `--no-infra-rules` turns them off. Verdicts that are weaker than 0.4.6:
+
+- **Everyone (hooks):** injection wording that stands only in the text of a tool whose name says it writes (create, update, add,
+  a page or a pull request), in a session where no result has been flagged, is asked about, or allowed when it is all quoted or
+  code-formatted; it was a deny. Tools named as sending, sharing, scheduling or running what they are given still refuse it
+  ([guide](docs/guide.md#guard-an-agent-harness-claude-code-codex-cli-cursor-gemini-cli)).
+- **Only with `--builtin-tools`:** `X+=1 ls ~/.ssh/*`, `eval -- 'ls ~/.ssh/*'` and `coproc NAME { ls ~/.ssh/*; }` are
+  allowed, as `ls ~/.ssh/*` is: 0.4.6 asked because it took `X+=1`, `--` or `coproc` for the program. A `find -exec` that runs a `find` more than three levels deep asks, where a `rm -rf ~` at the bottom was a deny
   ([limits](docs/rules.md#limits-on-what-is-read)).
 - **Only with `--builtin-tools`:** a here-document body inside `bash -c`, `bash -lc`, `sh -c` or `eval` (how Codex CLI sends a
   command) gets the bare verdict: a commit message naming `rm -rf /` is allowed ([rules](docs/rules.md#what-the-parser-reads)).
 - **Only with `--builtin-tools`:** `ssh host <<'EOF'` inside `bash -lc` or `eval` is allowed as it is bare: its body is not read
   ([known limits](docs/rules.md#known-limits)).
-- **Only with `--builtin-tools`:** inside backticks, an `ssh` that names a key only as its login key or its host file
-  (`-o IdentityFile KEY`, `-o UserKnownHostsFile=FILE`) is allowed, as it is bare, where it asked
+- **Only with `--builtin-tools`:** an `ssh` that names a key only as its login key with a blank (`-o IdentityFile KEY`), bare or
+  inside backticks, is allowed, where it asked
   ([rules](docs/rules.md#credentials-reading)).
 - **Only with `--builtin-tools`:** a here-document written to a file of any name (`cat > deploy.sh <<'EOF'`, `| tee x.sh`) is a
   file being written and is allowed; `bash <<'EOF'` is still read ([rules](docs/rules.md#what-the-parser-reads)).
@@ -65,9 +74,13 @@ Verdicts that are weaker than 0.4.6:
 - An allow list for the `--builtin-tools` rules: `intentshield allow command|read|write` adds an entry to `~/.intentshield/allow.json`
   (`list` and `remove N` manage it), and a call it covers runs without the ask. It never relaxes a refusal or an unreadable call,
   and the hooks read it only from a `.intentshield` directory and only at mode 0600 ([rules](docs/rules.md#the-allow-list)).
-- Opt-in rules, `install <harness> --builtin-tools --infra-rules`: an ask for `terraform destroy`, `kubectl delete`, `DROP TABLE`
-  and other commands that delete cloud resources, workloads, volumes or rows. Off by default; a grave ask is refused under
-  `--review never` ([rules](docs/rules.md#the-infrastructure-and-database-rules)).
+- Rules for infrastructure, database and publishing commands, on with `--builtin-tools`: an ask for `terraform destroy`,
+  `kubectl delete`, `DROP TABLE` and other commands that delete cloud resources, workloads, volumes or rows, and for
+  `npm publish` (also `pnpm`, `yarn`, `bun`, `cargo`), `twine upload` and `gh release delete`. Routine cleanups are not asked
+  about (`docker system prune` without `-a`, `--all` or `--volumes`, `kubectl delete pods -l`). `--no-infra-rules` turns the
+  rules off; a grave ask is refused under `--review never` ([rules](docs/rules.md#the-infrastructure-and-database-rules)).
+- `intentshield scan --accept <server> --pins <file>` accepts a changed tool that the proxy is holding back, and the proxy
+  config key `pin_tools` (default true) turns the check between starts off ([gateway](docs/gateway.md)).
 - `intentshield check COMMAND` prints what the shell rules say about a command (allow, ask or deny, and why) without a hook;
   it runs nothing ([guide](docs/guide.md#when-the-guard-blocks-or-asks-about-something-legitimate)).
 - `--version` on `intentshield-hook`, `intentshield-mcp`, `intentshield-demo-mcp`, `intentshield-mcp-verify`, `intentshield-eval`
@@ -83,8 +96,34 @@ Verdicts that are weaker than 0.4.6:
 
 ### Changed
 
+#### Hooks, with or without `--builtin-tools`
+
+- The `path` and `command` arguments of MCP tools are read by the dangerous-command rules, which only make a verdict stricter.
+  Without `--builtin-tools` this is new; `source`, `destination`, `dest` and `target` then count only when they start with `/`
+  or `~`, and repository paths of GitHub, GitLab, Bitbucket and Gitea servers are not read
+  ([rules](docs/rules.md#mcp-tools-are-mostly-outside-these-rules)).
+- An MCP tool whose name says it deletes or drops something is asked about, except for small marks such as a label, a reaction
+  or a draft. It passes once a prompt of the session uses a word such as delete, of anything; remove, clean up and cancel count
+  only in a sentence that also names the thing. On a harness that cannot show an ask it is refused
+  ([rules](docs/rules.md#mcp-tools-are-mostly-outside-these-rules)).
+- A call that sends a value the hook saw read from a secret file (`.env`, a private key) to a destination you did not name is
+  asked about, and so is one by a tool that changes something and names no address (a page, a ticket); a file written on this
+  machine and a command without an address are not. The value is remembered as a salted hash, in new `secrets` and `salt`
+  tables of `hooks.db`, and masked where the decision log would quote it whole. What `hooks.db` already kept has not changed: the
+  addresses in every result, so `password@host` from a database URL too, and the traced values of a flagged one. Without `--builtin-tools` only reads through MCP are seen.
+- Injection wording only in the text of a tool named as writing (a page, a pull request), before any result is flagged, is
+  asked about, or allowed when quoted; it was a deny. It is still a deny for a tool named as sending, sharing, scheduling or
+  running it, after a flagged result (with `--builtin-tools` also after a file or command output that held such wording), under
+  `--review never`, in another argument, and when the call names a startup, instruction or build file.
+- The "[IntentShield read this session as ...]" note is no longer part of the reason the harness shows. It goes to stderr and
+  the decision log.
+- `intentshield demo` feeds a flagged note before its MCP sample call, so that call still shows a deny.
+
 #### Shell rules (`--builtin-tools`)
 
+- Stricter, decoded text: a command that decodes text and runs it (`base64 -d | sh`, `xxd -r -p`, `openssl base64 -d`, `rev`,
+  `printf` with hex escapes) is judged by the decoded text, and asks when the command does not hold that text. Other
+  transforms, and text first kept in a variable or a file, are not followed.
 - Stricter, words and redirects: words that bash joins are read as one command (`cat <(echo hi) ~/.ssh/id_rsa`,
   `rm -rf $((1)) ~`, `timeout 5 >/dev/null rm -rf ~`); `<>` is a read and a write (`cat <> ~/.ssh/id_rsa` denies,
   `echo k 1<> ~/.bashrc` asks); a file the readers ask about asks when it is fed to one (`cat < .env`); a command that ends in a
@@ -167,14 +206,16 @@ Verdicts that are weaker than 0.4.6:
 
 #### CLI and messages
 
-- `intentshield check` follows your install: the hook options (`--builtin-tools`, `--infra-rules`, `--db`, `--review`) and your
-  allow list, and it says which install it used; `--infra-rules` and `--no-infra-rules` override it. Its verdict is the hook's
+- `unwrap` also lists the tool-pins file it keeps, and `intentshield-mcp --help` says that a flagged result still reaches the
+  model.
+
+- `intentshield check` follows your install: the hook options (`--builtin-tools`, `--no-infra-rules`, `--db`, `--review`) and
+  your allow list, and it says which install it used; `--infra-rules` and `--no-infra-rules` override it. Its verdict is the hook's
   own in a new session, so it also asks about a credential or a secret sent out, as the hook does. It names an allow list entry that lets a
-  command through, and what `--infra-rules` would ask when the pack is off. A usage error exits 64, so 0, 1 and 2 mean only
+  command through, and what the infrastructure rules would ask when they are off. A usage error exits 64, so 0, 1 and 2 mean only
   allow, ask and deny; input that is not UTF-8 is read with the bad bytes replaced.
 - The decision log masks more: names ending in `_KEY`, `curl --user`, `redis-cli -a`, `az login -p`, Vault tokens, Slack webhook
-  paths and Sentry DSN keys, and keeps the punctuation after a masked value. It no longer stores the
-  "[IntentShield read this session as ...]" note; the reply to the harness keeps it.
+  paths and Sentry DSN keys, and keeps the punctuation after a masked value.
 - `doctor` reports a damaged decision log, and for an install without `--builtin-tools` its ok line says the shell and file
   tools are not guarded and how to guard them.
 - `intentshield-mcp-verify` marks the tool-policy checks not applicable for a file `wrap` wrote, and its hint for a
@@ -182,7 +223,7 @@ Verdicts that are weaker than 0.4.6:
 - An ask sent as a refusal ends "so it is refused until the user changes something. How: <link>", in the hook and in `wrap-hook`
   ([guide](docs/guide.md#when-the-guard-blocks-or-asks-about-something-legitimate)).
 - The `demo` footer says where an ask is a prompt and where it is a refusal.
-- The `ok` line `doctor` prints for a hook names the options that are on (`--builtin-tools`, `--infra-rules`), and
+- The `ok` line `doctor` prints for a hook names `--builtin-tools` and whether `--no-infra-rules` is set, and
   `intentshield-mcp-verify --config` given a client's MCP file says which file it takes ([guide](docs/guide.md#doctor)).
 - `wrap`, `scan` and `doctor` give a malformed MCP entry the same reason, `wrap` exits 1 for it, and `doctor` names a server that
   `wrap` would skip with the reason ([guide](docs/guide.md#doctor)).
@@ -202,8 +243,12 @@ Verdicts that are weaker than 0.4.6:
 
 ### Security
 
-Upgrade for these three.
+Upgrade for these.
 
+- A tool that changed while the proxy or gateway was not running is now noticed. What it first served is kept in
+  `<database name>.pins.json`, and a changed description, schema or annotation is blocked until
+  `intentshield scan --accept`. This also holds back a server upgrade that rewords a tool.
+- The description rule for sending data out also reads "copied", "copies" and "be sent".
 - The `/control` routes answer 421 and the web API 400 to a Host header that is not a loopback name with an optional numeric
   port (`localhost.` and `[::1]` count). A Host header that is no host name (`[::1].evil.example`) is refused like any other wrong
   Host on every supported Starlette; the oldest ones answered 500 ([gateway](docs/gateway.md#production-settings)).
@@ -233,7 +278,7 @@ Upgrade for these three.
 - Env and header redaction no longer changes image data or MIME types, and a JSON text result stays valid JSON.
 - `rm -rf "$DIR"` asked "if the variable is empty this is the root directory", which is false: empty, it deletes nothing. The
   reason now says the path is whatever the variable holds, and `rm -rf ~/$DIR` says the home directory, not the root.
-- An `--infra-rules` reason quoted `DROP TABLE ""` for `DROP TABLE "Users"`: names in double quotes or backticks are shown
+- An infrastructure-rule reason quoted `DROP TABLE ""` for `DROP TABLE "Users"`: names in double quotes or backticks are shown
   again; string values stay empty, because one may be a secret.
 
 ### Internal
@@ -246,6 +291,14 @@ Upgrade for these three.
 - CI runs the release-notes script on every push, no checkout keeps the token in the clone, and a test keeps the uv version the
   same everywhere ([releasing](CONTRIBUTING.md#releasing)).
 - Tests no longer undo the isolation fixture part way through (`monkeypatch.undo()`), and one closes the database it opened.
+
+### Study and benchmarks
+
+- The replay of reported incidents now uses the publicly quoted GitHub issue text. Of three reported incidents the default
+  guard detects one, misses the GitHub injection, and cannot see the Postmark backdoor, which is inside the server.
+- Several published figures were corrected, among them the MCPTox replay (benign false block 3.6%), and the limits of the
+  MCP Security Bench task scores and of the judge-only rows are now stated ([benchmarks](docs/benchmarks.md)).
+- Private file names in the committed live-check answers are redacted.
 
 ## 0.4.6 - 2026-11-19
 

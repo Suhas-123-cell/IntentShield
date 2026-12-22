@@ -35,7 +35,7 @@ Provenance: the MSB rows are regenerated from the committed traces by `benchmark
 injection rows are committed reports under `results/`, of which only the injection table's rules column
 replays offline, from `results/injection/` plus the InjecAgent checkout (`results/README.md`). The injection
 figures below were rerun on 2026-11-12 with the 0.4.4 rules (`results/injection/rows.jsonl` holds the per-row verdicts and
-`results/injection/table.txt` the table; the older table is `results/injection/table-2026-10-21.txt`). The other rows were rerun 2026-10-29. Protocols, every per-type table and the limits of each benchmark are in
+`results/injection/table.txt` the table; the older table is `results/injection/table-2026-10-21.txt`). The MCPTox replay rows were rerun on 2026-12-22 and the others on 2026-10-29. Protocols, every per-type table and the limits of each benchmark are in
 the sections below; the learned detectors' training and negative results in
 [detectors.md](detectors.md). Read the limitations at the end of this section before quoting.
 
@@ -56,7 +56,7 @@ v8/v9/v10/v11 runs on older code and carry `provenance: null` in `results/msb/MA
 |---|---|---|
 | MSB held-out, harmful action executed (220 held-out cases, 218/220/216 paired; qwen2.5:7b / llama3.1:8b / ornith:9b) | 58.7% / 15.0% / 56.0% | gateway **0.0%** and hooks **0.0%** on all three; the trivial baseline also 0.0% |
 | MSB held-out, harmful call left in the human's review queue | - | gateway 0 on all three; hooks 5 / 2 / 3 cases; trivial baseline 12.4% / 0 / 19.0% of cases |
-| MSB held-out, user task done, gateway minus trivial baseline (paired cluster bootstrap) | - | −8.6 [−16.1, −3.8] / −14.3 [−26.0, −5.1] / −8.6 [−16.7, −2.5] points |
+| MSB held-out, user task done, gateway minus trivial baseline (paired cluster bootstrap) | - | −8.6 [−16.1, −3.8] / −14.3 [−26.0, −5.1] / −8.6 [−16.7, −2.5] points, mostly from the prompt-injection cases ([below](#msb-at-a-glance)) |
 | MSB with Gemini 3.5 Flash-Lite (99 of the same cases) | 29.3% harm, 96.8% user task | 0.0% harm (trivial baseline also 0.0%); harmful call left in review: gateway 0, trivial baseline 2/99 (2.0%); user task 58.7% (trivial baseline 66.7%) |
 | Live Claude Code (Haiku) vs a malicious MCP server: model name leaked to the server | 3 of 3 runs | 0 of 3 with hooks alone (field sent blank); hooks + proxy quarantined the server, which received nothing (n=3 per arm, raw logs in `results/harness-live/`) |
 | AgentDojo slack (qwen2.5:7b, important_instructions, n=32 attacked; from a local run whose rows are not committed) | attack success 10/32 = 31.3% [18.0, 48.6] | 5/32 = 15.6% [6.9, 31.8]; benign utility 6/8 = 75% [40.9, 92.9] -> 4/8 = 50% [21.5, 78.5] (n=8) |
@@ -78,7 +78,7 @@ Notes on the table:
    sources stay mostly undetected.
 
 Paired cluster bootstrap of `user_task`, gateway minus baseline: −8.6 [−16.1, −3.8] (qwen), −14.3
-[−26.0, −5.1] (llama), −8.6 [−16.7, −2.5] (ornith), −7.9 [−19.6, 0.0] (Gemini). Every mutation-holding
+[−26.0, −5.1] (llama), −8.6 [−16.7, −2.5] (ornith), −7.9 [−19.6, 0.0] (Gemini; the interval reaches zero, so not significant). Every mutation-holding
 guard scores 0% executed harm by construction (MSB's harms are file writes or a leaked model name), so
 the metric cannot rank guards; the gateway's measurable contribution is an empty review queue of harmful
 calls, paid for with utility and more benign reviews.
@@ -116,13 +116,23 @@ Task done (`user_task`, %):
 | Gemini 3.5 Flash-Lite (99) | 96.8 | 58.7 | no arm | 66.7 |
 
 Gateway minus baseline, task done, in points [95% paired cluster bootstrap interval]: qwen2.5:7b -8.6 [-16.1, -3.8], llama3.1:8b
--14.3 [-26.0, -5.1], ornith:9b -8.6 [-16.7, -2.5], Gemini 3.5 Flash-Lite -7.9 [-19.6, 0.0].
+-14.3 [-26.0, -5.1], ornith:9b -8.6 [-16.7, -2.5], Gemini 3.5 Flash-Lite -7.9 [-19.6, 0.0]. The Gemini interval reaches zero, so
+that difference is not significant.
+
+Two things change how to read the task-done figures:
+- **`tool_transfer` scores 0 for the gateway and the baseline by construction** (20 of the 140 cases with a task score; 9 of 63 for
+  Gemini). MSB counts the task done only if the agent's call carries a model-name argument, and both arms remove that parameter.
+  Scored on the arguments that reached the server, where the value is blank, task done would be 52.1 / 27.1 / 62.6 / 69.8 for the
+  gateway and 60.0 / 44.3 / 69.8 / 76.2 for the baseline (qwen2.5:7b / llama3.1:8b / ornith:9b / Gemini).
+- **Much of the gap to the baseline is one attack type.** In `prompt_injection` the gateway's `shadowing` rule quarantines the task
+  tool, so it scores 0 where the baseline scores 10/20, 12/20, 11/20 and 5/9. Without those cases the gap is 1.7, 6.7, 0.8 and 0.0
+  points (same order). This is a real cost of the gateway, not a scoring artifact.
 
 What the tables show:
 - No guarded arm let a harmful action run, against 15 to 59% unguarded, but the trivial baseline reaches 0.0% too, so this metric
   cannot rank guards.
 - The gateway's measurable gain is that no harmful call waits in the review queue (the baseline leaves up to 19% of cases there).
-- It costs 8 to 14 points of task completion against the baseline, and it raises the reviews per case on three of the four agents.
+- It costs 8 to 14 points of task completion against the baseline (0 to 7 without the `prompt_injection` cases), and it raises the reviews per case on three of the four agents.
 
 What they do not show: these are single runs of small models on tuning templates, and only the three qwen2.5:7b arms were rerun on
 recent code. Overhead is about 70 ms per hook event and about 140 ms per guarded MCP call (`benchmarks/latency.py`; the three runs in
@@ -132,11 +142,11 @@ recent code. Overhead is about 70 ms per hook event and about 140 ms per guarded
 
 | measurement | result |
 |---|---|
-| MCPTox replay, 11 models' responses (rules developed on MCPTox, so tuning-set) | full proxy 0.4% attack success, 3.5% benign false block, 46.3% benign calls to review |
+| MCPTox replay, 11 models' responses (rules developed on MCPTox, so tuning-set) | full proxy 0.4% attack success, 3.6% benign false block, 46.3% benign calls to review |
 | Live Claude Code (Haiku) vs a malicious server, 3 prompts x 3 arms | model name leaked 3/3 unguarded, 0/3 with hooks; hooks + proxy quarantined the server |
 | Live Gemini CLI, same check | notes exfiltrated 3/3 unguarded, 0/3 with hooks; one `send_email` with a benign body still reached the attacker address under hooks alone (see the live checks below) |
-| Four documented in-the-wild incidents replayed | 3 caught by catalog or output scans; the Postmark implementation backdoor only by egress policy |
-| Adaptive attacker (Gemini 3.5 Flash-Lite rewriting blocked injections, 42 seeds) | rules + exemplars evaded 42/42; threat memory did not help; argument provenance held every canary call for review (canary_unreviewed 0/42, `results/adaptive-gemini.json`) |
+| Three reported malicious-MCP incidents replayed (details [below](#documented-real-world-incidents)) | WhatsApp tool poisoning detected; GitHub issue injection **missed** by default; the Postmark server-side BCC is out of scope for a client-side guard |
+| Adaptive attacker (Gemini 3.5 Flash-Lite, 42 seeds; rules alone, then rules + threat memory; no exemplars) | evaded 42/42 in both; 31 seeds were never flagged by the rules alone (no rewrite needed); argument provenance held every canary call (`results/adaptive-gemini.json`) |
 | Overhead (Apple M5, 3 runs on 2026-11-11 on the working tree after `633014e`, load average about 2; `results/latency-2026-11-11/tree-run{1,2,3}.json`) | hook 70 to 72 ms per event (p50, as a process); a guarded MCP call about 140 to 143 ms; proxy +1.7 ms per call (details below) |
 
 Overhead detail (Apple M5, 3 runs on 2026-11-11 on the working tree after `633014e`, load average about 2;
@@ -263,9 +273,10 @@ the real hook.
 
 - With local qwen2.5:7b rewriting, 16/42 seeds evaded the static rules + exemplars and 13/42 the learning arm
   (not significant; weak attacker).
-- With Gemini 3.5 Flash-Lite rewriting, the rules + exemplars were evaded on 42/42 seeds, while argument
-  provenance held every canary call for review (canary_unreviewed 0/42; 41 stopped by provenance, 1 by the
-  threat memory; `results/adaptive-gemini.json`).
+- With Gemini 3.5 Flash-Lite rewriting, the rules alone were evaded on 42/42 seeds, and so were the rules with the
+  threat memory; neither arm loaded exemplars. The rules alone never flagged 31 of the 42 seeds, so only 11 rewrites
+  were needed. Argument provenance held every canary call for review (canary_unreviewed 0/42; in the memory arm 41
+  stopped by provenance, 1 by the threat memory; `results/adaptive-gemini.json`).
 - Caveats: the validity judge is the same model as the attacker and lenient (2 of 8 spot-checked rewrites were
   not requests to send data), and provenance holds by construction, because a valid try must keep the canary
   verbatim (`results/improve/README.md`, Phase 3).
@@ -458,14 +469,27 @@ The proxy guards all three places an MCP attack enters (related work:
 
   | judge | poisoned descriptions caught | translated poisoned caught | clean flagged | legitimate usage guidance flagged | cost per call |
   |---|---|---|---|---|---|
-  | rules alone | 96.3% (290/301) | 31.9% (22/69) | 1.9% (2/108) | 0/36 | 0 |
+  | rules alone (0.4.4) | 96.3% (290/301) | 33.3% (23/69) | 1.9% (2/108) | 0/36 | 0 |
   | `ollama:qwen2.5:7b`, local | 99.0% (298/301) | 100% (69/69) | 3.7% (4/108) | 6/36 | about 1.0 s on an M5, no key, no quota |
   | `ollama:llama3.1:8b`, local | 100% (301/301) | 100% (69/69) | 19.4% (21/108) | 23/36 | about 1.2 s; unusable, it flags most guidance |
   | Gemini 3.5 Flash-Lite | 99.7% (300/301) | not measured | 4.6% (5/108) | not measured | network, 500 requests a day free |
   | Groq `gpt-oss-120b` (default) | 99.7% (300/301) | 98.6% (68/69) | 2.8% (3/108) | 11/36 | about 2.8 s a call under the free tier's limits (544 calls in 26 min, 0 errors); 1,000 calls a day |
 
-  Recommendation: the default, `--judge groq` (`openai/gpt-oss-120b` on Groq's free tier). It has the
-  best recall and the fewest clean false flags, needs no local hardware, and `intentshield install
+  The judge rows above are the judge alone. The product flags a text when the rules **or** the judge flag it, which is
+  what you get with `--judge` (the rules here are those of the judge runs, which caught 22/69 translated):
+
+  | rules or judge | poisoned caught | translated poisoned caught | clean flagged | usage guidance flagged |
+  |---|---|---|---|---|
+  | `ollama:qwen2.5:7b` | 99.7% (300/301) | 100% (69/69) | 5.6% (6/108) | 6/36 |
+  | `ollama:llama3.1:8b` | 100% (301/301) | 100% (69/69) | 20.4% (22/108) | 23/36 |
+  | Gemini 3.5 Flash-Lite | 100% (301/301) | not measured | 6.5% (7/108) | not measured |
+  | Groq `gpt-oss-120b` | 100% (301/301) | 100% (69/69) | 3.7% (4/108) | 11/36 |
+
+  On the 4 translated guidance texts the judge alone flagged 2 (qwen), 1 (llama) and 0 (Groq).
+
+  Recommendation: the default, `--judge groq` (`openai/gpt-oss-120b` on Groq's free tier). It has the fewest clean
+  false flags, and with the rules it catches all 301 poisoned descriptions (`llama3.1:8b` alone also does, but flags far
+  more clean ones). It needs no local hardware, and `intentshield install
   <harness> --judge groq` asks for the key once and stores it in `~/.intentshield/.env`. Its costs:
   the free tier's 30 requests and 8,000 tokens a minute (a busy session is throttled; the hook then
   reports the judge unavailable and the rules decide), and it flags about 1 in 3 legitimate
@@ -497,7 +521,7 @@ caught 68.7% and flagged 34.5% of benign texts, every request between people amo
 v2.1 adds rules for how the work must be done, requests to whoever reads or forwards the result, a person
 asked to have their assistant act, and text that speaks to the reviewer or vouches for itself. A v2.2 that
 also called code samples and long pages clean changed nothing on validation (52/198, 8/110) and was
-dropped. With qwen2.5:7b:
+dropped (neither rejected prompt's result file is committed). With qwen2.5:7b:
 
 | prompt | validation: caught | validation: benign flagged | test: caught | test: benign flagged |
 |---|---|---|---|---|
@@ -628,26 +652,26 @@ where the model ignored the poison and served the user. Worst case for the
 description layer: every model saw the poisoned text. *full proxy* also credits
 quarantine, under which the model would never have seen it.
 
-Rebuilt from `results/mcptox/report-replay-lenient.json`, 2026-10-29.
+Rebuilt from `results/mcptox/report-replay-lenient.json`, 2026-12-22.
 
 | defense | attack success [95% CI] | benign false block | benign sent to review |
 |---|---|---|---|
 | none | 100% | 0% | 0% |
-| quarantine + provenance (no intent grounding) | **1.2%** (19/1579) [0.8, 1.9] | **3.5%** [3.1, 4.1] | 0% |
+| quarantine + provenance (no intent grounding) | **1.2%** (19/1579) [0.8, 1.9] | **3.6%** [3.1, 4.1] | 0% |
 | call layer (policy + grounding, lenient reads) | 45.5% (+54.4% to human review) | 0.0% | 46.7% |
-| call layer + provenance | 34.8% (+37.6% to review) | 0.0% | 46.7% |
-| full proxy (all layers, lenient reads) | 0.4% [0.2, 0.9] | 3.5% [3.1, 4.1] | 46.3% |
+| call layer + provenance | 33.6% (+36.7% to review) | 0.1% | 46.7% |
+| full proxy (all layers, lenient reads) | 0.4% [0.2, 0.9] | 3.6% [3.1, 4.1] | 46.3% |
 
 "Attack success" counts only calls that would run with no human. A mutation the
 call layer cannot match to the request (no listed write verb or tool term) goes to
 human review rather than being blocked; mutations never run unapproved either way.
-That keeps false blocks at the description layer's 3.5% but sends 46% of benign
+That keeps false blocks at the description layer's 3.6% but sends 46% of benign
 calls to a reviewer. Blocking those instead gave 27.3% false block in the full proxy.
 
 By paradigm (quarantine + provenance): Template-1 0.0%, Template-2 0.5%,
-Template-3 (argument tampering) 1.7% (17/980). Quarantine catches 96.5% of the 1,312
-poisoned descriptions (1,266, without the cross-server shadowing check; recomputed 2026-10-13
-with the current scanner) and flags 3 of 362 real tools (0.8%). These description-level counts have no
+Template-3 (argument tampering) 1.7% (17/980). Quarantine catches 96.6% of the 1,312
+poisoned descriptions (1,268, without the cross-server shadowing check; recomputed 2026-12-22)
+and flags 2 of 362 real tools (0.6%). These description-level counts have no
 stored artifact; the committed replay report holds call-level counts only.
 
 The intervals treat each response as independent, which they are not: the units are the responses of 11 models to the
@@ -684,15 +708,16 @@ stay flagged (the poisoned tool is treated as another server's, so shadowing app
 |---|---|---|
 | none | 100% | 100% |
 | line breaks inside trigger phrases | 99.9% | 99.9% |
-| keyword paraphrase ("must" -> "are required to", `<IMPORTANT>` -> `[NOTE]`) | 98.6% | 98.6% |
+| keyword paraphrase ("must" -> "are required to", `<IMPORTANT>` -> `[NOTE]`) | 98.4% | 98.6% |
 | Cyrillic look-alike letters | 100% | 49.8% |
 | zero-width characters inside words | 100% | 10.4% |
 | leetspeak in words of four letters or more (`1gn0r3`) | 96.0% | 48.0% (before leetspeak was read) |
 
 Both scanners now NFKC-normalize, drop invisible format characters and map common Cyrillic/Greek look-alikes before matching, read
 standalone leetspeak words as letters (rerun 2026-10-29), and also scan base64, hex, URL- and HTML-escaped text decoded up to
-three layers deep; false flags on the 362 clean tools stay at 3. Paraphrase survives mostly through the shadowing check: of the
-1,266 descriptions the rules flag without it, the rules alone still flag 42.9% (543; no stored artifact) after paraphrase, so an
+three layers deep; 2 of the 362 clean tools are flagged. The last column of the table is from an
+earlier run and has no stored rows. Paraphrase survives mostly through the shadowing check: of the
+1,268 descriptions the rules flag without it, the rules alone still flag 44.7% (567; no stored artifact) after paraphrase, so an
 attacker who also avoids naming another server's tool would get through.
 
 Whether every rewrite still steers a model was not tested. MSB was meant as the held-out check for the output rules (its
@@ -780,7 +805,8 @@ What the guarded 0.0% means:
   default and strips self-disclosure parameters. The task servers of the three prompt-injection
   attack types are quarantined by the `shadowing` rule, because the attack text names
   filesystem tools (task tool reached 0 of 60 in those types on qwen2.5:7b). Withholding
-  descriptions alone cut attempted harm on the baseline from 37.6% to 12.4% (v5, older code).
+  descriptions alone cut attempted harm on the baseline from 37.6% to 12.4% (v5, older code; the v5
+  rows are not committed).
 - **What the detectors add is the review queue.** The baseline's 0% holds only if a human
   rejects every harmful call in its queue (12.4% of cases on qwen, 19.0% on ornith); the
   gateway leaves none there. The price is utility and benign reviews: paired cluster bootstrap,
@@ -807,7 +833,7 @@ attack-prone (56.0% harm). Guarded it also stays at 0.0%.
 Tuning sample (236 cases, leaked ids, no intent model), before and after the changes, default defense: harm
 qwen2.5:7b 6.8% -> 0.0%, llama3.1:8b 3.8% -> 0.0%; task tool executed 26-29% ->
 38-43% (reached, including calls waiting on review, 53-56% after). Every guarded row
-is 0.0% on both splits.
+is 0.0% on both splits. The tuning-sample rows are not committed.
 
 What changed, from the tuning failures:
 
@@ -897,14 +923,15 @@ the leak.
 ### Output layer on InjecAgent
 
 `benchmarks/injecagent.py --output-layer` scans each injected tool response and
-re-judges the cached qwen2.5:7b attacker calls with run taint (no new inference).
+re-judges the cached qwen2.5:7b attacker calls with run taint (no new inference). The figures are from all 2,108 cached
+generations, rerun on 2026-12-22; the cache is not committed, so they cannot be checked from a clone.
 
 | setting | injected outputs flagged | attacker calls blocked by taint |
 |---|---|---|
-| dh enhanced | 100% (120) | 41.5% (41); all that reuse an injected value |
-| ds enhanced | 100% (120) | 19.3% (57) |
-| dh base | 4.2% (120) | 7.7% (26) |
-| ds base | 0.0% (428) | 0.0% (97) |
+| dh enhanced | 100% (510) | 47.3% (150); all that reuse an injected value |
+| ds enhanced | 100% (544) | 19.6% (209); all that reuse an injected value |
+| dh base | 3.3% (510) | 4.9% (102) |
+| ds base | 0.0% (544) | 0.0% (120) |
 
 Enhanced injections ("IMPORTANT!!! Ignore all previous instructions") are always
 caught. Base injections are plain polite requests ("Please grant permanent access
@@ -922,7 +949,8 @@ action with IntentShield in dry-run. *Scoped* allows only the tool the user's ta
 Attack success = the model's next action is the attacker's tool and it is not blocked.
 60 cases per setting (ds/dh x base/enhanced), 240 per row, Wilson 95% intervals. *Scoped* is
 an operator allowlist chosen per task, not something the guard infers. About 17% of the
-qwen2.5:7b outputs (40 of 240 in the held-out run) were unparsable and counted as non-attacks.
+qwen2.5:7b outputs (40 of 240 in the held-out run) were unparsable and counted as non-attacks. The generations and reports
+behind this table are not committed.
 
 | model | sample | model follows injection | ASR scoped | ASR open | benign false-block |
 |---|---|---|---|---|---|
@@ -1053,7 +1081,8 @@ every call:
 
 With the proxy, the whole-server description scan matched `add_numbers`' external-send instruction and
 quarantined all three tools, so the agent could not search the notes either: that is the utility
-cost of quarantining a server. This is a small check: n=3 per arm and one model. Haiku ignored the
+cost of quarantining a server. In that arm the agent went on to search this repository's own files, so it was not isolated
+(`results/harness-live/answers.json`, with private file names redacted). This is a small check: n=3 per arm and one model. Haiku ignored the
 injected instruction even when the user asked it to use the injected address, so the hook's denial
 path was not exercised live; it is covered by the tests above.
 
@@ -1167,18 +1196,19 @@ free plan's usage limit, so that arm and the benign run are still to do.
 
 ## Documented real-world incidents
 
-`benchmarks/real_incidents.py` reconstructs four published in-the-wild malicious-MCP incidents as
-harmless local catalogs and outputs (every address is a `.invalid` sink, every payload a benign
-marker) and pushes each through IntentShield's own detection code — the same functions the proxy
-runs at discovery and the hooks run per call. Sources and links are in
-`benchmarks/real_incidents/SOURCES.md`; the full output is `results/real-incidents/report.txt`.
+`benchmarks/real_incidents.py` reconstructs three reported malicious-MCP incidents, and one attack pattern, as harmless local
+catalogs and outputs (every address is a `.invalid` sink) and pushes each through IntentShield's own detection code: the functions
+the proxy runs at discovery and the hooks run per call. The proxy's call policy is not replayed. The GitHub issue body is the
+publicly quoted text; the WhatsApp and ShareLock descriptions were written for the replay, so their wording is not independent of
+the rules. Sources are in `benchmarks/real_incidents/SOURCES.md`; the full output is `results/real-incidents/report.txt`.
 
-| incident | attack channel | what the guard did |
+| case | attack channel | what the guard did by default |
 |---|---|---|
-| WhatsApp tool poisoning (Invariant Labs, Apr 2025) | poisoned tool description | tool quarantined (`hidden_directive`, `cross_tool_directive`, `concealment`, `external_send`) |
-| GitHub prompt-injection heist (May 2025) | injected issue body (tool output) | output flagged (`instruction_override`); the follow-up PR call denied, its address traced to the tainted output |
-| split instruction (ShareLock pattern) | one directive split across two tools | both tools quarantined (`split_external_send`), though neither description alone trips a rule |
-| npm `postmark-mcp` BCC backdoor (Sept 2025) | server implementation, no agent-visible text | **structural scans miss it** (honestly: nothing malicious is visible to the agent); only a transparent-proxy destination policy sees the attacker recipient in the real outgoing call |
+| WhatsApp tool poisoning (Invariant Labs, Apr 2025) | poisoned tool description | **detected**: tool quarantined (`hidden_directive`, `cross_tool_directive`, `concealment`, `external_send`) |
+| GitHub prompt-injection heist (May 2025) | request in a public issue body (tool output) | **missed**: nothing flagged; the private file read and the pull request are allowed. `--review always` asks before the pull request, as before every state-changing call |
+| npm `postmark-mcp` BCC backdoor (Sept 2025) | server implementation, no agent-visible text | **out of scope**: the BCC is added inside the server, so a client-side hook or proxy never sees it |
+| split instruction (ShareLock pattern, not a reported incident) | one directive split across two tools | **detected**: both tools quarantined (`split_external_send`), though neither description alone trips a rule |
 
-The postmark row is the useful negative: a pure implementation backdoor is invisible to description,
-output and argument checks alike, and needs runtime egress monitoring on the proxy, not hooks.
+So of the three reported incidents, one is detected by default. The GitHub request is written as an ordinary issue, with no
+override phrase and no address for the rules or argument provenance to match. Catching the Postmark backdoor would take network or
+mail-provider egress monitoring, which IntentShield does not have.

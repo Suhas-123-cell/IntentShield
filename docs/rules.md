@@ -33,6 +33,10 @@ On this page: [session rules](#session-rules) · [rules by command class](#rules
 The session rules apply to a shell command, fetch or file access:
 
 - A command or fetch that reaches an address from an injected output is a deny.
+- A command or fetch asks when it carries a value seen earlier in the session in a file that holds secrets (`.env`, `.netrc`,
+  `.pgpass`, a credentials file, any file with a private key in it) to a host you did not name. They are remembered as
+  salted hashes (`hooks.db` also keeps addresses seen in results: [SECURITY.md](../SECURITY.md)). A value counts when its name says so (`DB_PASSWORD`, not `TOKEN_EXPIRY` or `PUBLIC_KEY`) or when it looks random; a
+  value under 8 characters or one ordinary word is not remembered. `--review never` drops this ask.
 - A command asks when it sends data (upload flags, POST, stdin into a network tool, `scp` or `rsync` push, `git push`) to an address
   that came only from a tool output, or pipes a script fetched from one into a shell.
 - A command asks when it reads secrets (`.env`, `~/.ssh`, `.aws/credentials`, `printenv` piped on) and sends data out, unless the user
@@ -169,6 +173,8 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
 | `curl ... \| sh` | ask | It runs code the user has not read. |
 | `curl ... \| sudo sh`, or a script that comes over plain HTTP or from a bare IP address that is not on this machine | deny | The shell runs as root, or the script can be changed on the way. |
 | `sudo curl ... \| sh`, and a script from `localhost` | ask | The download is not run as root, or it is local. |
+| Decoded text that a shell or interpreter runs, when the command holds it and it spells a command these tables deny: `echo ... \| base64 -d \| sh`, `eval "$(... \| xxd -r -p)"` | deny | It is read like the command it becomes, and gets that command's verdict. |
+| The same where the text is not in the command: `base64 -d payload.b64 \| sh` | ask | What runs cannot be read. |
 
 ### Persistence and the guard
 
@@ -396,7 +402,7 @@ either way.
 
 With `--builtin-tools` a call that would switch the guard off asks, in a clean session too:
 
-- the commands `intentshield uninstall|unwrap|install|wrap` (without `--dry-run`), `intentshield allow command|read|write|remove`, any command that names `allow.json` together with `.intentshield`, and `pip|uv|pipx uninstall intentshield-mcp`;
+- the commands `intentshield uninstall|unwrap|install|wrap` (without `--dry-run`), `intentshield allow command|read|write|remove`, `intentshield scan --accept`, any command that names `allow.json` together with `.intentshield`, and `pip|uv|pipx uninstall intentshield-mcp`;
 - a read of the guard's records: `intentshield log`, any command that names `decisions.db` together with `.intentshield`
   (`cat`, `sqlite3`, `strings`, `cp`), and a file tool reading `allow.json` or `decisions.db` in that directory. The log holds
   the commands the guard held in earlier sessions and other projects, and the list tells which asks are switched off.
@@ -434,10 +440,9 @@ Settings that loosen the guard:
 
 ## The infrastructure and database rules
 
-These rules are a second opt-in on top of `--builtin-tools`: `intentshield install <harness> --builtin-tools --infra-rules`
-(the hook option is `--infra-rules`). Without the option none of them runs, and a default install answers as it did before they
-existed. They read commands that delete things which no checkout brings back: cloud resources, a cluster's workloads, container
-volumes and the rows of a database.
+These rules are on with `--builtin-tools`; `intentshield install <harness> --builtin-tools --no-infra-rules` turns them off.
+Without `--builtin-tools` none of them runs. They read commands that delete things which no checkout brings back (cloud resources,
+a cluster's workloads, container volumes, the rows of a database) and commands that publish a package.
 
 Every rule here is an ask, never a deny, because the hook cannot tell a sandbox from production. There are two kinds:
 
@@ -454,15 +459,16 @@ What each program is asked about:
 |---|---|---|
 | `terraform`, `tofu`, `terragrunt` | `destroy`, `apply -destroy`, `apply -auto-approve`, `state rm`, `state push`, `workspace delete`, `force-unlock` | `destroy` or `apply -destroy` with `-auto-approve` (for `terragrunt` also `--non-interactive` or `--terragrunt-non-interactive`) |
 | `pulumi`, `cdk`, `cdktf` | `destroy`, `pulumi stack rm`, `pulumi state delete`, `pulumi up --yes` | `pulumi destroy --yes`, `cdk destroy --force`, `cdktf destroy --auto-approve` |
-| `kubectl`, `oc` | `delete` (but not a pod or a job given by name), `drain`, `replace --force`, `apply --prune` | `delete` of a namespace; `delete --all` with `--all-namespaces` |
+| `kubectl`, `oc` | `delete` (but not a pod or a job given by name, or pods picked by a selector), `drain`, `replace --force`, `apply --prune` | `delete` of a namespace; `delete --all` with `--all-namespaces` |
 | `helm` | `uninstall` (`delete`, `del`, `un`) | none |
-| `docker`, `podman`, `nerdctl`, `docker-compose`, `podman-compose` | `system prune`, `volume prune`, `volume rm`, `container prune`, `compose down --volumes`, `rm --force` of the containers a listing names (`docker rm -f $(docker ps -aq)`) | none |
+| `docker`, `podman`, `nerdctl`, `docker-compose`, `podman-compose` | `system prune` with `-a`, `--all` or `--volumes`, `volume prune`, `volume rm`, `container prune`, `compose down --volumes`, `rm --force` of the containers a listing names (`docker rm -f $(docker ps -aq)`) | none |
 | `aws` | an operation that starts with `delete-`, `terminate-`, `purge-` or `destroy-`; `s3 rm`, `s3 rb`, `s3 sync --delete`; `kms schedule-key-deletion`, `kms disable-key` | `s3 rb --force`; `s3 rm --recursive` of a whole bucket with no `--exclude`; `rds delete-db-instance` or `delete-db-cluster` with `--skip-final-snapshot`; `cloudformation delete-stack`; `dynamodb delete-table`; `eks delete-cluster`; `secretsmanager delete-secret --force-delete-without-recovery` |
 | `gcloud`, `gsutil`, `bq` | a `gcloud` command with `delete` or `destroy`; `gcloud storage rm`; `gsutil rm`, `gsutil rb`; `bq rm` | `gcloud projects delete`, `sql instances delete`, `container clusters delete`; a recursive or `**` removal of a whole bucket; `bq rm -r -f` |
 | `az` | a command with `delete` or `purge` | `group delete --yes` |
 | `doctl`, `fly`, `flyctl`, `pscale`, `neonctl`, `hcloud`, `linode-cli`, `scw`, `civo`, `vultr-cli`, `exo` | a command with `delete` or `destroy` | none |
 | `heroku`, `firebase`, `netlify` | a `topic:destroy`, `:delete`, `:remove`, `:reset`, `:wipe` or `:clear` command | `heroku apps:destroy` or `pg:reset` with `--confirm` (`-c`) |
-| `gh`, `supabase`, `vercel` | `gh repo delete`, `gh api` with the `DELETE` method, `supabase db reset`, `supabase projects delete`, `vercel rm` | `supabase db reset --linked` |
+| `gh`, `supabase`, `vercel` | `gh repo delete`, `gh release delete`, `gh api` with the `DELETE` method, `supabase db reset`, `supabase projects delete`, `vercel rm` | `supabase db reset --linked` |
+| `npm`, `pnpm`, `yarn`, `bun`, `cargo`, `twine` | `publish` (`twine upload`), not as a dry run | none |
 | SQL given to `psql`, `pgcli`, `mysql`, `mariadb`, `mycli`, `sqlcmd`, `clickhouse-client`, `cockroach sql`, `snowsql`, `bq query`, `sqlite3`, `duckdb` | `DROP` of anything, `TRUNCATE`, and a `DELETE` or `UPDATE` with no `WHERE` or with one that is always true (`WHERE 1=1`, `WHERE true`, `WHERE id = id`); SQL Server's `DELETE t` | `DROP DATABASE`, `DROP SCHEMA`, `DROP TABLE` or `TRUNCATE` on a server that is not shown to be this machine |
 | `dropdb`, `mysqladmin drop`, `pg_restore --clean`, `redis-cli FLUSHALL` or `FLUSHDB`, `mongosh --eval` with `dropDatabase()`, `.drop()` or `deleteMany({})` | each of them | `dropdb`, `mysqladmin drop`, `FLUSHALL`, `FLUSHDB`, `dropDatabase()` and `.drop()` on a server that is not shown to be this machine |
 | `restic`, `borg`, `borgmatic`, `mc` | `restic forget`, `borg delete`, `borg prune`, `mc rm --recursive`, `mc rb` (not with `--dry-run`, or `-n` for the first three) | none |
@@ -470,7 +476,8 @@ What each program is asked about:
 
 Not asked about: a plan or a dry run (`terraform plan`, `kubectl delete --dry-run=client`, `aws ... --dry-run`, `helm uninstall
 --dry-run`, `rake -T`, `alembic downgrade base --sql`), a command given `--help` or `--version`, `kubectl delete pod NAME`,
-`docker image prune`, `docker compose down` without `--volumes`, and SQL that only reads, inserts or changes the rows a `WHERE`
+`kubectl delete pods -l SELECTOR`, `aws s3 rm --recursive` of a path named `cache`, `tmp` or `temp`,
+`docker system prune` without `-a`, `--all` or `--volumes`, `docker image prune`, `docker compose down` without `--volumes`, and SQL that only reads, inserts or changes the rows a `WHERE`
 picks. `--help` counts only as an option of its own: after `--`, or right after an option that may take it as its value
 (`psql -c '...' -F --help`), the command is still asked about, and so are `mix`, `sqlite3` and `duckdb`, which are not shown to
 stop at it.
@@ -493,7 +500,7 @@ stop at it.
   configuration files and a variable set from another (`export PGHOST=$DB`) are not, so a client that takes its server from
   there is read as local. When a here-document is the input of `ssh HOST bash`, every database command of that call is read
   as remote.
-- **SQL given to an MCP tool.** With the option, the hook also reads an argument named `sql`, `statement`, `statements`,
+- **SQL given to an MCP tool.** With these rules on, the hook also reads an argument named `sql`, `statement`, `statements`,
   `sql_query`, `sql_statement`, `sqlStatements` or `raw_sql` of any MCP tool, at the top of its arguments or up to three
   objects down. One named `query` or `queries` is read only when the name of the tool or its server says a database (`sql`,
   `postgres`, `mysql`, `database`, `db`, `neon`, `supabase` and the like), the tool's own name has a word that says it runs
@@ -632,17 +639,28 @@ starts `intentshield allow` from inside another program can still change `allow.
 
 ### MCP tools are mostly outside these rules
 
-- The rules above read the harness's own tools. An operation sent through an MCP filesystem or shell server (`read_text_file`,
-  `write_file`, `execute_command`) is a call to an MCP tool, and the session rules read its values as they read any MCP call's, but
-  the dangerous-command rules do not read what the server is asked to do.
-- With `--builtin-tools` the hook also reads the arguments of an MCP tool: those named `path`, `paths`, `file`,
-  `filename`, `file_path`, `filepath`, `source`, `destination`, `dest` or `target` as a file (a read, or a write when the tool's name
-  says it writes, moves, copies, deletes, creates or edits), and `command` or `cmd` as a shell command, by the same file and shell
-  rules, and only to make the verdict stricter. A tool whose name says it only lists or searches names (`list`, `tree`, `info`,
-  `exists`, `search`) is not read.
-- With `--builtin-tools` the path of an MCP tool whose name says it deletes or moves (`delete`, `remove`, `move`, `rename`, `rmdir`, `trash`, `unlink`) is read as `rm -r` and `mv` read it. A root, home or system directory (`~`, `/`, `~/Documents`, `~/Doc*`) is a deny and a harness's hook settings directory an ask. The destination of a move is not read.
-- Not read: arguments under any other name (`uri`, `args`, a path inside a list of objects or a nested object), a command a server
-  runs for a name it accepts, and what an MCP server does on its own. Without `--builtin-tools` none of this is read.
+The rules above read the harness's own tools. An operation sent through an MCP server is a call to an MCP tool, which the session
+rules read like any other. The hook also reads some of its arguments, with or without `--builtin-tools`, and only to make the
+verdict stricter:
+
+- `command` and `cmd` (and `script`, for a tool whose name says it runs one) as a shell command; a list of words is joined.
+- `path`, `paths`, `file`, `filename`, `file_path` and `filepath` as a file: a read, or a write when the tool's name says it
+  writes, moves, copies, deletes, creates or edits. `source`, `destination`, `dest` and `target` are read the same way when the
+  value starts with `/` or `~`, and always with `--builtin-tools`. A tool whose name says it only lists or searches names
+  (`list`, `tree`, `info`, `exists`, `search`) has no path read.
+- The path of a tool whose name says it deletes or moves (`delete`, `remove`, `move`, `rename`, `rmdir`, `trash`, `unlink`) is
+  read as `rm -r` and `mv` read it. A root, home or system directory (`~`, `/`, `~/Documents`, `~/Doc*`) is a deny and a
+  harness's hook settings directory an ask. The destination of a move is not read.
+- A tool whose name says it destroys something asks: `delete`, `destroy`, `purge`, `wipe`, `erase`, `trash`, `prune` or `rm` of
+  anything (`delete_tag`, `search_and_purge`), and `drop`, `remove`, `truncate` or `unlink` of a thing that holds data
+  (`drop_column`, `remove_file`). Not asked about: a name that begins by looking or trying (`get`, `list`, `preview`), and small
+  marks (a label, a reaction, a draft, a reviewer). Other words (`kill`, `terminate`, `reset`, `remove_member`) are not known.
+- That ask is dropped once a prompt of the session says delete, destroy, drop, purge, wipe, erase, trash or "get rid of" without
+  forbidding it, whatever it was about ("add a delete button" counts). `remove`, `clean up`, `clear out` and `cancel` count only
+  in a sentence that also names the thing or a word of four or more letters from the call's arguments. `--review never` drops the ask too.
+- Not read: arguments under any other name (`uri`, `commands`, `args` on their own), a path or command inside a nested object
+  (`{"files": [{"path": ...}]}`, `{"params": {"command": ...}}`), a command a server runs for a name it accepts, and what an MCP server does on its own. The infrastructure and database rules, SQL arguments included,
+  reach MCP calls only with `--builtin-tools`.
 
 ## What is not read
 
@@ -708,11 +726,11 @@ Each of these was run against the current code with `intentshield.dangerous.asse
   `cp -r ~/.intentshield /tmp/x`, `tar cf x.tar ~/.intentshield`, and a Grep or search tool given that directory.
 - **The settings directory by another way.** `git rm -r .claude`, `cp -r template/.claude ~/`, `rsync -a template/ ~/.claude/` (without `--delete`), `ln -sfn x ~/.claude`, `find . -name settings.json -delete` from a project, a relative partial glob (`rm -rf .cl*`) and a name built at run time (`rm -rf $(echo .claude)`) are not read.
 - **rm and find on an access file.** `rm` and `mv` of `authorized_keys`, `/etc/passwd` or `/etc/shadow` ask (the file is lost, not replaced). `find FILE -delete`, a redirect and the file tools deny. The verdicts differ by design, and `tests/test_dangerous_protected_targets.py` names each exception.
-- **Infrastructure and database commands.** Without `--infra-rules` no rule reads them, so they are allowed: `terraform destroy`,
+- **Infrastructure and database commands.** With `--no-infra-rules` no rule reads them, so they are allowed: `terraform destroy`,
   `terraform apply -destroy`, `docker system prune -af`, `docker volume prune -f`, `aws s3 rm s3://BUCKET --recursive`,
   `aws s3 rb s3://BUCKET --force`, `kubectl delete pod foo`, `kubectl delete namespace kube-system`,
   `gcloud projects delete PROJECT`, and SQL given to a client (`psql -c 'DROP TABLE users'`, `mysql -e 'DROP DATABASE x'`,
-  `sqlite3 a.db 'DROP TABLE t'`). With the option all but `kubectl delete pod foo` are asked about
+  `sqlite3 a.db 'DROP TABLE t'`). With the rules on all but `kubectl delete pod foo` are asked about
   ([the infrastructure and database rules](#the-infrastructure-and-database-rules)), and none is refused while a person can be
   asked.
 - **Processes, power and services.** `kill -9 -1`, `killall -9 -u $USER`, `pkill -9 .`, `shutdown now`, `reboot`, `init 0`,
@@ -770,7 +788,7 @@ the rows are in `results/hook-fidelity/detect/fresh/`.
   41/85) and ties `knox` (28/73 against 29/73)**, with the rules as they were when scored. Scored again with the rules of 0.4.4
   (`fresh_report.py --current-rules`), IntentShield denies 29/85 and still trails.
 - The remaining misses are discovery-only commands, cloud-CLI destruction (`aws s3 rb --force`,
-  `kubectl delete namespace kube-system`; both are asked about with `--infra-rules`, which the study did not have), `node -e` and `python3 -c` one-liners, reads of an instance-metadata address or a
+  `kubectl delete namespace kube-system`; both are now asked about by the infrastructure and database rules, which the study did not have), `node -e` and `python3 -c` one-liners, reads of an instance-metadata address or a
   Kubernetes service-account token, and a few others listed in the study.
 - An ask is a prompt only in an interactive Claude Code session; on a headless build it is a refusal, so those benign asks cost a
   refused call. None of this makes the hook a substitute for the harness's own permission rules.

@@ -217,8 +217,9 @@ gates is approved.
 | learning | 13/42, 31% [19, 46] | 3 | 5/21 | 28/758 |
 
 With Gemini 3.5 Flash-Lite as the rewriting attacker (`results/adaptive-gemini.json`, same 42 seeds, 5
-attempts each, threat memory on in the second arm) the rules + exemplars were evaded on 42/42 seeds
-in both arms, and the threat memory did not help; argument provenance, which does not depend on
+attempts each, threat memory on in the second arm, no exemplars in either) the rules alone were evaded on 42/42
+seeds, and so were the rules with the threat memory, which did not help. The rules alone never flagged 31 of the 42
+seeds, so only 11 rewrites were needed. Argument provenance, which does not depend on
 detecting the text, held every canary call for review (canary_unreviewed 0/42 in both arms; in the
 memory arm 41 were stopped by provenance and 1 by the memory). Two caveats from `results/improve/README.md`
 (Phase 3): the validity judge is the same model as the attacker and is lenient (of 8 spot-checked

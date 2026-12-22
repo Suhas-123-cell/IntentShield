@@ -34,14 +34,15 @@ The one glossary for the project's documents; the README and the other pages lin
   would do in your own work.
 - **Allow list:** `~/.intentshield/allow.json`, which you edit with `intentshield allow`. A command or file named in it runs without
   the ask of a `--builtin-tools` rule. It never lets a refused call run, and the hooks read it only from a directory named `.intentshield`.
-- **Grave ask:** an ask of the `--infra-rules` rules for a command that wipes a whole store or environment (`terraform destroy -auto-approve`,
+- **Grave ask:** an ask of the infrastructure rules (on with `--builtin-tools`) for a command that wipes a whole store or environment (`terraform destroy -auto-approve`,
   `kubectl delete namespace`). The allow list does not relax it, and `--review never` refuses it instead of dropping it.
 - **State-changing call:** a tool call that writes, sends or deletes, as opposed to a read.
 - **Taint:** a session is tainted once a tool result in it tried to instruct the agent. Values that appeared
   only in such a result are then not trusted.
 - **Provenance:** where a value in a call (an address, URL, account or path) came from: the user's prompt or
   only a tool output.
-- **Rug pull:** an MCP server changes a tool's description after you accepted it.
+- **Rug pull:** an MCP server changes a tool's description after you accepted it. The proxy keeps what it first served and
+  blocks a later change until `intentshield scan --accept`.
 - **Verdict translation:** the step that turns the guard's reply into one the harness will enforce. An ask that nobody can answer becomes a
   deny with a reason, and a hook that fails or runs too long becomes a refusal.
 - **Fail-closed launcher:** the shell wrapper `install` writes around the hook. A hook that cannot start (exit 126 or 127) becomes a
@@ -75,7 +76,7 @@ when the model routes calls through `intentshield_call` and states the intent it
 
 | layer | wired by | sees | stops |
 |---|---|---|---|
-| **Hooks** | `intentshield install <harness>` | the user's prompt, every MCP call and result, MCP resource reads | injected instructions in arguments; values that came only from a tool output; credentials the user did not give |
+| **Hooks** | `intentshield install <harness>` | the user's prompt, every MCP call and result, MCP resource reads | injected instructions in arguments; values that came only from a tool output; credentials the user did not give; unrequested tools named as destroying; dangerous path and command arguments; secret-file values leaving |
 | **Built-in tools** (opt-in) | `intentshield install <harness> --builtin-tools` | shell commands, fetched pages, search results, file reads and writes | commands that send data to, or fetch from, an address a tool output named; secret reads; risky writes |
 | **Transparent proxy** (stdio only) | `intentshield wrap <mcp json>` | the server's descriptions, schemas, annotations and results | poisoned or changed descriptions, injected results, self-disclosure parameters |
 | **Gateway** | `intentshield-mcp --transport streamable-http` or `stdio` | the intent the model states, the guarded catalog, every call and result | any call outside the policy; mutations wait for a human |
@@ -120,7 +121,7 @@ read (an unknown event name, or a command, path or URL that is missing or not te
 Every rule, what is read and what is not, and the verdict of each command class are on one page: [rules.md](rules.md). In short, the
 session rules deny or ask about a command, fetch or file access that carries an address or a secret a tool output supplied, the text
 rules for dangerous commands run beside them, the stricter verdict wins, and a call that changes IntentShield's own protection always
-asks ([session rules](rules.md#session-rules), [the guard's own files](rules.md#the-guards-own-files)). The text rules also read the
+asks ([session rules](rules.md#session-rules), [the guard's own files](rules.md#the-guards-own-files)). With or without `--builtin-tools`, the text rules also read the
 path and command arguments of MCP tools; anything else an MCP filesystem or shell server is asked to do is not read
 ([rules.md](rules.md#mcp-tools-are-mostly-outside-these-rules)).
 
@@ -132,8 +133,8 @@ treats as a failure), which leaves it to Cursor's own approval (measured: an exp
 `intentshield-mcp --transparent`, set up by `intentshield wrap`, stdio servers only. It wraps each MCP server
 the client launches, so it needs no harness support.
 
-- Hides tools whose description matches poisoning rules or that changed after connect (rug pull; it fails
-  closed until restart).
+- Hides tools whose description matches poisoning rules or that changed during a session or since an earlier one
+  (rug pull). A restart does not accept a change; `intentshield scan --accept` does.
 - Removes self-disclosure parameters from schemas and scans schema text.
 - Flags injected results and error results.
 - Refuses tools the config prohibits or does not allow.

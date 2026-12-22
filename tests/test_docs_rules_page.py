@@ -188,7 +188,11 @@ CASES = [
 ]
 
 
-def _hook_verdict(tmp_path, monkeypatch, command: str) -> str:
+# Snippets the page lists as unread with --no-infra-rules. Each is also run with the rules on, where all but the pod ask.
+NO_INFRA = ("terraform", "docker system", "docker volume", "aws s3", "kubectl", "gcloud", "psql", "mysql", "sqlite3 a.db")
+
+
+def _hook_verdict(tmp_path, monkeypatch, command: str, infra_rules: bool = True) -> str:
     from intentshield.harness import HarnessGuard, handle
 
     home, project = tmp_path / "home", tmp_path / "proj"
@@ -196,7 +200,8 @@ def _hook_verdict(tmp_path, monkeypatch, command: str) -> str:
     project.mkdir(exist_ok=True)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("USERPROFILE", raising=False)
-    guard = HarnessGuard(tmp_path / "hooks.db", threats=tmp_path / "threats.db", builtin_tools=True)
+    guard = HarnessGuard(tmp_path / "hooks.db", threats=tmp_path / "threats.db", builtin_tools=True,
+                         infra_rules=infra_rules)
     try:
         reply = handle("claude", {"hook_event_name": "PreToolUse", "session_id": "docs-row", "cwd": str(project),
                                   "tool_name": "Bash", "tool_input": {"command": command}}, guard)
@@ -222,7 +227,11 @@ def test_an_example_of_the_page_gets_the_verdict_the_page_gives_it(tmp_path, mon
         assert _row_verdict(snippet) == verdict, f"the page gives {snippet!r} another verdict than the code"
     else:
         assert snippet in RULES, f"the page no longer says: {snippet!r}"
-    assert _hook_verdict(tmp_path, monkeypatch, command) == verdict, command
+    unread = verdict == "allow" and command.startswith(NO_INFRA)
+    assert _hook_verdict(tmp_path, monkeypatch, command, infra_rules=not unread) == verdict, command
+    if unread:
+        expected = "allow" if command == "kubectl delete pod foo" else "ask"
+        assert _hook_verdict(tmp_path, monkeypatch, command) == expected, command
 
 
 @pytest.mark.parametrize("home_spelling", ["real", "alias"])

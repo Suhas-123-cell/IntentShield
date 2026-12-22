@@ -49,10 +49,10 @@ harness: [layers.md](layers.md#what-each-layer-sees-and-stops).
 
 | step | what you get | words | minutes |
 |---|---|---|---|
-| the [README](../README.md) down to Results | what it does, how to install it, its threat model, what it stops and does not stop, what to expect day to day, where the documents are, what is stored locally | 2,075 | 8 |
+| the [README](../README.md) down to Results | what it does, how to install it, its threat model, what it stops and does not stop, what to expect day to day, where the documents are, what is stored locally | 2,015 | 8 |
 | [contribution.md](contribution.md) | what the work does and does not support as a research contribution | 1,784 | 7 |
 | [hook-fidelity-report.md](hook-fidelity-report.md) | the one study: method, version matrix, four findings, the guard comparison, limits | 3,102 | 12 |
-| all three | | 6,968 | 28 |
+| all three | | 6,901 | 28 |
 
 The first two steps alone take 15 minutes. The report's [appendix](hook-fidelity-report-appendix.md) holds the denominators, the
 per-build detail and the long caveats. Everything else is reference to look up a number or a protocol.
@@ -68,7 +68,7 @@ Where to go next, by what you want:
 
 - [layers.md](layers.md): what each placement of the guard (hooks, transparent proxy, gateway) sees and stops, what `install`, `wrap`, `scan` and the judge options do in full, and the upstream configuration.
 - [guide.md](guide.md): guarding Claude Code, Codex CLI, Cursor and Gemini CLI with hooks and the transparent proxy, what to do when the guard blocks something legitimate, wrapping a third-party hook, scanning the servers you use, the decision log and log-only mode, troubleshooting, and threat memory and packs.
-- [rules.md](rules.md): what the hook denies and asks about for shell, file and web tools (`--builtin-tools`), as tables by command class, the opt-in infrastructure and database rules, the allow list and the limits on what it reads.
+- [rules.md](rules.md): what the hook denies and asks about for shell, file and web tools (`--builtin-tools`), as tables by command class, the infrastructure and database rules, the allow list and the limits on what it reads.
 - [gateway.md](gateway.md): the gateway (an MCP server your agent calls through `intentshield_call`), the dashboard, the REST API, production settings and the Gemini proposal path.
 - [benchmarks.md](benchmarks.md): every benchmark protocol and table (MSB, MCPTox, InjecAgent, AgentDojo, judge, self-disclosure, live harness checks, replayed incidents) and the limits of each.
 - [detectors.md](detectors.md): the optional learned detectors, their training, evaluation, negative results, the adaptive attacker and how the operator teaches them.

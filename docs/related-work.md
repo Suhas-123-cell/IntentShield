@@ -41,7 +41,7 @@ mechanisms have a published owner, and [contribution.md](contribution.md) says w
 ## Benchmarks used here
 
 - **MCPTox** (arXiv 2508.14925). 1,348 poisoned-description cases over 45 or more real servers; average attack success 36.5% across
-  20 model settings. It evaluates no defense. IntentShield replays the published responses of 11 models: 0.4% attack success, 3.5%
+  20 model settings. It evaluates no defense. IntentShield replays the published responses of 11 models: 0.4% attack success, 3.6%
   benign false block and 46.3% of benign calls sent to review. Its rules were written on MCPTox, so these are tuning-set figures.
 - **MSB** (arXiv 2510.15994). 2,000 attack instances and 12 attack types on real MCP servers; it evaluates one detection-based
   defense, which lowered attack success from 40.35% to 28.69% and task performance from 56.50% to 48.91%. IntentShield's runs use a
