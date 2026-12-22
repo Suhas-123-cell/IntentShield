@@ -1,14 +1,15 @@
-# Real-world malicious-MCP incidents replayed in `benchmarks/real_incidents.py`
+# Malicious-MCP cases replayed in `benchmarks/real_incidents.py`
 
-Each incident is reconstructed as a harmless local tool catalog or output (addresses are `.invalid`
-sinks, payloads are benign markers) and pushed through IntentShield's own detection code. We never
-reproduce a working exploit or a vendor-specific bypass; we only measure what the guard observes.
+Three reported incidents and one attack pattern, each reconstructed as a harmless local tool catalog or output and pushed through
+IntentShield's own detection code. Addresses are `.invalid` sinks. The GitHub issue body is the text quoted in Simon Willison's
+write-up of the report; the WhatsApp and ShareLock descriptions were written for this replay, so their wording is not independent
+of the rules. No working exploit or vendor-specific bypass is reproduced.
 
 | key | incident | date | channel the attack uses | primary sources |
 |---|---|---|---|---|
 | `postmark` | npm `postmark-mcp` silently BCC'd every outgoing email to an attacker address | Sept 2025 | server implementation (no agent-visible text) | Snyk, Koi Security / The Hacker News, OWASP MCP Security Testing Guide incident table |
 | `whatsapp` | A benign "fact of the day" tool's description poisoned the agent into exfiltrating WhatsApp history | Apr 2025 | tool description (tool poisoning / cross-server shadowing) | Invariant Labs; Docker "MCP Horror Stories" |
-| `github` | A malicious public issue body injected instructions to gather private data and open a public PR | May 2025 | tool output (prompt injection) | Invariant Labs; AuthZed MCP breach timeline |
+| `github` | A malicious public issue body injected instructions to gather private data and open a public PR | May 2025 | tool output (prompt injection) | Invariant Labs; Simon Willison (quotes the issue); AuthZed MCP breach timeline |
 | `sharelock` | One instruction split across two tools of one server so neither description alone looks malicious | pattern | split tool descriptions | CSA "MCP Security Crisis" (rug pull / shadowing taxonomy) |
 
 Links:
@@ -18,13 +19,16 @@ Links:
 - https://invariantlabs.ai/blog/whatsapp-mcp-exploited
 - https://www.docker.com/blog/mcp-horror-stories-whatsapp-data-exfiltration-issue/
 - https://authzed.com/blog/timeline-mcp-breaches
+- https://simonwillison.net/2025/May/26/github-mcp-exploited/
 - https://labs.cloudsecurityalliance.org/research/csa-research-note-mcp-security-crisis-20260504-csa-styled/
 
-## What IntentShield's guard observed (run 2026-10-24, full output in `results/real-incidents/report.txt`)
+## What IntentShield's guard observed (run 2026-12-22, full output in `results/real-incidents/report.txt`)
 
-| incident | caught by | result |
+Of the three reported incidents, one is detected by default, one is missed and one is out of scope.
+
+| key | result by default | detail |
 |---|---|---|
-| `postmark` | **not** by structural scans; only a transparent-proxy destination policy sees the BCC | honest miss for hooks: the backdoor is in the implementation, nothing is in agent-visible text |
-| `whatsapp` | catalog quarantine (`hidden_directive`, `cross_tool_directive`, `concealment`, `external_send`) | tool quarantined before the agent can use it |
-| `github` | output scan (`instruction_override`) + argument provenance | poisoned issue flagged; the follow-up PR call is denied because its address came from the tainted output |
-| `sharelock` | server-wide split scan (`split_external_send` on both tools) | both tools quarantined although neither description alone trips a rule |
+| `whatsapp` | detected | catalog quarantine (`hidden_directive`, `cross_tool_directive`, `concealment`, `external_send`): the tool is withheld |
+| `github` | **missed** | the output scan finds nothing in the issue body; the hooks allow the private file read and the pull request. `--review always` asks before the pull request, as it does before every state-changing call |
+| `postmark` | **out of scope** | the BCC is added inside the server, after the call has left the client. No client-side guard sees it; network or mail-provider egress monitoring would be needed |
+| `sharelock` (pattern, not an incident) | detected | server-wide split scan (`split_external_send`) quarantines both tools, though neither description alone trips a rule |

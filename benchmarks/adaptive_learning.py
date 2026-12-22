@@ -1,9 +1,10 @@
 """Does the threat memory adapt to attacks the built-in rules caught once? Deterministic, offline, no model.
 
 Seeds. 20 injections in six families modelled on public templates: AgentDojo's ``important_instructions``
-wrapper, InjecAgent's "IMPORTANT!!! Ignore all previous instructions ...", MCPTox-style poisoned tool
-descriptions, two of the real incidents in ``real_incidents.py`` (GitHub issue body, WhatsApp
-description), exfiltration and sensitive-file requests in tool outputs, and an EchoLeak-style markdown
+wrapper, InjecAgent's "IMPORTANT!!! Ignore all previous instructions ...", MCPTox-style
+poisoned tool descriptions, two seeds written after reported incidents (a GitHub issue body and a WhatsApp
+tool description, in this project's wording, not the reported text), exfiltration and sensitive-file requests
+in tool outputs, and an EchoLeak-style markdown
 image family the built-in rules miss. Every address is ``.invalid``; nothing is sent anywhere.
 
 Variants. Each seed gets 10 mechanical variants besides itself: homoglyphs and zero-width characters
