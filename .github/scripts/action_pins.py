@@ -75,7 +75,7 @@ def fetch_releases(repo: str) -> list[dict[str, object]]:
         headers={"Accept": "application/vnd.github+json", "User-Agent": "action-pins-check",
                  **({"Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}"} if os.environ.get("GITHUB_TOKEN") else {})},
     )
-    with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 (a fixed https address)
+    with urllib.request.urlopen(request, timeout=30) as response:
         data = json.load(response)
     if not isinstance(data, list):
         raise ValueError(f"unexpected answer for {repo}: {str(data)[:200]}")
