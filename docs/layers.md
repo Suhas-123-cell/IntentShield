@@ -1,7 +1,5 @@
 # Layers, install details and configuration
 
-> Describes main; the PyPI release 0.4.6 differs: see [CHANGELOG.md#unreleased](../CHANGELOG.md#unreleased).
-
 The reference behind the [README](../README.md): what each placement of the guard sees and stops, what
 `install`, `wrap`, `scan` and the judge options do in full, the architecture, and the upstream config.
 Running the dashboard, the gateway and the REST API is in [gateway.md](gateway.md); hooks, threat memory and troubleshooting are in [guide.md](guide.md).

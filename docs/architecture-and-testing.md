@@ -183,6 +183,7 @@ Notes on the table above:
 | | `dangerous/variables.py` | Variables, brace lists and the working directory of one command line. |
 | | `dangerous/writes.py` | Which paths a command writes: redirects, `tee`, `dd of=`, the destination of copies, in-place edits (`sed -i`, `perl -pi`, `gawk -i inplace`), editors, `tar -C`, `unzip -d` and a `find` that deletes or runs a command. |
 | | `dangerous/runners.py` | Programs that run another program (`sudo`, `env`, `flock`, `ssh`, `find -exec`): the words read through to the command behind them, with a cap of 8 wrappers. |
+| | `dangerous/inline.py` | Interpreter code on the command line that downloads text and runs text (`python3 -c "exec(urlopen(...).read())"`). |
 | | `dangerous/links.py` | The real path of a symbolic link, so a path is read as the place it leads to as well as by its text. |
 | | `dangerous/reach.py` | What reaches a protected place by another way: a link made to it, a search of the home, a `find` that runs a reader. |
 | | `dangerous/paths.py` | Paths as the rules read them (home, system and protected directories, credential stores, persistence files). |
@@ -383,23 +384,23 @@ INTENTSHIELD_PROXY_CONFIG= INTENTSHIELD_CONTROL_TOKEN= GEMINI_API_KEY= GROQ_API_
 The last line is the test command that [CONTRIBUTING.md](../CONTRIBUTING.md#tests-and-lint) and the pull request template
 give; CI uses `uv sync --group dev --frozen` and has none of those variables set.
 
-Expect every test to pass. Measured on 2026-12-18 on the working tree after release 0.4.6, on macOS with Python 3.14.8, in a run
+Expect every test to pass. Measured on 2026-12-22 on the tree of release 0.4.7, on macOS with Python 3.14.8, in a run
 detached from the terminal.
 
-`pytest --collect-only` lists 22658 test cases in that tree, which on macOS is the 22653 that passed and the 5
-that skipped. The cases come from 2840 test functions: a parametrised function is collected once for each set of arguments, so the
+`pytest --collect-only` lists 23469 test cases in that tree, which on macOS is the 23464 that passed and the 5
+that skipped. The cases come from 2992 test functions: a parametrised function is collected once for each set of arguments, so the
 larger figure counts cases. Count the functions with `pytest --collect-only -q | grep '::' | sed 's/\[.*//' | sort -u | wc -l`.
 
 | platform | result |
 |---|---|
-| macOS, Python 3.14.8 (2026-12-18) | 22653 passed, 5 skipped |
-| Linux container (Debian bookworm), Python 3.14 (2026-12-18) | 22645 passed, 12 skipped |
+| macOS, Python 3.14.8 (2026-12-22) | 23464 passed, 5 skipped |
+| Linux container (Debian bookworm), Python 3.14 (2026-12-22) | 23456 passed, 12 skipped |
 | Linux container, Python 3.11, with `--cov` (93.3% covered; the floor is 85%) (the 0.4.6 tree, 2026-11-19) | 19102 passed, 11 skipped |
 
 The Python 3.11 row is from the run of 2026-11-19 on the tree of release 0.4.6, which had 19113 test cases.
 
 The `lowest` job of CI (the lowest allowed version of every direct dependency) was run on this tree in the same container
-with Python 3.11 on 2026-12-18: 22645 passed, 12 skipped.
+with Python 3.11 on 2026-12-22: 23456 passed, 12 skipped.
 
 Measured on 2026-11-12 on the working tree released as 0.4.4, which had fewer tests:
 
@@ -540,6 +541,7 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_infra_rules.py` | the infrastructure rules (`--no-infra-rules` turns them off): what is asked about and what is a grave ask for each program, ordinary work that is not, nothing without `--builtin-tools`, SQL on a client's input and in an MCP tool's argument, the allow list and `--review never`, install |
 | `test_mcp_proxy_pins.py` | the transparent proxy's pins: a tool changed between two starts is held back until `scan --accept` takes it |
 | `test_results_figures.py` | figures that the results pages state, checked against the committed result files |
+| `test_dangerous_inline_code.py` | interpreter code that runs what it downloads, `find` over the whole working directory, and escaped parentheses, with near-misses |
 | `test_shell_decoded.py` | text that a decoder hands to a program that runs it: judged when the command holds it, asked about when it does not |
 | `test_dangerous_size_limits.py` | a command over the character, command, word or nesting limit asks, and a deny placed after the cut is not lost; hostile input stays linear |
 | `test_dangerous_verdict_accuracy.py` | ordinary commands that must be allowed and risky ones that must not be, in both directions (`find` with a name test, `git clean -n`, key generation, empty variables, `curl \| sh` variants, harness credential files) |

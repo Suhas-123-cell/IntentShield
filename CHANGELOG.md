@@ -6,6 +6,8 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
 
 ## Unreleased
 
+## 0.4.7 - 2026-12-22
+
 Added: a decision log with `--log-only`, an allow list and infrastructure rules for `--builtin-tools`, and `scan --accept`.
 Changed: MCP path and command arguments are read by default, the shell reader reads more, and some verdicts are weaker than
 in 0.4.6 (listed under Upgrading).
@@ -24,7 +26,8 @@ through `uvx --from` or `pipx run --spec`, and one whose subcommand is built whe
 Expect new asks and refusals (details under Changed and Security). For everyone: MCP calls with a dangerous path or command,
 MCP tools named as deleting that no prompt asked for, values from secret files leaving, and, through the proxy, tools whose
 description changes between starts. With `--builtin-tools`, hooks already installed also get the infrastructure and publishing
-asks; `--no-infra-rules` turns them off. Verdicts that are weaker than 0.4.6:
+asks (`--no-infra-rules` turns them off), an ask before `find . -delete` and before interpreter code that runs what it downloads,
+and a refusal of `find / \( -type f \) -delete`. Verdicts that are weaker than 0.4.6:
 
 - **Everyone (hooks):** injection wording that stands only in the text of a tool whose name says it writes (create, update, add,
   a page or a pull request), in a session where no result has been flagged, is asked about, or allowed when it is all quoted or
@@ -245,6 +248,13 @@ asks; `--no-infra-rules` turns them off. Verdicts that are weaker than 0.4.6:
 
 Upgrade for these.
 
+- With `--builtin-tools`, `find / \( -type f \) -delete` is denied: the rules lost what stood after `\(` (a `-delete`, an `-exec`,
+  a `-fprint FILE`) and allowed it. A `find` with parentheses is now also read as one command, and the stricter verdict counts
+  ([rules](docs/rules.md#what-the-parser-reads)). `find -L / -delete`, `find ~ -execdir rm {} +` and
+  `find ~ -delete -name x` (the delete runs before the test) are denied too.
+- With `--builtin-tools`, a `find` that deletes everything in or above the working directory (`find . -delete`) is asked about, as
+  `rm -rf .` is, and so is interpreter code that runs what it downloads (`python3 -c "exec(urlopen(URL).read())"`), as `curl URL | sh`
+  is ([rules](docs/rules.md#destruction)).
 - A tool that changed while the proxy or gateway was not running is now noticed. What it first served is kept in
   `<database name>.pins.json`, and a changed description, schema or annotation is blocked until
   `intentshield scan --accept`. This also holds back a server upgrade that rewords a tool.

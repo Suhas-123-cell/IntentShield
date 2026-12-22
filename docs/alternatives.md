@@ -1,7 +1,5 @@
 # Other tools and when to pick them
 
-> Describes main; the PyPI release 0.4.6 differs: see [CHANGELOG.md#unreleased](../CHANGELOG.md#unreleased).
-
 This page is as read on the projects' public pages on 2026-12-16, and on 2026-12-17 for Doberman, ai-guardian and Prempti, for
 Belay and for how dcg allows a command and fails; HOL Guard, Pipelock, DefenseClaw, mcp-scanner, the harness reviewers and
 Doberman's recovery guide on 2026-12-22, and the mcp-audit-scanner and `check` rows on 2026-12-21. Those projects change, so their

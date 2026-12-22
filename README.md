@@ -29,16 +29,11 @@ uv tool install intentshield-mcp   # or: pipx install intentshield-mcp
 intentshield demo                  # sample calls through the real hook: an allow, an ask, a deny; no settings change, nothing runs
 intentshield install claude        # the hook; or codex, cursor, gemini. MCP calls only: add --builtin-tools for shell, file and web tools (best effort)
                                    # --scope project: this directory only (not Codex)
-                                   # --log-only (main only): record what it would block, blocking nothing (`intentshield log`)
-                                   # --no-infra-rules (with --builtin-tools on main): no ask before terraform destroy, kubectl delete, DROP TABLE, npm publish
+                                   # --log-only: record what it would block, blocking nothing (`intentshield log`)
+                                   # --no-infra-rules (with --builtin-tools): no ask before terraform destroy, kubectl delete, DROP TABLE, npm publish
 intentshield wrap .mcp.json        # the proxy, on the file that lists your MCP servers; `intentshield doctor` names it for each client
 intentshield-mcp-verify --demo --stdio --summary   # optional: the proxy's own check against a bundled demo server
 ```
-
-> **PyPI has 0.4.6**, which lacks [security fixes made on main][security-fixes] and some of what this page describes. See
-> [Unreleased](https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#unreleased) and
-> [Upgrading from 0.4.6](https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#upgrading-from-046).
-> To try main: `uv tool install git+https://github.com/Suhas-123-cell/IntentShield`. It still reports 0.4.6.
 
 What you should see:
 - `demo` prints an `allow`, an `ask` and a `deny` with the rule's reason, then a `deny` for an MCP call, and exits 0.
@@ -95,7 +90,7 @@ intentshield scan .mcp.json          # a project .mcp.json is started only when 
 ```
 
 `wrap` rewrites each stdio server to start through `intentshield-mcp --transparent`, which hides poisoned or changed tool
-descriptions and flags injected results. On main, a tool that changed since an earlier session stays blocked until
+descriptions and flags injected results. A tool that changed since an earlier session stays blocked until
 `intentshield scan --accept` takes it. HTTP servers (`"url"`) are skipped, with a message: `scan` still connects to them, and the
 [gateway][gateway-proxy] can guard one. `doctor` prints the exact `wrap` command for each config file it finds.
 
@@ -131,8 +126,8 @@ These come from small sets written for this repository; they are not rates.
   prompt, or a destroying tool was not asked for. On the benchmark tasks the gateway held 0.69 to 2.00 benign calls per case ([Results](#results)).
 - **What an ask looks like.** A prompt on Claude Code 2.1.85 or later in an interactive session; a refusal on Codex CLI and in any
   headless run; on Cursor and Gemini CLI a prompt only for shell commands, with options ([per harness][asks]).
-- **An ask you keep getting:** `intentshield allow` (main only) lets a command or file you name pass; never a refused one ([allow list][allow]).
-- **Records:** the hooks keep a decision log (`intentshield log`, main only). A proxy and the gateway keep an audit database
+- **An ask you keep getting:** `intentshield allow` lets a command or file you name pass; never a refused one ([allow list][allow]).
+- **Records:** the hooks keep a decision log (`intentshield log`). A proxy and the gateway keep an audit database
   ([stored locally](#what-is-stored-locally)).
 - **Tests:** over 20,000 test cases ([count and platforms][testing]).
 
@@ -176,7 +171,7 @@ From an earlier 0.4.x, see the changelog's upgrade notes for [0.4.5][upgrade-045
 The weak numbers come first. Every protocol and caveat is in [docs/benchmarks.md][benchmarks].
 - **Injection text the rules were not written for:** the rules catch 28 of 1,427 (2.0%); with exemplars (a nearest-neighbour detector
   not in the package) 252 (17.7%), mostly generated texts in its own styles. The rules catch 50.8% of all 2,959
-  injections, but were tuned on 1,505 of them.
+  injections, but were written from or tuned on 1,532 of them.
 - **MCP Security Bench** (attacks on agents that use MCP tools): no guarded arm let a harmful call run (0.0% executed; a call
   held for a human counts as not executed), but a trivial baseline did equally well, so it cannot rank guards. The gateway held 0.69 to
   2.00 benign calls per case for review (the baseline 0.57 to 0.95) and cost 8 to 14 points of task completion against it
@@ -234,7 +229,6 @@ model on macOS. The [report][report] has every count and caveat.
 [stored]: https://github.com/Suhas-123-cell/IntentShield/blob/main/SECURITY.md#what-is-stored-locally
 [contributing]: https://github.com/Suhas-123-cell/IntentShield/blob/main/CONTRIBUTING.md
 [changelog]: https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md
-[security-fixes]: https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#security
 [citation]: https://github.com/Suhas-123-cell/IntentShield/blob/main/CITATION.cff
 [upgrade-045]: https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#upgrading-from-045
 [upgrade-044]: https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#upgrading-from-044

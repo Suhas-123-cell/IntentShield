@@ -147,7 +147,7 @@ WEAKER_THAN_0_4_6 = (
 def test_each_weaker_verdict_the_upgrading_list_shows_as_a_command_is_allowed_by_the_tree():
     from intentshield.dangerous import assess_shell
 
-    upgrading = _unreleased().split("\n### Upgrading from 0.4.6\n")[1].split("\n### ")[0]
+    upgrading = _changelog().split("\n### Upgrading from 0.4.6\n")[1].split("\n### ")[0]
     for shown, command in WEAKER_THAN_0_4_6:
         assert shown in upgrading, shown
         assert assess_shell(command, cwd=str(ROOT)) is None, command

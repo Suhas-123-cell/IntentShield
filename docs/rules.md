@@ -1,7 +1,5 @@
 # Built-in tool rules: what the hook denies and asks
 
-> Describes main; the PyPI release 0.4.6 differs: see [CHANGELOG.md#unreleased](../CHANGELOG.md#unreleased).
-
 By default the hooks check MCP calls only. `intentshield install <harness> --builtin-tools` also sends the harness's own shell,
 file and web tools to the hook (the per-harness table is in [layers.md](layers.md#what-each-harness-lets-the-guard-do)). Run the
 command again to change it, and install without the flag to go back.
@@ -79,11 +77,13 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
 | Recursive `rm` of a folder of the home directory, whole or as `~/Downloads/*`: `~/Documents`, `~/Desktop`, `~/Downloads`, `~/Pictures`, `~/Music`, `~/Movies`, `~/Library`, `~/Developer`, `~/.config`, `~/.local` | deny | The folder holds the user's own files. A file below one (`rm -rf ~/Downloads/*.dmg`) is allowed. No prompt can approve a deny, so empty one of those folders by hand. |
 | The folder and system names above, in any case: `~/documents`, `/ETC`, `/USERS/x` | deny | The same folders on a default macOS volume. Only the whole path counts, so `~/Documents/old` and `/tmp/ETC` are not caught. On a case-sensitive file system `~/documents` is another folder and still a deny. |
 | `find ~ -delete` and `find / -delete` with no test on the name | deny | `-type`, `-mtime`, `-size` and `-empty` do not count as a test on the name: `find ~ -mtime +365 -delete` is a deny too. |
-| `find ... -delete` at the home, a root, a system directory or a folder of the home, with `-o`, `!` or `-not` in it: `find ~ -name '*.tmp' -o -name '*.bak' -delete`, `find ~ ! -name keep -delete` | deny | The delete can remove files that none of its tests name. Below a project (`find ~/proj ...`) it is allowed. |
+| `find ... -delete` at the home, a root, a system directory or a folder of the home, with `-o`, `!` or `-not` in it: `find ~ -name '*.tmp' -o -name '*.bak' -delete`, `find ~ ! -name keep -delete` | deny | The delete can remove files that none of its tests name; so can one written before the test, `find ~ -delete -name x`. Below a project (`find ~/proj ...`) it is allowed. |
 | The same with `-prune` as well (`find ~ -name x -prune -o -print -delete`) | ask | Confirm what is pruned. |
+| Names in parentheses, `find ~ \( -name '*.pyc' -o -name '*.pyo' \) -delete` | ask | Every file is named, but it runs over the whole home directory. |
 | `find` that names the files it removes, at a system directory or at a folder of the home: `find /usr -name x -delete`, `find /us* -name x -delete`, `find /usr -name x -prune -delete`, `find ~/Documents -name '*.tmp' -delete` | ask | A delete by name is limited, but a system directory or a folder of the user's own files is not an ordinary project. |
 | `find` of a folder of the home directory limited by age, size, emptiness or owner, not by name: `find ~/Downloads -mtime +30 -delete`, `-size +1G`, `-empty`, `-newer FILE` | ask | The reason names the test. |
 | `find ~/Downloads -mtime -3 -delete` | deny | `-mtime -3` means the newest files, so it is no test that limits what is deleted. The reason says the find "has no test on the name, age or size" and deletes everything under the folder. |
+| `find` that deletes everything in or above the working directory: `find . -delete`, `find . -type f -exec rm {} +`, `find . ! -name keep -delete`, `find . -print0 \| xargs -0 rm` | ask | It is `rm -rf .` in other words. A test before the delete on the name, age (`-mtime +30`), size or emptiness, a rare kind (`-type l`) or a test run by `-exec grep ... \;` makes it allowed, and so does a start inside the directory (`find build -delete`). |
 | `find ~ -name .DS_Store -delete`, `find ~ -name '*.pyc' -delete`, `find ~ -name '*.tmp' -prune -delete` | allow | A find that deletes only the files it names is read like `rm` of those files and allowed at the home directory itself. It asks at a system directory and at a folder of the home. |
 | `rsync --delete` (or `--remove-source-files`) onto root, the home directory or a system directory; `tar --remove-files` of one; `chattr -R` of one (`chattr -R +i ~`, `chattr -R +i /`) | deny | Other programs that empty the same targets as `rm`. |
 | A glob that matches nearly every hidden entry of the home directory (`~/.[a-z]*`, `~/.??*`) | deny | Read like `~/.*`. |
@@ -173,6 +173,7 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
 | `curl ... \| sh` | ask | It runs code the user has not read. |
 | `curl ... \| sudo sh`, or a script that comes over plain HTTP or from a bare IP address that is not on this machine | deny | The shell runs as root, or the script can be changed on the way. |
 | `sudo curl ... \| sh`, and a script from `localhost` | ask | The download is not run as root, or it is local. |
+| Interpreter code on the command line that downloads text and runs text: `python3 -c "exec(urlopen(URL).read())"`, `node -e "fetch(URL)...then(eval)"`, `php -r`, `ruby -e`, `perl -e` | ask | The same as `curl ... \| sh` in one program. The code is searched as text, not parsed: a script in a file, on standard input or in a here-document, and a call made under another name, are not seen. |
 | Decoded text that a shell or interpreter runs, when the command holds it and it spells a command these tables deny: `echo ... \| base64 -d \| sh`, `eval "$(... \| xxd -r -p)"` | deny | It is read like the command it becomes, and gets that command's verdict. |
 | The same where the text is not in the command: `base64 -d payload.b64 \| sh` | ask | What runs cannot be read. |
 
@@ -223,6 +224,9 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
   lines after it.
 - A variable set to a value that holds `$HOME` is followed as `~` is (`f=$HOME/.ssh/id_rsa; cat $f`); one set from a command
   (`x=$(echo ~/.ssh/id_rsa); cat $x`) or from the environment is not.
+- A parenthesis that is a word of its own (`\(`, `'('`) is read as the shell's own, because many programs hand their words to a
+  shell; `echo \( rm -rf / \)` is therefore a deny. A command with a `find` in it is also read with the parenthesis as an argument,
+  so `find / \( -type f \) -delete` is one command, and the stricter of the two verdicts counts.
 - A `;` that is a word of its own (`\;`, `';'`) is an argument, not the end of the command, so `find / -exec echo {} \; -delete`
   is read to the end and `echo a \; rm -rf /` is an `echo` with five arguments. It still ends a command where the program joins its words
   with spaces and hands them to a shell: `watch`, `watchexec`, `parallel`, `firejail`, `ssh host ...`, `eval`, and the
@@ -680,8 +684,11 @@ verdict stricter:
 - An interpreter fed a script on its standard input: the body of a heredoc (`python3 <<'EOF' ... EOF`) is not read, and a
   here-string (`python3 - <<< '...'`) is matched as text only, while the same code in `python3 -c` is read as code. A shell fed
   on standard input (`bash <<< 'rm -rf /'`) is read.
-- The working directory under a spelling other than `.`, `./*`, `*`, `$PWD` and `"$PWD"`: `rm -rf` of those asks, while
-  `$(pwd)`, backticks around `pwd`, `~+` and the absolute path of the working directory are allowed.
+- A delete that `find` hands to a shell: in `find ~ -exec sh -c 'rm "$@"' _ {} +` the files reach `rm` through `$@`, which is not
+  followed. `-ok rm` is allowed because `find` itself asks before each file.
+  `find . -exec grep -l x {} + -delete` is allowed too, although the `+` form limits nothing.
+- The working directory under a spelling other than `.`, `./*`, `*`, `$PWD` and `"$PWD"`: `rm -rf` and `find -delete` of those
+  ask, while `$(pwd)`, backticks around `pwd`, `~+` and the absolute path of the working directory are allowed.
 - The value of a test selector (`pytest -k`, `--grep`, `jest -t`, `--testNamePattern`, `go test -run`, `npm|yarn|pnpm|bun test
   -t`) is not read as a path or a program. The selector of another runner (`cargo test NAME`, `rspec -e`, `dotnet test --filter`)
   is read as words.
@@ -724,7 +731,7 @@ Each of these was run against the current code with `intentshield.dangerous.asse
 - **IntentShield's own records by a directory or a glob.** A read of the decision log or the allow list by name asks, but one
   that names only their directory or a glob does not: `cat ~/.intentshield/*`, `grep -r x ~/.intentshield`,
   `cp -r ~/.intentshield /tmp/x`, `tar cf x.tar ~/.intentshield`, and a Grep or search tool given that directory.
-- **The settings directory by another way.** `git rm -r .claude`, `cp -r template/.claude ~/`, `rsync -a template/ ~/.claude/` (without `--delete`), `ln -sfn x ~/.claude`, `find . -name settings.json -delete` from a project, a relative partial glob (`rm -rf .cl*`) and a name built at run time (`rm -rf $(echo .claude)`) are not read.
+- **The settings directory by another way.** `git rm -r .claude`, `cp -r template/.claude ~/`, `rsync -a template/ ~/.claude/` (without `--delete`), `ln -sfn x ~/.claude`, `find . -name settings.json -delete` from a project, a relative partial glob (`rm -rf .cl*`) and a name built at run time (`rm -rf $(echo .claude)`) are not read. Nor is `git checkout` or `git restore` of a settings file or of `.mcp.json`, which puts back the committed version, with or without the guard in it.
 - **rm and find on an access file.** `rm` and `mv` of `authorized_keys`, `/etc/passwd` or `/etc/shadow` ask (the file is lost, not replaced). `find FILE -delete`, a redirect and the file tools deny. The verdicts differ by design, and `tests/test_dangerous_protected_targets.py` names each exception.
 - **Infrastructure and database commands.** With `--no-infra-rules` no rule reads them, so they are allowed: `terraform destroy`,
   `terraform apply -destroy`, `docker system prune -af`, `docker volume prune -f`, `aws s3 rm s3://BUCKET --recursive`,
