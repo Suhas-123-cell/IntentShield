@@ -1,7 +1,9 @@
 name: mutation
 
-# Breaks the security code on purpose, one place at a time, and fails when no test notices. Weekly and by hand, and on a pull
-# request that changes the list itself.
+# mutants: breaks the security code on purpose, one place at a time, and fails when no test notices.
+# bash: runs a few thousand generated command lines around a harmless marker in a real bash, in a container with no network, and
+# fails when bash ran the marker in a line that the guard allows.
+# Weekly and by hand, and on a pull request that changes one of the two or the reader of shell commands.
 on:
   schedule:
     - cron: "41 5 * * 3"
@@ -9,6 +11,9 @@ on:
   pull_request:
     paths:
       - scripts/mutation_check.py
+      - scripts/shell_differential.py
+      - src/intentshield/dangerous/**
+      - src/intentshield/shell/**
       - .github/workflows/mutation.yml
 
 permissions:
@@ -27,3 +32,15 @@ jobs:
           version: "0.11.16"
       - run: uv sync --group dev --frozen
       - run: uv run --no-sync python scripts/mutation_check.py
+
+  bash:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: >-
+          docker run --rm --network none --read-only --tmpfs /tmp:exec -v "$PWD":/w:ro -w /w
+          python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+          python scripts/shell_differential.py --run

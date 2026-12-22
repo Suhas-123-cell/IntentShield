@@ -1,0 +1,7 @@
+# For the pre-commit framework (https://pre-commit.com): checks a changed MCP client config before it is committed.
+- id: intentshield-scan
+  name: IntentShield scan of MCP configs
+  description: Reads the MCP client configs of a commit for risky server entries. No server is started and nothing is sent.
+  entry: intentshield scan --no-connect --no-pins --fail-on warning
+  language: python
+  files: (^|/)(\.?mcp\.json|mcp_config\.json|claude_desktop_config\.json)$|(^|/)\.gemini/settings\.json$
