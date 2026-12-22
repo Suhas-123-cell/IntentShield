@@ -47,11 +47,14 @@ from . import (
     writes,
 )
 from . import infra as infra
+from .analysis import COMMANDS as COMMANDS
 from .analysis import assess_file as assess_file
 from .analysis import assess_shell as assess_shell
 from .core import ASK as ASK
 from .core import DENY as DENY
+from .core import RULE_IDS as RULE_IDS
 from .core import Hit as Hit
+from .core import state_dir as state_dir
 from .infra_sql import assess_sql as assess_sql
 from .paths import persistence_path as persistence_path
 from .rules import path_risk as path_risk

@@ -10,6 +10,7 @@
     intentshield doctor                # check the hooks and proxies are installed and wired correctly
     intentshield log                   # what the hooks asked about or refused, and why
     intentshield allow                 # let a command or a file the rules ask about pass without the ask
+    intentshield rule                  # your own rules: ask about or refuse a command, an MCP tool or a file
     intentshield check COMMAND         # what the shell rules say about a command (read, never run)
     intentshield demo                  # see the hook allow, ask and deny sample calls (runs nothing)
     intentshield wrap-hook --harness H -- <guard command>   # run any hook under the fail-closed launcher and translation
@@ -32,7 +33,7 @@ import sys
 from typing import Any
 
 from . import __version__, _launch, check, doctor, install, scan
-from .harness import allowlist, decisions
+from .harness import allowlist, decisions, ownrules
 
 
 def _port_problem(port: int) -> str:
@@ -119,6 +120,7 @@ def _main(argv: list[str] | None = None) -> None:
     doctor.add_demo_subcommand(sub)
     decisions.add_subcommand(sub)
     allowlist.add_subcommand(sub)
+    ownrules.add_subcommand(sub)
     check.add_subcommand(sub)
     sub.add_parser("wrap-hook", help="run any third-party hook under the fail-closed launcher and verdict translation "
                                      "(see intentshield wrap-hook --help)", add_help=False)
@@ -133,7 +135,7 @@ def _main(argv: list[str] | None = None) -> None:
         return
     if args.command == "demo":
         sys.exit(doctor.demo())
-    runner = {"scan": scan.run, "doctor": doctor.run, "log": decisions.run, "allow": allowlist.run,
+    runner = {"scan": scan.run, "doctor": doctor.run, "log": decisions.run, "allow": allowlist.run, "rule": ownrules.run,
               "check": check.run}.get(args.command, install.run)
     sys.exit(runner(args))
 

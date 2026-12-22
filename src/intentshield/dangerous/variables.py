@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import replace
 from typing import Any
 
@@ -10,12 +11,18 @@ from .links import FOLLOW, KEEP_LAST, real_path
 from .parsing import _ASSIGN, _INTERPRETERS, _SHELLS
 from .paths import _READERS, _as_written, _norm, _pathlike
 from .powershell import _POWERSHELLS
+from .quotes import _double_quote_end
 from .runners import _unwrap
 from .writes import _FIND_FILE_OUTPUT, _FIND_RUNS
 
 # --- variables, brace expansion and the working directory of one command line ----------------------------------
 
+_BLANKS = re.compile(r"[ \t\n]+")
 _VAR_REF = re.compile(r"\$(?:\{(\w{1,40})\}|(\w{1,40}))")
+_MAX_FILLED = 400_000   # characters that the values of variables may add to one simple command
+_MAX_FILLED_LINE = 1_000_000   # the same for all simple commands of a line
+_MAX_CUT = 20_000   # words into which the values of a line are cut, where the shell cuts them
+_SHORT_VALUE = 1_000   # characters that each variable may always add to a command: a name, an option, a path (``_PATH_CAP``)
 _MAX_VARIANTS = 32   # words of one for loop that are followed; the variants of a stage are capped at twice this
 _MANY = ["\x00many"]   # what a variable holds after a loop over more words than that: not followed
 _DECLARERS = frozenset({"export", "declare", "readonly", "local", "typeset"})
@@ -163,7 +170,8 @@ def _in_dir(cwd: str, name: str, argv: list[str]) -> list[str]:
             out.append(a if code or _CODE_WORD.search(a) else _resolved_word(cwd, name, a))
             code = bool(_CODE_OPTION.fullmatch(a))
         return [head, *out]
-    return [head, *(_resolved_word(cwd, name, a) for a in args)]
+    read = {a: _resolved_word(cwd, name, a) for a in dict.fromkeys(args)}   # a long line may hold one word thousands of times
+    return [head, *(read[a] for a in args)]
 
 
 _ACTS_ON_THE_LINK = frozenset({"rm", "unlink", "rmdir", "mv", "ln"})   # see ``links.KEEP_LAST``
@@ -312,13 +320,39 @@ def _track(st: _Stage, env: dict[str, list[str]], where: dict[str, Any], fed: li
         where["cwd"] = stack.pop() if stack else None
 
 
-def _expand_vars(st: _Stage, env: dict[str, list[str]], notes: list[str] | None = None) -> list[_Stage]:
+def _outside_quotes(text: str) -> frozenset[str]:
+    """The variables that stand outside double quotes somewhere in ``text`` (without its single-quoted data): the shell cuts
+    the value of such a one into words."""
+    names, i = set[str](), 0
+    while i < len(text):
+        if text[i] == "\\":
+            i += 2
+        elif text[i] == '"':
+            i = _double_quote_end(text, i + 1) + 1
+        elif text[i] == "$" and (m := _VAR_REF.match(text, i)):
+            names.add(m[1] or m[2])
+            i = m.end()
+        else:
+            i += 1
+    return frozenset(names)
+
+
+def _expand_vars(st: _Stage, env: dict[str, list[str]], notes: list[str] | None = None,
+                 room: list[int] | None = None, cut: frozenset[str] = frozenset()) -> list[_Stage]:
     """The stage with the variables set earlier in the same command line replaced by their values (one stage for each value
-    a ``for`` variable takes): ``RM=rm; $RM -rf /`` is ``rm -rf /``."""
+    a ``for`` variable takes): ``RM=rm; $RM -rf /`` is ``rm -rf /``. ``room``: how many characters the values may still add
+    to the line (``_MAX_FILLED_LINE``), and into how many words they may be cut (``_MAX_CUT``). When a
+    command would grow by more than ``_MAX_FILLED``, the variables that add the most stay as they are and ``notes`` says so; one
+    with a short value is still filled in where it first stands, so padding cannot hide what a command names.
+
+    ``cut``: the variables whose values the shell cuts into words (``x='rm -rf'; $x ~``). A command that uses one is there
+    twice, first with each value as one word and then with it cut."""
+    left = [_MAX_FILLED_LINE, _MAX_CUT] if room is None else room
     if not env:
         return [st]
-    names = {n for a in [*st.argv, *(t for _, t in st.redirects)] for m in _VAR_REF.finditer(a) for n in (m[1] or m[2],)
-             if n in env}
+    used = Counter(n for a in [*st.argv, *(t for _, t in st.redirects)] for m in _VAR_REF.finditer(a) for n in (m[1] or m[2],)
+                   if n in env)
+    names = set(used)
     if not names:
         return [st]
     if notes is not None and any(env[n] is _MANY for n in names):
@@ -334,8 +368,44 @@ def _expand_vars(st: _Stage, env: dict[str, list[str]], notes: list[str] | None 
             if notes is not None:
                 notes.append("variables that hold too many combinations of values")
 
-    def fill(text: str, values: dict[str, str]) -> str:
-        return _VAR_REF.sub(lambda m: values.get(m[1] or m[2], m[0]), text)
+    longest = {n: max(map(len, env[n]), default=0) for n in names}
+    adds = {n: used[n] * longest[n] * len(combos) for n in names}
+    here, times = _MAX_FILLED, dict[str, int]()   # how often a variable is filled in, for those that are not filled in each time
+    for n in sorted(names, key=lambda n: (adds[n], n)):
+        if adds[n] > _SHORT_VALUE and adds[n] > min(here, left[0]):
+            times[n] = _SHORT_VALUE // max(longest[n], 1)
+        else:
+            here, left[0] = here - adds[n], left[0] - adds[n]
+    if times and notes is not None:
+        notes.append(f"variables whose values add more than {_MAX_FILLED} characters to a command")
 
-    return [_Stage([fill(a, c) for a in st.argv], [(op, fill(t, c)) for op, t in st.redirects], st.piped, st.pipeline,
-                   st.sudo, list(st.assigns), st.xargs) for c in combos]
+    def filled(values: dict[str, str], split: bool = False) -> _Stage:
+        again = dict(times)
+
+        def value(m: re.Match[str]) -> str:
+            name = m[1] or m[2]
+            if name in again:
+                again[name] -= 1
+                if again[name] < 0:
+                    return m[0]
+            text = values.get(name, m[0])
+            return _BLANKS.sub("\0", text) if split and name in cut else text
+
+        words = [_VAR_REF.sub(value, a) for a in st.argv]
+        if split:
+            words = [w for word in words for w in (filter(None, word.split("\0")) if "\0" in word else (word,))]
+        return _Stage(words, [(op, _VAR_REF.sub(value, t)) for op, t in st.redirects],
+                      st.piped, st.pipeline, st.sudo, list(st.assigns), st.xargs)
+
+    out = [filled(c) for c in combos]
+    for c in combos:
+        words = sum(used[n] * len(text.split()) for n, text in c.items() if n in cut and _BLANKS.search(text))
+        left[1] -= words
+        if words and left[1] < 0:
+            if notes is not None:
+                notes.append(f"variables whose values are more than {_MAX_CUT} words")
+            break
+        if words:
+            stage = filled(c, split=True)
+            out.append(replace(stage, redirects=[(op, t.replace("\0", " ")) for op, t in stage.redirects]))
+    return out

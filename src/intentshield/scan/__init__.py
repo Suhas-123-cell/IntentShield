@@ -225,15 +225,17 @@ def scan(servers: list[Server], *, connect: bool = True, timeout: float = 30.0,
 
 def add_subcommand(sub: Any) -> None:
     p = sub.add_parser("scan", help="find the MCP servers your agents use and check their tools (no API key)",
-                       epilog="exit status: 0 nothing wrong found, 1 an error-level finding or the pins could not be saved, "
-                              "2 nothing could be scanned "
-                              "(a missing or unreadable config, or no server was started)")
+                       epilog="exit status: 0 nothing wrong found, 1 an error-level finding or the pins could not be saved "
+                              "(with --fail-on warning, also a warning), 2 nothing could be scanned (a missing or unreadable "
+                              "config, or no server was started)")
     p.add_argument("files", nargs="*", type=Path, help="MCP config files to scan instead of the installed ones")
     p.add_argument("--no-connect", action="store_true", help="check the configs only; start no server")
     p.add_argument("--connect-project", action="store_true",
                    help="also start the servers named by configs in the current directory (.mcp.json, ...): "
                         "code the repository chose, run with your user rights")
     p.add_argument("--format", choices=("text", "json", "sarif"), default="text")
+    p.add_argument("--fail-on", choices=("error", "warning"), default="error",
+                   help="the lowest finding that makes the exit status 1 (default error)")
     p.add_argument("--timeout", type=float, default=30.0, help="seconds per server (default 30)")
     p.add_argument("--pins", type=Path, default=Path.home() / ".intentshield" / "scan-pins.json",
                    help="where tool hashes are kept between scans")
@@ -295,7 +297,8 @@ def run(args: argparse.Namespace) -> int:
     for _, held, command in held_back_lines(waiting_changes(home / ".intentshield" / "proxies")):
         print(f"intentshield scan: {held}. --update-pins does not release it: if you trust the new text, run `{command}` and "
               "restart the client", file=sys.stderr)
-    if any(f.level == ERROR for f in findings) or not pins_kept:  # no baseline was saved: a script must not read this as clean
+    failing = (ERROR, WARNING) if getattr(args, "fail_on", "error") == "warning" else (ERROR,)
+    if any(f.level in failing for f in findings) or not pins_kept:  # no baseline was saved: a script must not read this as clean
         return 1
     # Servers were found but none was started or read: a green exit would say they were checked.
     if any(s.error and s.name == "(config)" for s in servers):  # a config that could not be read was not checked

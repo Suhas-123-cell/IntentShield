@@ -116,7 +116,15 @@ class _NoRows:
         return iter(())
 
 
-def _hook_verdict(allow: Any, review: str, infra: bool, text: str, cwd: str) -> tuple[Any, tuple[str, str] | None]:
+def _own_rules(install: Install, home: Path) -> Any:
+    """The user's own rules, as the installed hook reads them."""
+    from .harness import ownrules
+
+    db = _option(install.argv, "--db") or os.getenv("INTENTSHIELD_HOOK_DB") or str(home / ".intentshield" / "hooks.db")
+    return ownrules.for_hook(db)
+
+
+def _hook_verdict(allow: Any, own: Any, review: str, infra: bool, text: str, cwd: str) -> tuple[Any, tuple[str, str] | None]:
     """(the verdict the hook gives a shell tool call with ``text`` in a clean session, (the allow list entry, the rules'
     reason) when the list relaxed an ask): the hook's own ``HarnessGuard.shell``, so the session rules that need no history
     (a credential the user did not give sent out, secrets read and data sent out), the text rules, the allow list and
@@ -127,6 +135,7 @@ def _hook_verdict(allow: Any, review: str, infra: bool, text: str, cwd: str) -> 
     class Clean(HarnessGuard):
         def __init__(self) -> None:   # not HarnessGuard's: that opens the session database and the threat memory
             self.allow, self.review, self.cwd, self.last_relaxed = allow, review, cwd, None
+            self.own = own
             self.homes, self.infra_rules, self.db = (), infra, cast(sqlite3.Connection, _NoRows())
 
         def _load(self, session: str) -> tuple[str, set[str]]:
@@ -228,7 +237,7 @@ def run(args: argparse.Namespace) -> int:
     install = read_install(home, Path(cwd))
     infra = install.infra_rules if args.infra_rules is None else bool(args.infra_rules)
     raw = dangerous.assess_shell(text, cwd=cwd, infra_rules=infra)
-    verdict, spared = _hook_verdict(_allow_list(install, home), install.review, infra, text, cwd)
+    verdict, spared = _hook_verdict(_allow_list(install, home), _own_rules(install, home), install.review, infra, text, cwd)
     decision = verdict.decision
     hit = raw if raw is not None and raw.decision == decision and not spared else None   # the text rules decided
     with_infra = ""   # what the infrastructure rules would say to a command that passes without them
@@ -243,14 +252,17 @@ def run(args: argparse.Namespace) -> int:
         reason = _NO_RULE
     else:
         reason = verdict.reason.removeprefix("IntentShield: ")
+    rule = "" if decision == "allow" else verdict.rule or "session"
     if args.json:
         print(json.dumps({"decision": decision, "reason": reason, "grave": bool(hit and hit.grave),
                           "firm": bool(hit and hit.firm), "limit": hit.limit if hit else "",
                           "infra_rules": infra, "cwd": cwd,
                           "allow_list_entry": spared[0] if spared else "", "without_allow_list": spared[1] if spared else "",
-                          "with_infra_rules": with_infra, "install": install.as_json()}))
+                          "with_infra_rules": with_infra, "install": install.as_json(), "rule": rule}))
         return _EXIT[decision]
     print(f"{decision}: {reason}")
+    if rule:
+        print(f"  Rule: {rule} (a call that {about})" if (about := dangerous.RULE_IDS.get(rule)) else f"  Rule: {rule}")
     if hit and decision == "ask":
         for note in _notes(hit):
             print(f"  {note}")

@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+import time
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
 import pytest
+from timelimits import limit
 
 from intentshield import storage, threat_memory
 from intentshield.harness import HarnessGuard, store
@@ -215,8 +217,6 @@ def test_the_threat_memory_of_an_older_release_upgrades_with_its_rows(tmp_path: 
 
 
 def test_the_hook_database_of_an_older_release_upgrades_with_its_rows(tmp_path: Path):
-    import time
-
     path = tmp_path / "hooks.db"
     _build(path, _LEGACY_SESSIONS, now=time.time())
     guard = HarnessGuard(path)
@@ -298,6 +298,18 @@ def test_the_hook_database_is_opened_again_after_the_passing_io_error_of_a_first
         with pytest.raises(sqlite3.OperationalError, match="disk I/O"):
             HarnessGuard(tmp_path / "h.db")
         assert len(tries) == storage.OPEN_ATTEMPTS
+
+
+def test_the_switch_does_not_wait_out_the_timeout_and_leaves_it_as_it_was(tmp_path: Path):
+    path = tmp_path / "x.db"
+    with closing(sqlite3.connect(path, isolation_level=None)) as other, closing(sqlite3.connect(path, timeout=30)) as db:
+        other.execute("CREATE TABLE t (a)")
+        other.execute("BEGIN EXCLUSIVE")
+        start = time.perf_counter()
+        use_wal(db)
+        assert time.perf_counter() - start < limit(5)
+        assert db.execute("PRAGMA busy_timeout").fetchone() == (30_000,)
+        other.execute("ROLLBACK")
 
 
 def test_only_a_lock_is_passed_over_when_the_journal_mode_is_switched(tmp_path: Path):

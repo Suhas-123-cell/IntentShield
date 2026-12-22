@@ -306,21 +306,27 @@ def _normalise(text: str) -> str:
 _SUBST_SAFE = re.compile(r"[^\w ./~@:=,+-]")
 
 
-def _arithmetic_end(text: str, i: int) -> int:
+def _closing(text: str) -> dict[int, int]:
+    """Where the parenthesis opened at each index of ``text`` is closed, in one pass; one that stays open is left out."""
+    ends: dict[int, int] = {}
+    opened: list[int] = []
+    for m in _PARENTHESIS.finditer(text):
+        if m[0] == "(":
+            opened.append(m.start())
+        elif opened:
+            ends[opened.pop()] = m.start()
+    return ends
+
+
+_PARENTHESIS = re.compile(r"[()]")
+
+
+def arithmetic_end(text: str, i: int, closing: dict[int, int]) -> int:
     """The index after the ``))`` that closes the ``$((`` at ``i``, or -1 when it is no arithmetic expansion. Bash takes
     ``$((...))`` for arithmetic only when it ends in ``))`` and the parentheses between are balanced; ``$((cmd) | other)`` and
-    ``$((a) && (b))`` are command substitutions, and their commands run."""
-    depth, j, n = 0, i + 3, len(text)
-    while j < n:
-        c = text[j]
-        if c == "(":
-            depth += 1
-        elif c == ")":
-            if depth == 0:
-                return j + 2 if text.startswith("))", j) else -1
-            depth -= 1
-        j += 1
-    return -1
+    ``$((a) && (b))`` are command substitutions, and their commands run. ``closing``: see ``_closing``, for the same text."""
+    j = closing.get(i + 2, -1)
+    return j + 2 if j > 0 and text.startswith("))", j) else -1
 
 
 def _arithmetic_bodies(data: str, text: str) -> list[str]:
@@ -328,9 +334,9 @@ def _arithmetic_bodies(data: str, text: str) -> list[str]:
     A shell computes it and runs nothing in it, but the rules read it as a command too, as they did when the parentheses ended
     the command: ``echo $((rm -rf ~))`` keeps its verdict, and ``$((n + 1))`` is a command no rule knows."""
     out: list[str] = []
-    i = data.find("$((")
+    i, closing = data.find("$(("), _closing(data)
     while i >= 0 and len(out) < _MAX_SUBSTITUTIONS:
-        j = -1 if _escaped(data, i) else _arithmetic_end(data, i)
+        j = -1 if _escaped(data, i) else arithmetic_end(data, i, closing)
         if j > 0:
             out.append(text[i + 3:j - 2])
         i = data.find("$((", j if j > 0 else i + 3)
@@ -380,6 +386,7 @@ def _wrap_substitutions(text: str) -> str:
     out: list[str] = []
     quote = ""
     i, n = 0, len(text)
+    closing = _closing(text) if "$((" in text else {}
     while i < n:
         c = text[i]
         if c == "\\" and quote != "'":
@@ -400,7 +407,7 @@ def _wrap_substitutions(text: str) -> str:
             out.append(c)
             i += 1
         elif c == "$" and text.startswith("$((", i):   # $((1+2)): one word of the command, whatever is in its parentheses
-            j = _arithmetic_end(text, i)
+            j = arithmetic_end(text, i, closing)
             if j < 0:   # $((cmd) | other): a command substitution that begins with a subshell, read as the commands it holds
                 out.append(c)
                 i += 1

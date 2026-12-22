@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
-from .core import Hit
+from .core import Hit, _tag
 from .infra_words import _IN_CLUSTER, _LINE_HOSTS, RAW, _ask, _dry, _flag, _grave, _helps, _letter, _values, _values_at, _words
 
 # --- databases ----------------------------------------------------------------------------------------------------------------
@@ -275,7 +275,8 @@ def assess_sql(sql: str, client: str = "the tool", dialect: str = "") -> Hit | N
     """The verdict on SQL that an MCP tool is given (its ``sql`` argument). Where that tool's database is, the hook cannot
     tell, so it is not shown to be this machine. ``dialect``: "postgres" or "mysql" when the tool's name says which server
     reads the SQL, else "" and it is read every way."""
-    return _sql_hit(sql, client, "elsewhere", dialect) if isinstance(sql, str) and sql.strip() else None
+    hit = _sql_hit(sql, client, "elsewhere", dialect) if isinstance(sql, str) and sql.strip() else None
+    return next(iter(_tag("infra", [hit])), None)
 
 
 # program -> (options that take SQL, options that take the server, options that may hold a connection URL, the one-letter

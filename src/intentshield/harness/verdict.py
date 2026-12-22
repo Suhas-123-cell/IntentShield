@@ -50,6 +50,7 @@ class Verdict:
     user_reason: str = ""                    # the fuller reason, only where the user alone reads it
     context: str = ""                        # a note for the model
     findings: list[str] = field(default_factory=list)
+    rule: str = ""                           # which rule decided, as a short id (docs/rules.md, "Rule ids")
 
 
 def _kind_of(tool: str) -> str:

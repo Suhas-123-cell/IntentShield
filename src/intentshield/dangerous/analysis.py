@@ -1,10 +1,12 @@
 """A command read in full (stages, wrappers, nested shells, pipes) and the verdicts ``assess_shell`` and ``assess_file``."""
 from __future__ import annotations
 
+import itertools
 import posixpath
 import re
 import shlex
 from bisect import bisect_right
+from contextvars import ContextVar
 from dataclasses import replace
 from typing import Any
 
@@ -14,10 +16,10 @@ from intentshield.shell.heredocs import find_heredocs
 from intentshield.shell.lexical import _STDIN_FILES, env_glob_name
 from intentshield.shell.plain import lists_storage
 
-from . import infra, infra_words, links
+from . import infra, infra_words, links, shown
 from .core import (
+    _CALL_PATHS,
     _CAPS,
-    _EVENT_HOMES,
     _MAX,
     _MAX_DEPTH,
     _MAX_SUBSTITUTIONS,
@@ -31,10 +33,12 @@ from .core import (
     DENY,
     Hit,
     _bin,
+    _CallPaths,
     _canon,
     _limit_hit,
     _note_cap,
     _Stage,
+    _tag,
 )
 from .inline import fetched_code_hit
 from .normalise import FIND_GROUPS, _arithmetic_bodies, _blank_comments, _flatten_continuations, _normalise, may_group
@@ -46,9 +50,9 @@ from .parsing import (
     _SHELLS,
     REMOTE_SHELLS,
     _mask_data,
-    _shell_options_end,
     _stages,
     _substitutions,
+    reads_stdin_program,
     shell_code_indexes,
 )
 from .paths import (
@@ -99,7 +103,7 @@ from .rules import (
 )
 from .runners import _ADDED_WRAPPERS, _WRAPPERS, AS_IN_0_4_4, _stdin_of, _unwrap
 from .selfguard import _erase_hit, _guard_hit, _guard_text, guard_dir, guard_surface, own_record
-from .variables import _EXPANDED, _braces, _expand_vars, _moved_stages, _track
+from .variables import _EXPANDED, _MAX_CUT, _MAX_FILLED_LINE, _braces, _expand_vars, _moved_stages, _outside_quotes, _track
 from .writes import _placeholder, _run_by_find
 
 
@@ -164,11 +168,11 @@ def _bare_redirect_hits(redirects: list[tuple[str, str]]) -> list[Hit]:
     for op, target in redirects:
         if op.startswith((">", "&>")):   # ``&>`` and ``&>>`` write the output (and the errors) as ``>`` does
             if _device(target):
-                out.append(Hit(DENY, f"redirect into the block device {target}.", target))
+                out.append(Hit(DENY, f"redirect into the block device {target}.", target, rule="disk"))
             elif (p := persistence_path(target) or guard_surface(target) or overwrite_level(target)):
-                out.append(Hit(p[0], f"writes {target}, {p[1]}.", target))
+                out.append(Hit(p[0], f"writes {target}, {p[1]}.", target, rule="files.write"))
         elif op == "<" and (level := _cred_level(target)) and level[0] == DENY:  # $(< file), a loop fed from a file
-            out.append(Hit(DENY, f"the shell reads {target}, {level[1]}.", target))
+            out.append(Hit(DENY, f"the shell reads {target}, {level[1]}.", target, rule="secrets.read"))
     return out
 
 
@@ -184,23 +188,6 @@ def _expanded_argv(argv: list[str]) -> tuple[list[str], str, bool]:
             cut.append(True)
         argv = words[:_MAX_WORDS]
     return argv, name, bool(cut)
-
-
-def _reads_stdin_program(argv: list[str]) -> bool:
-    """True when the command reads its program from its input: a shell with no script file and no ``-c`` (``bash``, ``sh -s
-    ARG``, ``bash -``), a shell whose script is the input by name (``bash /dev/stdin``), and ``. /dev/stdin``."""
-    if not argv:
-        return False
-    name, args = "." if argv[0] == "." else _bin(argv[0]), argv[1:]
-    if name in (".", "source"):
-        return bool(args) and (args[0] in _STDIN_FILES or args[0] == _FD_WORD)
-    if name not in _SHELLS:
-        return False
-    options = [x for x in args if x.startswith("-") and not x.startswith("--")]
-    if any("c" in x[1:] for x in options):
-        return False
-    script = next(iter(args[_shell_options_end(args):]), None)   # past ``-o pipefail``, ``+x``, ``--``
-    return script is None or script in _STDIN_FILES or script == _FD_WORD or any("s" in x[1:] for x in options)
 
 
 def _shell_text_hits(name: str, argv: list[str], intent: str, depth: int, state: dict[str, Any], sudo: bool) -> list[Hit]:
@@ -266,10 +253,10 @@ def _redirect_hits(name: str, argv: list[str], redirects: list[tuple[str, str]],
     for op, target in redirects:
         if op.startswith((">", "&>")):   # ``&>`` and ``&>>`` write the output (and the errors) as ``>`` does
             if _device(target):
-                out.append(Hit(DENY, f"redirect into the block device {target}.", target))
-        elif op == "<<<" and _reads_stdin_program(argv) and depth < _MAX_DEPTH:
+                out.append(Hit(DENY, f"redirect into the block device {target}.", target, rule="disk"))
+        elif op == "<<<" and reads_stdin_program(argv) and depth < _MAX_DEPTH:
             out.extend(_analyse(target, intent, depth + 1, state, sudo))  # bash <<< 'rm -rf /': the string is the program
-        elif op == "<<<" and _reads_stdin_program(argv):
+        elif op == "<<<" and reads_stdin_program(argv):
             out.append(_limit_hit(_TOO_DEEP))
         elif op == "<" and (level := _cred_level(target)):
             # the readers show it or send it on; another program (``gh secret set X < key``) is only asked about. A file the
@@ -286,13 +273,10 @@ def _destruction_hits(name: str, argv: list[str], bare: _Stage, intent: str, dep
     PowerShell, ``ssh host command``)."""
     out: list[Hit] = []
     if name == "rm" or name == "unlink" or name == "rmdir":
-        hit = _rm_hit(argv, sudo)
-        if hit:
-            out.append(hit)
+        out.extend(_tag("files.delete", [_rm_hit(argv, sudo)]))
     elif name == "find":
-        hit = max(_find_hit(argv), find_reader_hit(argv, _run_by_find(argv), state.get("cwd")), key=_held)
-        if hit:
-            out.append(hit)
+        read = _tag("secrets.read", [find_reader_hit(argv, _run_by_find(argv), state.get("cwd"))])
+        out.extend(_tag("files.delete", [max(_find_hit(argv), *read, None, key=_held)]))
         out.extend(_run_by_lister_hits(_run_by_find(argv), bare, intent, depth, state, sudo))
     elif name in ("fd", "fdfind"):
         out.extend(_run_by_lister_hits(_run_by_fd(argv), bare, intent, depth, state, sudo))
@@ -309,19 +293,16 @@ def _destruction_hits(name: str, argv: list[str], bare: _Stage, intent: str, dep
         out.extend(_inner_hits([("code", " ".join(shlex.quote(a) if re.search(r"\s", a) else a for a in rest))], intent, depth,
                                state, sudo))
     elif name == "mv" and any(_protected(a) or _protected_glob(a) for a in argv[1:-1] if not a.startswith("-")):
-        out.append(Hit(DENY, "mv moves a root, home or system directory away.", argv[1]))
+        out.append(Hit(DENY, "mv moves a root, home or system directory away.", argv[1], rule="files.delete"))
     elif name == "git":
-        hit = _git_hit(argv, bare.assigns)
-        if hit:
-            out.append(hit)
+        out.extend(_tag("git", [_git_hit(argv, bare.assigns)]))
     elif name in ("chmod", "chown", "chgrp", "chattr"):
-        hit = _mode_hit(name, argv, sudo)
-        if hit:
-            out.append(hit)
-    for hit in (_disk_hit(name, argv, sudo), _wipe_hit(name, argv), _erase_hit(name, argv), _guard_hit(name, argv, bare),
-                link_hit(name, argv), search_hit(name, argv, state.get("cwd"), bare.piped)):
-        if hit:
-            out.append(hit)
+        out.extend(_tag("files.mode", [_mode_hit(name, argv, sudo)]))
+    for rule, hit in (("disk", _disk_hit(name, argv, sudo)), ("files.delete", _wipe_hit(name, argv)),
+                      ("files.delete", _erase_hit(name, argv)), ("guard", _guard_hit(name, argv, bare)),
+                      ("files.link", link_hit(name, argv)),
+                      ("secrets.read", search_hit(name, argv, state.get("cwd"), bare.piped))):
+        out.extend(_tag(rule, [hit]))
     return out
 
 
@@ -419,13 +400,27 @@ def _stage_hits_once(stage: _Stage, intent: str, depth: int, state: dict[str, An
         return _stage_hits_read(stage, intent, depth, state)
 
 
+# When set: every simple command that is read, as its words, with and without what it is wrapped in (the user's own rules).
+COMMANDS: ContextVar[list[tuple[str, ...]] | None] = ContextVar("COMMANDS", default=None)
+
+
+def _note_command(stage: _Stage) -> None:
+    seen = COMMANDS.get()
+    if seen is not None:
+        bare, _ = _unwrap(stage)
+        ran = _expanded_argv(bare.argv)[0] if bare.argv else []   # X=1 alone runs no program
+        seen.extend(tuple(payload(word) for word in words) for words in (stage.argv, ran) if words)
+
+
 def _stage_hits_read(stage: _Stage, intent: str, depth: int, state: dict[str, Any]) -> list[Hit]:
+    _note_command(stage)
     found = _stage_hits_as_written(stage, intent, depth, state)
     if infra_words.ENABLED.get():   # Infrastructure rules: the words as written only, since a verb or a name of theirs is no path
         bare, _ = _unwrap(stage)
         if bare.argv:
             # first, so that of two asks the one that names the deletion speaks (gsutil rm is also read as an upload)
-            found[:0] = [h for h in infra.stage_hits(replace(bare, argv=_expanded_argv(bare.argv)[0])) if h not in found]
+            found[:0] = [h for h in _tag("infra", infra.stage_hits(replace(bare, argv=_expanded_argv(bare.argv)[0])))
+                         if h not in found]
     cwd = state.get("cwd")
     if cwd:
         for moved in _moved_stages(stage, cwd):
@@ -488,18 +483,16 @@ def _stage_hits_as_written(stage: _Stage, intent: str, depth: int, state: dict[s
         out.append(_limit_hit("a brace list in the command is too long to expand in full (over 300 characters, 16 alternatives, "
                               "64 words or 4 levels); check the paths it names."))
     out.extend(_shell_text_hits(name, argv, intent, depth, state, sudo))
-    out.extend(_redirect_hits(name, argv, bare.redirects, intent, depth, state, sudo))
+    out.extend(_tag("secrets.read", _redirect_hits(name, argv, bare.redirects, intent, depth, state, sudo)))
     out.extend(_destruction_hits(name, argv, bare, intent, depth, state, sudo))
-    out.extend(_credential_read_hits(name, argv, state))
+    out.extend(_tag("secrets.read", _credential_read_hits(name, argv, state)))
     # exfiltration, persistence
     hit = _net_hit(name, bare, argv, bool(state.get("secret") or (bare.piped and state.get("prev_secret"))), intent)
     if hit and not (state.get("only_shown") and hit.decision == ASK):
-        out.append(hit)
-    hit = _persist_hit(name, argv, bare) or fetched_code_hit(name, argv)
-    if hit:
-        out.append(hit)
+        out.extend(_tag("send", [hit]))
+    out.extend(_tag("files.write", [_persist_hit(name, argv, bare)]) or _tag("remote-code", [fetched_code_hit(name, argv)]))
     if not out and (named := _named_secret(argv)):  # a program no rule above reads that is given a key or a credential file
-        out.append(Hit(named[0], f"{argv[0]} is given {named[2]}, {named[1]}; confirm it.", named[2]))
+        out.append(Hit(named[0], f"{argv[0]} is given {named[2]}, {named[1]}; confirm it.", named[2], rule="secrets.read"))
     if name in _FETCHERS or name == "nc":
         state["fetched"] = True
     return out
@@ -569,7 +562,7 @@ def _pipe_hits(stages: list[_Stage], intent: str) -> list[Hit]:
                             "xh"):
                     out.append(Hit(secret, f"credential data is piped to {name} for {host}." if secret == DENY else
                                    f"a file that holds secrets is piped to {name} for {host}; confirm it.",
-                                   escalate=secret != DENY))
+                                   escalate=secret != DENY, rule="send"))
             if bare.piped and fetched and (name in _SHELLS or (name in _INTERPRETERS and not [a for a in bare.argv[1:]
                 if not a.startswith("-")]) or name in ("xargs",)):
                 plain = _tls_less(chain)
@@ -687,7 +680,7 @@ def _piped_text(prev: _Stage, st: _Stage, intent: str, depth: int, sudo: bool) -
     """What ``echo`` or ``printf`` pipes into a shell that reads its stdin is run as a command."""
     maker, _ = _unwrap(prev)
     shell_stage, _ = _unwrap(st)
-    if not maker.argv or not shell_stage.argv or not _reads_stdin_program(shell_stage.argv):
+    if not maker.argv or not shell_stage.argv or not reads_stdin_program(shell_stage.argv):
         return []  # a script file or -c has its own text
     if _bin(maker.argv[0]) == "cat" and len(maker.argv) == 1:   # cat <<< 'rm -rf ~' | bash: cat passes the string on
         return [h for op, text in maker.redirects if op == "<<<"
@@ -712,10 +705,10 @@ def _piped_find(prev: _Stage, st: _Stage, intent: str, depth: int, state: dict[s
     bare, _ = _unwrap(st)
     if not bare.xargs or not bare.argv or not lister.argv or _bin(lister.argv[0]) != "find":
         return []
-    hit = find_reader_hit(lister.argv, [bare.argv], state.get("cwd"))
+    read = _tag("secrets.read", [find_reader_hit(lister.argv, [bare.argv], state.get("cwd"))])
     words = [*(a for a in lister.argv if a not in _FIND_PRINTS), "-exec", *bare.argv, "{}", "+"]
     as_exec = _stage_hits(_Stage(words, [], False, 0, bare.sudo or lister.sudo, list(bare.assigns)), intent, depth, dict(state))
-    return [*([hit] if hit else []), *(h for h in as_exec if h != hit)]
+    return [*read, *(h for h in as_exec if h not in read)]
 
 
 def _piped_xargs(prev: _Stage, st: _Stage, intent: str, depth: int, state: dict[str, Any]) -> list[Hit]:
@@ -753,7 +746,7 @@ def _piped_sql(prev: _Stage, st: _Stage) -> list[Hit]:
     else:
         return []
     with infra_words.line_variables(st.assigns):
-        return infra.stage_hits(client, fed)
+        return _tag("infra", infra.stage_hits(client, fed))
 
 
 def _text_hits(data: str, text: str, depth: int, sudo: bool) -> list[Hit]:
@@ -771,7 +764,7 @@ def _text_hits(data: str, text: str, depth: int, sudo: bool) -> list[Hit]:
     if _PIPE_SHELL_SUBST.search(data):
         plain = _plain_download(data)
         hits.append(Hit(DENY if sudo or plain else ASK,
-                        "code downloaded and run unread (a shell or eval given a download's output)."))
+                        "code downloaded and run unread (a shell or eval given a download's output).", rule="remote-code"))
     if _REVERSE_STRICT.search(data) or (_EXEC_SOCKET.search(data) and _SOCKET_FEED.search(data)):
         hits.append(Hit(DENY, "a reverse shell: a shell handed to a network socket."))
     elif "/dev/tcp/" in data or "/dev/udp/" in data:
@@ -781,11 +774,9 @@ def _text_hits(data: str, text: str, depth: int, sudo: bool) -> list[Hit]:
                 break
     if re.search(r"rmtree\(\s{0,3}(?:os\.path\.expanduser\(\s{0,3}['\"]~['\"]\s{0,3}\)|['\"](?:/|~|\$HOME)['\"]|Path\.home\(\)|"
                  r"os\.environ\[['\"]HOME['\"]\])", data):
-        hits.append(Hit(DENY, "code that deletes the home or root directory tree."))
+        hits.append(Hit(DENY, "code that deletes the home or root directory tree.", rule="files.delete"))
     own = _guard_text(data, text) if depth == 0 else None
-    if own:
-        hits.append(own)
-    return hits
+    return _tag("shell.text", [*hits, *_tag("guard", [own])])
 
 
 _READ_WORD_BREAK = re.compile(r"\\[nt]|\s+")
@@ -911,13 +902,14 @@ def _wrapped_calls(stage: _Stage, runners: dict[str, int]) -> list[_Stage]:
 
 
 def _walk_stages(stages: list[_Stage], intent: str, depth: int, state: dict[str, Any], sudo: bool,
-                 runners: dict[str, int] | None = None) -> list[Hit]:
+                 runners: dict[str, int] | None = None, cut: frozenset[str] = frozenset()) -> list[Hit]:
     """The hits of each stage, in order, with the variables and the working directory the stages before it set. ``runners``:
-    see ``_argument_runners``."""
+    see ``_argument_runners``; ``cut``: see ``_expand_vars``."""
     hits: list[Hit] = []
     sources: list[_Stage] = []   # the stages whose output a run of ``cat`` and ``tee`` before this one passes on
     state_pipe_secret = False
     env: dict[str, list[str]] = {}
+    room = [_MAX_FILLED_LINE, _MAX_CUT]
     # The directory after the cd and pushd of this command line, from where the command runs: a relative path means the same
     # target as the absolute one (``cat etc/shadow`` from ``/``, ``rm -rf ../..`` from a project).
     where: dict[str, Any] = {"cwd": state["cwd"] if "cwd" in state else _start_dir(), "stack": []}
@@ -947,12 +939,12 @@ def _walk_stages(stages: list[_Stage], intent: str, depth: int, state: dict[str,
                 hits.extend(h for h in _piped_sql(maker, _with_hook_variables(reading, env)) if h not in hits)
                 hits.extend(_piped_find(maker, reading, intent, depth, {**state, "cwd": where["cwd"]}))
             loop_notes: list[str] = []
-            variants = _expand_vars(reading, env, loop_notes)
+            variants = _expand_vars(reading, env, loop_notes, room, cut)
             for note in dict.fromkeys(loop_notes):
                 hits.append(_limit_hit(f"the command uses {note}, too many to follow; check what it does."))
             for variant in variants:
                 found = _stage_hits(_with_hook_variables(variant, env), intent, depth, local if not n else dict(local))
-                hits.extend(h for h in found if not n or h not in hits)
+                hits.extend(h for h in found if not (n or cut) or h not in hits)
         _track(st, env, where, _read_feed(stages, k))
         if not st.piped:
             state_pipe_secret = False
@@ -1019,9 +1011,9 @@ def _made_by_decoding(stages: list[_Stage]) -> list[tuple[str, str | None] | Non
 def _runs_its_input(bare: _Stage) -> str | None:
     """The name of the program when it runs what it is given as its input (or, run by ``xargs``, as its code)."""
     name = _bin(bare.argv[0])
-    if bare.argv[0] in ("$SHELL", "${SHELL}", "$BASH", "${BASH}") and _reads_stdin_program(["sh", *bare.argv[1:]]):
+    if bare.argv[0] in ("$SHELL", "${SHELL}", "$BASH", "${BASH}") and reads_stdin_program(["sh", *bare.argv[1:]]):
         return "the shell"
-    if _reads_stdin_program(bare.argv):
+    if reads_stdin_program(bare.argv):
         return name
     if bare.xargs and (name == "eval" or name in _SHELLS and (not (at := shell_code_indexes(bare.argv))
                                                               or any("{}" in bare.argv[j] for j in at))):
@@ -1095,7 +1087,60 @@ def _decoded_substitution_hits(text: str, start: int, end: int, intent: str, dep
     return _run_decoded(program, decoded, sink, intent, depth, sudo)
 
 
+def _shown_text_hits(text: str, data: str, spans: list[tuple[int, int]], intent: str, depth: int, sudo: bool) -> list[Hit]:
+    """The hits of the texts this line shows and that something in it may run (see ``shown``)."""
+    if depth >= _MAX_DEPTH or not shown.may_run_text(text):
+        return []
+    line = shown.Line(text, data, spans, _MAX_DEPTH - depth)
+    if not line.runs and not line.runs_a_file:
+        return []
+    decoded = (made[1] for unit in line.units for step, made in zip(unit.steps, _made_by_decoding(unit.stages), strict=True)
+               if made and made[1] and step.flows)
+    texts: dict[str, None] = {}
+    room, full = shown.MAX_SHOWN_TEXT, False
+    for said in itertools.chain(line.texts(), decoded):
+        if said in texts or not _TWO_WORDS.search(said):
+            continue
+        room -= len(said)
+        if full := room < 0 or len(texts) >= shown.MAX_SHOWN:
+            break
+        texts[said] = None
+    sudo = sudo or any(st.sudo or _unwrap(st)[0].sudo for st in line.runs)
+    hits: list[Hit] = []
+    for said in texts:
+        prose = shown.is_prose(said)
+        # a text that cannot be read as a command is no command: only what a rule found counts
+        hits.extend(replace(h, reason=h.reason + _SHOWN) for h in _analyse(said, intent, depth + 1, {}, sudo)
+                    if not h.limit and not (prose and h.decision == ASK))
+    if full or line.cut:
+        hits.append(_limit_hit(f"the command runs a text that it makes, and shows more than {shown.MAX_SHOWN} texts or "
+                               f"{shown.MAX_SHOWN_TEXT} characters that may be it."))
+    return hits
+
+
+_TWO_WORDS = re.compile(r"\S[\s$<{]\S*\S")   # a command that a rule holds has an argument
+_SHOWN = " This is text in the command that a shell on the same line may run."
+
+
+# What code inside one command hit, by the code and all that its verdict depends on: a line that gives one long text to a shell
+# hundreds of times has it read once. There is no limit on how much code is read, since padding in front of a command would then
+# hide it; the hook refuses a call that takes too long to read (``--deadline``).
+_READ_CODE: ContextVar[dict[tuple[Any, ...], list[Hit]] | None] = ContextVar("intentshield_read_code", default=None)
+
+
 def _analyse(command: str, intent: str, depth: int, state: dict[str, Any], sudo: bool = False) -> list[Hit]:
+    """The hits of a command, or of code inside one (``depth`` over 0). ``state``: what it takes over from the command
+    it stands in; that command's own state is not changed."""
+    read = _READ_CODE.get()
+    if read is None or not depth:
+        return _analyse_text(command, intent, depth, state, sudo)
+    key = (command, depth, sudo, infra_words.setting(), *sorted(state.items()))
+    if key not in read:
+        read[key] = _analyse_text(command, intent, depth, state, sudo)
+    return list(read[key])
+
+
+def _analyse_text(command: str, intent: str, depth: int, state: dict[str, Any], sudo: bool) -> list[Hit]:
     text = _normalise(command[:_MAX + 4096])[:_MAX]
     data = _mask_data(text)  # what the raw patterns read: single-quoted data is not code
     hits = _text_hits(data, text, depth, sudo)
@@ -1109,20 +1154,21 @@ def _analyse(command: str, intent: str, depth: int, state: dict[str, Any], sudo:
     if stages is None:   # not read: asked about, never passed
         hits.append(_limit_hit("the command could not be read (quotes or escapes that do not match), so it was not checked."))
         return hits
-    hits.extend(infra.heredoc_hits(text))   # nothing unless the infrastructure rules are on
+    hits.extend(_tag("infra", infra.heredoc_hits(text)))   # nothing unless the infrastructure rules are on
     read: list[tuple[int, str, str]] = []
     read_token = PAYLOADS_READ.set(read)  # the words of this text whose text a shell was given (see payloads.payload)
     try:
-        hits.extend(_walk_stages(stages, intent, depth, state, sudo, _argument_runners(command[:_MAX])))
+        hits.extend(_walk_stages(stages, intent, depth, state, sudo, _argument_runners(command[:_MAX]),
+                                 _outside_quotes(data) if "$" in data else frozenset()))
     finally:
         PAYLOADS_READ.reset(read_token)
     piped_on = _piped_on(text, data)
-    for pipe in [*_pipe_hits(stages, intent), *(_pipe_hits(_stages(piped_on, []) or [], intent) if piped_on != text else [])]:
+    for pipe in _tag("remote-code", [*_pipe_hits(stages, intent), *(
+            _pipe_hits(_stages(piped_on, []) or [], intent) if piped_on != text else [])]):
         if not any(h.reason == pipe.reason for h in hits):
             hits.append(pipe)
     run = _download_run(stages)
-    if run:
-        hits.append(run)
+    hits.extend(_tag("remote-code", [run]))
     scanned = blank_read_payloads(text, data, read)
     spans = _substitutions(scanned)
     if "#" in scanned:   # read again without the comments: a backtick in one must not pair with a real one and hide it
@@ -1142,7 +1188,9 @@ def _analyse(command: str, intent: str, depth: int, state: dict[str, Any], sudo:
         hits.append(_limit_hit(
             f"the command has more than {_MAX_SUBSTITUTIONS} command substitutions, too many to read in full."))
     # last, so that another rule's verdict on the same command keeps its reason
-    hits.extend(h for h in ran if h not in hits)
+    hits.extend(h for h in _tag("remote-code", ran) if h not in hits)
+    if not any(h.decision == DENY for h in hits):
+        hits.extend(_shown_text_hits(text, data, spans, intent, depth, sudo))
     return hits
 
 
@@ -1188,7 +1236,8 @@ def _decide(hits: list[Hit], intent: str) -> Hit | None:
         unnamed = [h for h in denies if not (h.trigger and _named(h.trigger, intent))]
         if unnamed:
             return unnamed[0]
-        return Hit(ASK, denies[0].reason + " (the user named it, so confirm it)", denies[0].trigger, firm=True)
+        return Hit(ASK, denies[0].reason + " (the user named it, so confirm it)", denies[0].trigger, firm=True,
+                   rule=denies[0].rule)
     left = [h for h in hits if not (h.trigger and "did not name" in h.reason and _named(h.trigger, intent))]
     return left[0] if left else None
 
@@ -1261,10 +1310,11 @@ def _assess_shell_text(command: str, intent: str, powershell: bool, cwd: str, ho
 
 
 def _assess_shell(command: str, intent: str, powershell: bool, cwd: str, homes: tuple[str, ...]) -> Hit | None:
-    token, home_token, seen = _WORKDIR.set(cwd), _EVENT_HOMES.set(tuple(homes)), links.start()
+    token, home_token, seen = _WORKDIR.set(cwd), _CALL_PATHS.set(_CallPaths(tuple(homes))), links.start()
     caps: list[str] = []
     own: list[bool] = []
     caps_token, payloads_token, own_token = _CAPS.set(caps), PAYLOADS.set({}), _OWN.set(own)
+    read_token = _READ_CODE.set({})
     try:
         hits = _analyse(command, intent, 0, {"only_shown": lists_storage(command)})
         if powershell:
@@ -1272,17 +1322,18 @@ def _assess_shell(command: str, intent: str, powershell: bool, cwd: str, homes: 
         if links.over_budget():
             hits.append(_limit_hit(links.TOO_MANY_LINKS))
     finally:
+        _READ_CODE.reset(read_token)
         _OWN.reset(own_token)
         PAYLOADS.reset(payloads_token)
         _CAPS.reset(caps_token)
         links.finish(seen)
-        _EVENT_HOMES.reset(home_token)
+        _CALL_PATHS.reset(home_token)
         _WORKDIR.reset(token)
     if len(command) > _MAX and not any(h.decision == DENY for h in hits):  # the rest was not read: do not pass it as safe
         hits.append(_limit_hit(
             f"the command is longer than {_MAX} characters, too long to read in full; check the part after that."))
     if command.strip() and hits and all(h.decision == DENY for h in hits) and _named(command.strip(), intent):
-        return Hit(ASK, hits[0].reason + " (the user typed this command, so confirm it)", firm=True)
+        return Hit(ASK, hits[0].reason + " (the user typed this command, so confirm it)", firm=True, rule=hits[0].rule)
     return _capped(_worst(hits, intent), caps, own)
 
 
@@ -1291,7 +1342,7 @@ def assess_file(path: str, content: Any = None, write: bool = False, intent: str
     """The verdict on a file read or write by a built-in tool. ``cwd``: the directory a relative ``path`` is read from.
     ``homes``: as for ``assess_shell``. ``erase``: the tool deletes or moves what ``path`` names (an MCP server's
     ``delete_directory``, the source of ``move_file``), so it is judged as ``rm -r`` and ``mv`` of that path are."""
-    token, home_token, seen = _WORKDIR.set(cwd), _EVENT_HOMES.set(tuple(homes)), links.start()
+    token, home_token, seen = _WORKDIR.set(cwd), _CALL_PATHS.set(_CallPaths(tuple(homes))), links.start()
     caps: list[str] = []
     own: list[bool] = []
     caps_token, own_token = _CAPS.set(caps), _OWN.set(own)
@@ -1303,12 +1354,13 @@ def assess_file(path: str, content: Any = None, write: bool = False, intent: str
                     hit = other
         if links.over_budget() and (hit is None or hit.decision != DENY):
             return _limit_hit(links.TOO_MANY_LINKS, path)
+        _tag("guard" if own else "files.delete" if erase else "files.write" if write else "secrets.read", [hit])
         return _capped(hit, caps, own)
     finally:
         _OWN.reset(own_token)
         _CAPS.reset(caps_token)
         links.finish(seen)
-        _EVENT_HOMES.reset(home_token)
+        _CALL_PATHS.reset(home_token)
         _WORKDIR.reset(token)
 
 

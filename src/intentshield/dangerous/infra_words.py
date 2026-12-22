@@ -21,6 +21,11 @@ _IN_CLUSTER: ContextVar[bool] = ContextVar("intentshield_infra_in_cluster", defa
 RAW: ContextVar[str] = ContextVar("intentshield_infra_raw", default="")
 
 
+def setting() -> tuple[object, ...]:
+    """What the infrastructure rules know about the shell that runs the text being read."""
+    return ENABLED.get(), _IN_CLUSTER.get(), _LINE_HOSTS.get()
+
+
 @contextmanager
 def elsewhere() -> Generator[None, None, None]:
     """While the command of a remote shell is read (``ssh host 'psql ...'``): a database it names no server for is that host's."""

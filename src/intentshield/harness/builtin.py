@@ -1,6 +1,7 @@
 """The built-in tools (``--builtin-tools``) and the MCP tools whose arguments name a command, a path or text to write."""
 from __future__ import annotations
 
+import posixpath
 import shlex
 import sys
 from typing import TYPE_CHECKING, Any
@@ -15,6 +16,7 @@ if TYPE_CHECKING:
 
 
 _OPTIONAL_TARGET = frozenset({"Grep", "search_file_content", "grep_search"})
+_SEARCHES = _OPTIONAL_TARGET | {"read_many_files"}
 _PATH_FIELDS = ("absolute_path", "path", "dir_path", "paths", "file_path")
 
 
@@ -63,6 +65,20 @@ def _shape_problem(tool: str, arguments: dict[str, Any]) -> str:
     if isinstance(value, list) and not all(isinstance(item, str) for item in value):   # several paths are text, not objects
         return f"its {field_name!r} value is a list that is not made of text"
     return "" if isinstance(value, (str, list)) else f"its {field_name!r} value is not text"
+
+
+def _searched(tool: str, arguments: dict[str, Any]) -> list[str]:
+    """Where a tool that prints the text of many files looks: its folder and its patterns, those of a search below its folder.
+    Empty for every other tool."""
+    if tool not in _SEARCHES:
+        return []
+    values = {k: v for k, v in arguments.items() if isinstance(v, (str, list))}
+    patterns = [str(x) for k in ("glob", "include", "include_pattern", "paths") for v in (values.get(k),)
+                for x in (v if isinstance(v, list) else [v] if v else [])]
+    if tool == "read_many_files":
+        return patterns
+    folder = next((str(values[k]) for k in ("path", "dir_path", "absolute_path") if values.get(k)), ".")
+    return [folder, *(posixpath.join(folder, p) for p in patterns)]
 
 
 def _builtin_content(arguments: dict[str, Any]) -> list[Any]:
@@ -114,12 +130,14 @@ def _patch_verdict(guard: HarnessGuard, session: str, label: str, patch: str) ->
     # files they fire on, and one of the rest (for what the patch adds), go to the guard.
     special = [p for p in dict.fromkeys(paths)
                if _PERSISTENT.search(p.replace("\\", "/")) or shell.SECRET.search(p) or dangerous.path_risk(p)
-               or _linked_risk(p, guard.cwd)]
+               or _linked_risk(p, guard.cwd) or guard.own is not None and guard.own.file(p, True, guard.cwd)]
     verdicts = [guard.file(session, label, path, added, write=True) for path in special[:8] + paths[:1]]
     for path in special[8:]:  # past the eight the guard reads one by one, the rules still read each file
         hit = dangerous.assess_file(path, added, write=True, cwd=guard.cwd, homes=guard.homes)
         if hit:
             verdicts.append(Verdict(hit.decision, f"IntentShield: {hit.reason}"))
+        if guard.own is not None and (rule := guard.own.file(path, True, guard.cwd)):
+            verdicts.append(guard.own.verdict(rule, Verdict(), guard.review))
     return next((v for v in sorted(verdicts, key=lambda v: v.decision != "deny") if v.decision != "allow"), verdicts[0])
 
 
@@ -142,9 +160,13 @@ def _builtin_call(guard: HarnessGuard, session: str, tool: str, arguments: dict[
                 return patched
         return verdict
     if kind == "fetch":
-        return guard.fetch(session, label, target)
+        verdict = guard.fetch(session, label, target)
+        return verdict if guard.own is None else guard.own.verdict(None, verdict, guard.review)
     if kind in ("read", "write"):
-        return guard.file(session, label, target, _builtin_content(arguments), write=kind == "write")
+        verdict = guard.file(session, label, target, _builtin_content(arguments), write=kind == "write")
+        if guard.own is not None and (places := _searched(tool, arguments)):
+            return guard.own.verdict(guard.own.search(places, guard.cwd), verdict, guard.review)
+        return verdict
     if kind == "patch":  # every file it names is a write, of what the patch adds
         values = [arguments.get(k) for k in (field_name, "command", "patch", "diff")]
         # Codex may pass the command as a list: ["apply_patch", "*** Begin Patch ..."]

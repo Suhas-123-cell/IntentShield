@@ -14,6 +14,7 @@ from intentshield.shell.lexical import _STDIN_FILES, _step, drop_descriptors
 from .core import _MAX, _MAX_STAGES, _MAX_SUBSTITUTIONS, _MAX_TOKENS, _bin, _Stage
 from .normalise import (
     _PUNCT,
+    _closing,
     _decode_ansi_words,
     _lexical,
     _line_numbers,
@@ -23,6 +24,7 @@ from .normalise import (
     _unescape_in_double_quotes,
     _unsemi,
     _wrap_substitutions,
+    arithmetic_end,
 )
 from .paths import _CRON, _PERSIST
 from .payloads import _note_payloads
@@ -72,6 +74,23 @@ def _shell_options_end(args: list[str], start: int = 0) -> int:
     return min(k, len(args))
 
 
+def reads_stdin_program(argv: list[str]) -> bool:
+    """True when the command reads its program from its input: a shell with no script file and no ``-c`` (``bash``, ``sh -s
+    ARG``, ``bash -``), a shell whose script is the input by name (``bash /dev/stdin``), and ``. /dev/stdin``."""
+    if not argv:
+        return False
+    name, args = "." if argv[0] == "." else _bin(argv[0]), argv[1:]
+    if name in (".", "source"):
+        return bool(args) and (args[0] in _STDIN_FILES or args[0] == _FD_WORD)
+    if name not in _SHELLS:
+        return False
+    options = [x for x in args if x.startswith("-") and not x.startswith("--")]
+    if any("c" in x[1:] for x in options):
+        return False
+    script = next(iter(args[_shell_options_end(args):]), None)   # past ``-o pipefail``, ``+x``, ``--``
+    return script is None or script in _STDIN_FILES or script == _FD_WORD or any("s" in x[1:] for x in options)
+
+
 def shell_code_indexes(argv: list[str]) -> list[int]:
     """The indexes of the words a shell started with ``-c`` (``bash -c``, ``sh -xc``) may run as its code, first the word after
     the option. Options may follow ``-c`` (``bash -c -x 'CODE'``, ``sh -c -- 'CODE'``, ``bash -c -o pipefail 'CODE'``), and then
@@ -100,6 +119,7 @@ def _substitutions(data: str) -> list[tuple[int, int]]:
     An unclosed one runs to the end of the text. One whose first character is escaped (``\\$(x)``) is text."""
     spans: list[tuple[int, int]] = []
     n, i = len(data), 0
+    closing = _closing(data) if "$((" in data else {}
     while len(spans) <= _MAX_SUBSTITUTIONS and i < n:
         a, b = data.find("$(", i), data.find("`", i)
         if a < 0 and b < 0:
@@ -111,13 +131,18 @@ def _substitutions(data: str) -> list[tuple[int, int]]:
             i = b + 1
             continue
         if b < 0 or 0 <= a < b:
-            if data.startswith("$((", a):  # arithmetic: what is inside is read when it holds a substitution of its own
+            # arithmetic: what is inside is read when it holds a substitution of its own. One that is never closed is too
+            if data.startswith("$((", a) and (a + 2 not in closing or arithmetic_end(data, a, closing) > 0):
                 i = a + 3
                 continue
             depth, j = 1, a + 2
             while j < n and depth:
                 depth += (data[j] == "(") - (data[j] == ")")
                 j += 1
+                if not depth and (end := _after_case(data, a + 2, j)) > 0:   # $(case x in x) ...: a pattern, not the end
+                    if spans[-1:] != [(a + 2, j - 1)]:
+                        spans.append((a + 2, j - 1))   # read to here as well: the stricter reading counts
+                    depth, j = 1, end
             spans.append((a + 2, j - 1 if depth == 0 else j))
             i = j
         else:
@@ -125,6 +150,21 @@ def _substitutions(data: str) -> list[tuple[int, int]]:
             spans.append((b + 1, n if j < 0 else j))
             i = n if j < 0 else j + 1
     return spans
+
+
+_CASE_OPEN = re.compile(r"(?:(?<![^;&|(){\n])|\b(?:do|then|else|if|while|until|elif|time)[ \t]|[;&|(){\n][ \t])[ \t]{0,40}"
+                        r"case[ \t][^;&|]{0,400}?[ \t\n]in(?=[\s(])")   # where a command starts: ``echo case x in`` is text
+_CASE_CLOSED = re.compile(r"(?<![\w./$-])esac\b")
+
+
+def _after_case(data: str, start: int, end: int) -> int:
+    """Where to read on when the parenthesis before ``end`` closes a pattern of a ``case`` that began after ``start``, and not
+    the substitution: after its ``esac``. -1 when no ``case`` is open there."""
+    opened = [m.end() for m in _CASE_OPEN.finditer(data, start, end)]
+    if not opened or _CASE_CLOSED.search(data, opened[-1], end):
+        return -1
+    closed = _CASE_CLOSED.search(data, end)
+    return closed.end() if closed else -1
 
 
 def _strip_keywords(argv: list[str]) -> list[str]:

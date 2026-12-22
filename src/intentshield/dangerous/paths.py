@@ -11,7 +11,7 @@ from pathlib import Path
 
 from intentshield.shell.lexical import without_logins, without_selectors
 
-from .core import _EVENT_HOMES, _PATH_CAP, _PATH_CAP_WHY, _WORKDIR, ASK, DENY, _bin, _note_cap
+from .core import _CALL_PATHS, _PATH_CAP, _PATH_CAP_WHY, _WORKDIR, ASK, DENY, _bin, _note_cap
 from .writes import _EDITORS
 
 # --- paths -----------------------------------------------------------------------------------------------------
@@ -70,12 +70,18 @@ def _homes() -> tuple[str, ...]:
     the harness gave one), then the ``HOME`` and ``USERPROFILE`` of this process and the home of the user it runs as, each with
     its real path. A path under one of them is a home path whatever its place in the file system (``/mnt/c/Users/x``,
     ``/workspace``); ``/Users/<name>``, ``/home/<name>`` and ``/root`` are home directories whoever's they are."""
-    raw = [*_EVENT_HOMES.get(), os.environ.get("HOME", ""), os.environ.get("USERPROFILE", "")]
+    call = _CALL_PATHS.get()
+    if call and call.found is not None:
+        return call.found
+    raw = [*(call.named if call else ()), os.environ.get("HOME", ""), os.environ.get("USERPROFILE", "")]
     try:
         raw.append(str(Path.home()))
     except (RuntimeError, KeyError, OSError):
         pass
-    return _clean_homes(tuple(h for h in raw if h))
+    homes = _clean_homes(tuple(h for h in raw if h))
+    if call:
+        call.found = homes
+    return homes
 
 
 @lru_cache(maxsize=32768)
@@ -118,6 +124,15 @@ def _as_written(path: str) -> str:
 def _norm(path: str) -> str:
     """A path with the home directory as ``~``, ``..`` resolved and a trailing glob removed: ``/Users/x/../x/*`` is ``~``, and
     so is ``~/../x`` (the climb past the home directory is made on the real path, so what comes back down is read as it is)."""
+    call = _CALL_PATHS.get()
+    if call is None or len(path) > _PATH_CAP:
+        return _normal(path)
+    if path not in call.normal:
+        call.normal[path] = _normal(path)
+    return call.normal[path]
+
+
+def _normal(path: str) -> str:
     p = path.strip().strip("\"'")
     if not p:
         return ""
@@ -502,6 +517,15 @@ def _cred_level(path: str) -> tuple[str, str] | None:
     collapsed) is not read: it is asked about, never passed as safe."""
     if not path:
         return None
+    call = _CALL_PATHS.get()
+    if call is None or len(path) > _PATH_CAP:
+        return _level(path)
+    if path not in call.levels:
+        call.levels[path] = _level(path)
+    return call.levels[path]
+
+
+def _level(path: str) -> tuple[str, str] | None:
     found = _cred_level_as_written(path)
     if (found is None or found[0] != DENY) and len(path) <= _PATH_CAP and (globbed := _cred_dir_level(_clean_path(path))):
         return globbed if found is None or globbed[0] == DENY else found

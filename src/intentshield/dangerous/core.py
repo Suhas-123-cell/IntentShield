@@ -1,7 +1,10 @@
 """The limits, the verdict a rule gives (``Hit``) and the parsed stage of a command that the other modules share."""
 from __future__ import annotations
 
+import contextlib
+import functools
 import re
+from collections.abc import Generator, Iterable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -23,8 +26,32 @@ DENY, ASK = "deny", "ask"
 # ``assess_shell`` and ``assess_file``; empty means the process's own).
 _WORKDIR: ContextVar[str] = ContextVar("intentshield_workdir", default="")
 
-# Home directories the event names beyond the running user's own (see ``paths._homes``), set the same way.
-_EVENT_HOMES: ContextVar[tuple[str, ...]] = ContextVar("intentshield_event_homes", default=())
+# The directory of the hook's database when it is not ``~/.intentshield``: the allow list, the user's rules and the decision
+# log are next to it, and are protected as they are there (set by ``harness.events.handle``).
+_STATE_DIR: ContextVar[str] = ContextVar("intentshield_state_dir", default="")
+
+
+@contextlib.contextmanager
+def state_dir(path: str) -> Generator[None, None, None]:
+    """The verdicts asked for in this block protect IntentShield's own files in ``path``. "": there are none there."""
+    token = _STATE_DIR.set(path)
+    try:
+        yield
+    finally:
+        _STATE_DIR.reset(token)
+
+
+@dataclass
+class _CallPaths:
+    """The home directories the event names, and what the path rules worked out with them while the call is read: a line may hold
+    one path thousands of times."""
+    named: tuple[str, ...]
+    found: tuple[str, ...] | None = None
+    normal: dict[str, str] = field(default_factory=dict)
+    levels: dict[str, tuple[str, str] | None] = field(default_factory=dict)
+
+
+_CALL_PATHS: ContextVar[_CallPaths | None] = ContextVar("intentshield_call_paths", default=None)
 
 
 def _is_opt(arg: str, *names: str) -> bool:
@@ -60,6 +87,7 @@ class Hit:
     limit: str = ""  # set on an ask raised because the command passes a limit of the reader (what could not be read, in words)
     firm: bool = False  # an ask the allow list never relaxes: a deny the prompt softened, or one about the guard's own files
     grave: bool = False  # an ask (of the infrastructure rules) that ``--review never``, with no one to ask, turns into a deny
+    rule: str = field(default="", compare=False)   # the id of the group of rules that made it, one of ``RULE_IDS``
 
     def __post_init__(self) -> None:
         if len(self.reason) > 400:  # a reason that quotes a padded path stays readable
@@ -68,10 +96,37 @@ class Hit:
             self.limit = _LONG_WORD.sub(lambda m: m[0][:60] + "..." + m[0][-30:], self.limit)
 
 
+# The groups of rules, as ``intentshield check`` names them, and what each is about.
+RULE_IDS = {
+    "files.delete": "removes, empties or moves away files or folders",
+    "files.mode": "changes who may read, write or own files",
+    "files.link": "makes a link into a protected folder",
+    "files.write": "writes a file that runs or configures later sessions",
+    "disk": "writes to a disk or formats one",
+    "git": "discards work or rewrites shared history in a repository",
+    "infra": "changes infrastructure, a database, a cluster or a published package",
+    "secrets.read": "reads or prints a key, a password store or a file that holds secrets",
+    "send": "sends data to another machine",
+    "remote-code": "runs code that was downloaded or decoded, unread",
+    "shell.text": "a fork bomb, a reverse shell or a raw socket",
+    "guard": "changes or reads IntentShield's own files, settings or commands",
+    "unread": "could not be read in full",
+    "session": "sends a value or reaches an address that the session's history, not the user, brought up",
+}
+
+
+def _tag(rule: str, hits: Iterable[Hit | None]) -> list[Hit]:
+    """The hits, each with the id of its group unless a rule further in gave it one."""
+    found = [hit for hit in hits if hit is not None]
+    for hit in found:
+        hit.rule = hit.rule or rule
+    return found
+
+
 def _limit_hit(why: str, trigger: str = "") -> Hit:
     """An ask raised because the command passes a limit of the reader: the part past it was not read. With ``--review never``
     there is no one to ask, so the hook refuses it."""
-    return Hit(ASK, why, trigger, limit=why)
+    return Hit(ASK, why, trigger, limit=why, rule="unread")
 
 
 # The limits met while one call is read, for the places that return a path's verdict as a pair, not a ``Hit`` (the path rules).
@@ -108,7 +163,15 @@ class _Stage:
 
 
 def _bin(word: str) -> str:
+    """The name of a program without its path and version, in lower case."""
+    return _short_bin(word) if len(word) <= 200 else _read_bin(word)
+
+
+def _read_bin(word: str) -> str:
     if word == ".":   # the shell's ``source``
         return "."
     name = PurePosixPath(word).name.lower()
     return re.sub(r"^(python|perl|ruby|php)[\d.]+$", r"\1", name)
+
+
+_short_bin = functools.lru_cache(maxsize=4096)(_read_bin)   # one line may ask it of the same few words a million times

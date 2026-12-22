@@ -12,7 +12,7 @@ import shlex
 import pytest
 
 from intentshield.dangerous import assess_shell
-from intentshield.dangerous.core import _EVENT_HOMES
+from intentshield.dangerous.core import _CALL_PATHS, _CallPaths
 from intentshield.dangerous.paths import _named_secret
 from intentshield.dangerous.runners import _ADDED_WRAPPERS, _SUB_RUNNERS, _WRAPPERS
 
@@ -36,11 +36,11 @@ def verdict(command: str, cwd: str = "") -> str:
 
 def asked_about(words: list[str]) -> bool:
     """What the rule for a key or credential file named as an argument says of ``words``, read as an ordinary program."""
-    token = _EVENT_HOMES.set((HOME,))
+    token = _CALL_PATHS.set(_CallPaths((HOME,)))
     try:
         return _named_secret(words) is not None
     finally:
-        _EVENT_HOMES.reset(token)
+        _CALL_PATHS.reset(token)
 
 
 ADDED = sorted(_ADDED_WRAPPERS)

@@ -308,7 +308,7 @@ def test_the_log_is_private_versioned_and_forgets_old_rows(tmp_path):
     path = tmp_path / "state" / "decisions.db"
     assert path.stat().st_mode & 0o077 == 0
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == decisions.SCHEMA_VERSION == 2
+        assert db.execute("PRAGMA user_version").fetchone()[0] == decisions.SCHEMA_VERSION == 3
     log = DecisionLog(path, clock=lambda: now[0])
     assert [r["decision"] for r in log.rows()] == ["deny", "allow"]
     log.close()
@@ -807,7 +807,7 @@ def test_a_log_of_the_first_version_is_read_and_then_migrated(tmp_path, home, ca
     assert [(r["reason"], r["refused"]) for r in rows(tmp_path)] == [
         ("old reason", False), ("IntentShield: cat reads .env, an environment file.", True)]
     with closing(sqlite3.connect(tmp_path / "decisions.db")) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert db.execute("PRAGMA user_version").fetchone()[0] == decisions.SCHEMA_VERSION
 
 
 def test_the_migration_adds_the_column_once(tmp_path):
@@ -1166,8 +1166,24 @@ def test_log_json_is_one_object_a_line(tmp_path, home, capsys):
     records = [json.loads(line) for line in out.splitlines()]
     assert code == 0 and len(records) == 6
     assert set(records[0]) == {"at", "harness", "session", "cwd", "event", "tool", "kind", "decision", "reason", "target",
-                               "enforced", "refused"}
+                               "rule", "enforced", "refused"}
     assert [r["decision"] for r in records] == ["allow", "allow", "deny", "ask", "deny", "warn"]
+
+
+@pytest.mark.parametrize("harness", ["claude", "codex", "cursor", "gemini"])
+def test_the_log_names_the_rule_that_held_a_call(tmp_path, home, capsys, harness):
+    from intentshield.harness import ownrules
+
+    own = ownrules.OwnRules((ownrules.Rule("deny", "command", "make deploy"),))
+    with closing(HarnessGuard(tmp_path / "hooks.db", builtin_tools=True, own=own)) as guard:
+        for command in ("rm -rf ~", "make deploy", "rm -rf ~", "ls"):
+            event = shell_event(harness, command, tmp_path)
+            guard.last_rule = ""
+            reply = handle(harness, event, guard)
+            decisions.record(tmp_path / "decisions.db", harness, event, reply, rule=guard.last_rule)
+    assert [r["rule"] for r in rows(tmp_path)] == ["files.delete", "own.command:make deploy", "files.delete", ""]
+    out, code = log_command(capsys, "--db", str(tmp_path / "hooks.db"))
+    assert code == 0 and "held by: files.delete 2, own.command:make deploy 1" in out and "[files.delete]" in out
 
 
 def test_log_with_nothing_recorded_says_how_rows_get_there(tmp_path, home, capsys):

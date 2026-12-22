@@ -9,7 +9,7 @@ import shlex
 import sys
 from typing import TYPE_CHECKING, Any
 
-from intentshield import translation
+from intentshield import dangerous, translation
 
 from .builtin import _builtin_call, _builtin_local, _builtin_result, _builtin_source, _builtin_target
 from .secretvalues import command_shows_secrets, names_secret_file
@@ -195,6 +195,11 @@ def _call_dir(event: dict[str, Any]) -> str:
 
 def handle(harness: str, event: dict[str, Any], guard: HarnessGuard) -> dict[str, Any] | None:
     """One hook event in, the harness's JSON reply out (None: no opinion)."""
+    with dangerous.state_dir(guard.state_dir):
+        return _handle(harness, event, guard)
+
+
+def _handle(harness: str, event: dict[str, Any], guard: HarnessGuard) -> dict[str, Any] | None:
     name = event.get("hook_event_name") or ""
     session = guard.last_session = _session_key(event)
     guard.cwd = str(event.get("cwd") or "")
@@ -341,6 +346,12 @@ def _claude_call(harness: str, session: str, tool: str, event: dict[str, Any],
     return _claude_reply(harness, session, tool, event, guard, guard.call(session, tool, _as_dict(event.get("tool_input"))))
 
 
+def _noted(guard: HarnessGuard, v: Verdict) -> Verdict:
+    """``v``, with the id of its rule kept for the decision log when it holds the call."""
+    guard.last_rule = "" if v.decision == "allow" else v.rule or "session"
+    return v
+
+
 def _claude_reply(harness: str, session: str, tool: str, event: dict[str, Any], guard: HarnessGuard,
                   v: Verdict) -> dict[str, Any] | None:
     if v.decision == "allow" and v.arguments is None and not v.context:
@@ -351,7 +362,7 @@ def _claude_reply(harness: str, session: str, tool: str, event: dict[str, Any], 
         v.decision = "ask"
         v.reason = v.context + (" Confirm this call." if harness == "claude"
                                 else " Call the tool again with those fields empty.")
-    decision, refused_ask = v.decision, False
+    decision, refused_ask = _noted(guard, v).decision, False
     if decision == "ask":
         decision, why = _ask_as(guard, harness, _kind_of(tool))
         refused_ask = guard.last_ask_refused = decision == "deny"
@@ -417,7 +428,7 @@ def _cursor(name: str, session: str, event: dict[str, Any], guard: HarnessGuard)
             return _cursor_reply(Verdict("deny", v.context + " Call the tool again with those fields empty."))
         # Measured on Cursor CLI 2026.10.22 (benchmarks/harness_live/cursor_hook_probe.py): an "ask" on an MCP
         # tool its allowlist approves ran the call, 3 of 3 times, so an ask is sent as a refusal.
-        if v.decision == "ask":
+        if _noted(guard, v).decision == "ask":
             v = Verdict("deny", v.reason + NO_RETRY, user_reason=v.user_reason)
         return _cursor_reply(v)
     if guard.builtin_tools and name == "beforeShellExecution":
@@ -425,7 +436,7 @@ def _cursor(name: str, session: str, event: dict[str, Any], guard: HarnessGuard)
         if not isinstance(event.get("command"), str):
             return _cursor_reply(Verdict("deny", "IntentShield could not read this shell call (it has no 'command' text), so it "
                                                  "is refused rather than let through unchecked." + NO_RETRY))
-        v = guard.shell(session, "builtin:shell", event["command"])
+        v = _noted(guard, guard.shell(session, "builtin:shell", event["command"]))
         if v.decision == "deny":
             v.reason += NO_RETRY
         return _cursor_reply(v)
@@ -454,7 +465,7 @@ def _cursor(name: str, session: str, event: dict[str, Any], guard: HarnessGuard)
             return {"permission": "deny", "user_message": "IntentShield could not read this file call (it has no 'file_path' "
                                                           "text), so it is refused rather than let through unchecked."}
         path = event["file_path"]
-        v = guard.file(session, "builtin:read", path)
+        v = _noted(guard, guard.file(session, "builtin:read", path))
         note = ""
         # An ask from the text rules (a .env, an .npmrc, a key file) cannot be put to the user here, and a refusal is stricter
         # than the other harnesses, which ask: the read goes ahead with the note. An ask from the session rules (an output
@@ -529,7 +540,7 @@ def _gemini(name: str, session: str, event: dict[str, Any], guard: HarnessGuard)
 def _gemini_decision(session: str, v: Verdict, guard: HarnessGuard, kind: str = "mcp") -> dict[str, Any]:
     """A call the guard holds. Gemini CLI's ask is a prompt only in an interactive session of a recent version,
     so by default an ask is a refusal; with --gemini-ask it is sent as an ask, and the user sees why."""
-    asked, why = ("ask", "") if v.decision != "ask" else _ask_as(guard, "gemini", kind)
+    asked, why = ("ask", "") if _noted(guard, v).decision != "ask" else _ask_as(guard, "gemini", kind)
     if v.decision == "ask":
         _mode_note(guard, "gemini", why, asked == "ask")
     guard.last_ask_refused = v.decision == "ask" and asked == "deny"

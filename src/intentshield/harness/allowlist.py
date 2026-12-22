@@ -279,13 +279,17 @@ def _entry(raw: Any) -> Entry | None:
 
 
 def save(path: Path, entries: list[Entry]) -> None:
-    """Writes the list whole, to a new file that then takes the old one's place, readable by the user alone."""
-    _private_dir(path.parent)
     rows = [{k: v for k, v in (("kind", e.kind), ("pattern", e.pattern), ("dir", e.dir), ("real", e.real), ("added", e.added))
              if v not in ("", 0.0)} for e in entries]
     body = json.dumps({"version": VERSION, "entries": rows}, indent=2, ensure_ascii=True) + "\n"
     if len(body) > MAX_FILE:   # the reader would refuse it, and the hooks would then relax nothing
         raise ValueError(f"the list would be larger than {MAX_FILE} bytes; remove an entry first")
+    write_private(path, body)
+
+
+def write_private(path: Path, body: str) -> None:
+    """Writes the text whole, to a new file that then takes the old one's place, readable by the user alone."""
+    _private_dir(path.parent)
     scratch = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     handle = os.open(scratch, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:

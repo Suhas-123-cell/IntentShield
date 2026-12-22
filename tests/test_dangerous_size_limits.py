@@ -231,6 +231,11 @@ DANGEROUS_BOUNDS = {
                     + d.removeprefix("rm -rf "),
     "dangerous._MAX_SUBSTITUTIONS": lambda d: "echo " + "$(true) " * (core._MAX_SUBSTITUTIONS + 1) + f"$({d})",
     "dangerous._UNWRAP_LIMIT": lambda d: "sudo " * (runners._UNWRAP_LIMIT + 1) + d,
+    "dangerous._MAX_FILLED_LINE": lambda d: "v='" + "a" * 5000 + "'; " + ("echo " + "$v" * 79 + "; ") * (
+        variables._MAX_FILLED_LINE // 395_000 + 1) + d,
+    "dangerous._MAX_CUT": lambda d: "v='" + "a " * 5000 + "'; " + "echo $v; " * (variables._MAX_CUT // 5000 + 1) + "x='"
+                                    + d[:d.rindex(" ")] + "'; $x" + d[d.rindex(" "):],
+    "dangerous._MAX_FILLED": lambda d: "v='" + "a" * 5000 + "'; echo " + "$v" * (variables._MAX_FILLED // 5000 + 1) + "; " + d,
     "dangerous._MAX_VARIANTS": lambda d: "for x in " + " ".join(["a"] * (variables._MAX_VARIANTS + 1)) + f"; do {d}; done",
     "dangerous._BRACE_ARG": lambda d: "rm -rf {" + ",".join(["a"] * 160) + ",/}",
     "dangerous._BRACE_ALTS": lambda d: "rm -rf {" + ",".join("abcdefghijklmnopq") + ",/}",
@@ -309,3 +314,17 @@ def test_a_command_of_thousands_of_tilde_words_costs_linear_time():
         within(1.0, assess_shell, "~a " * words)
     within(2.0, assess_shell, "cat " + " ".join(f"~user{i}/x" for i in range(2000)))
     assert verdict("cat ~a ~b ~c") == "allow" and verdict("cat ~a/../.ssh/id_rsa ~b") == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "d=$HOME; rm -rf $d", "x=rm; $x -rf ~", "f=/dev/sda1; mkfs.ext4 $f", "d=$HOME/" + "./" * 50 + "; rm -rf" + " $d" * 30,
+    "d=$HOME/" + "./" * 50 + "; rm -rf " + "$v " * 45 + "$d", "bash -c 'rm -rf ~'", "echo $(rm -rf ~)", "echo 'rm -rf ~' | sh",
+    "d=~; bash -c \"rm -rf $d\"", "c='rm -rf ~'; eval \"$c\"", "bash -c \"bash -c 'rm -rf ~'\"",
+    "bash -c \"echo " + "q" * 210 + "; echo \\\"x\\\"; rm -rf ~\"", "bash -c $'echo " + "q" * 210 + "\\nrm -rf ~'",
+    "bash <<< \"$w; rm -rf ~\"", "eval echo " + "q" * 210 + " \\; rm -rf '~'",
+])
+def test_long_values_do_not_hide_the_short_ones_that_a_command_uses(command):
+    padding = ("v='" + "w " * 10_000 + "'; " + "echo $v$v$v$v$v$v$v$v$v$v; " * (variables._MAX_FILLED_LINE // 200_000 + 5)
+               + "w='" + "w " * 490 + "'; " + "".join(f'sh -c "$w {n}"; ' for n in range(150)))
+    hit = dangerous.assess_shell(padding + command, "")
+    assert hit is not None and hit.decision == "deny"

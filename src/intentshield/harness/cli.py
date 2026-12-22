@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 from intentshield import translation
 
-from . import allowlist, decisions
+from . import allowlist, decisions, ownrules
 from .events import _session_key, handle
 from .guard import HarnessGuard
 from .text import _no_surrogates
@@ -220,7 +220,8 @@ def main(argv: list[str] | None = None) -> None:
                              review_output_sourced_arguments=not args.allow_sourced_reads,
                              judge_outputs=args.judge_outputs, builtin_tools=args.builtin_tools,
                              gemini_ask=args.gemini_ask, judge_pause=True,
-                             allow=_allow_list(args, event, given), infra_rules=args.infra_rules)
+                             allow=_allow_list(args, event, given), infra_rules=args.infra_rules,
+                             own=ownrules.for_hook(args.db) if event.get("hook_event_name") in translation.CALL_EVENTS else None)
         if not args.no_translate:
             guard.translation = translation.resolve(args.harness, event)
             if event.get("hook_event_name") in translation.CALL_EVENTS:
@@ -235,7 +236,7 @@ def main(argv: list[str] | None = None) -> None:
         reply = handle(args.harness, event, guard)
         decisions.record(log, args.harness, event, reply, enforced=not args.log_only, flagged=guard.last_result,
                          builtin_tools=args.builtin_tools, relaxed=guard.last_relaxed, ask_refused=guard.last_ask_refused,
-                         note=guard.last_mode_note, hide=guard.hide_secrets)
+                         rule=guard.last_rule, note=guard.last_mode_note, hide=guard.hide_secrets)
         if args.log_only:  # nothing is answered, so nothing is said about settings that loosen an answer either
             reply = decisions.silent(args.harness, event)
         else:

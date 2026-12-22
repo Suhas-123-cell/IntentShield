@@ -37,12 +37,18 @@ def use_wal(db: sqlite3.Connection) -> None:
     """Switches the database to write-ahead logging, so that readers and a writer overlap. The switch needs the file alone and
     does not wait for the busy timeout, so of several processes that open a database for the first time at one moment, all but
     one can be told that it is locked. That is no error: the mode is kept in the file, the other process or the next one to
-    open it sets it, and until then the locks of the older mode hold."""
+    open it sets it, and until then the locks of the older mode hold. The switch waits a moment and not the whole busy timeout,
+    since what follows waits for that: a file that stays locked is not waited for twice."""
+    wait = int(db.execute("PRAGMA busy_timeout").fetchone()[0])
+    db.execute(f"PRAGMA busy_timeout={min(wait, 200)}")
     try:
         db.execute("PRAGMA journal_mode=WAL")
     except sqlite3.OperationalError as exc:
-        if exc.sqlite_errorcode & 0xFF not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+        # an error that passes is not one yet either: what follows meets it again if it stays
+        if exc.sqlite_errorcode & 0xFF not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) and not passing(exc):
             raise
+    finally:
+        db.execute(f"PRAGMA busy_timeout={wait}")
 
 
 OPEN_ATTEMPTS, OPEN_PAUSE = 9, 0.025   # 0.2 seconds in all

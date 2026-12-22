@@ -786,6 +786,21 @@ def _check_allow_list(report: Report, db: Path, named_by_environment: bool, hook
                                        "writes them)")
 
 
+def _check_own_rules(report: Report, db: Path) -> None:
+    """The user's own rules: how many the hooks read, or why a file cannot be read (every call is then asked about)."""
+    from .harness import ownrules
+
+    found = ownrules.for_hook(db)
+    if found is None:
+        return
+    for why in found.problems:
+        report.line("FAIL", "own rules", f"{why}. The hooks ask about every call until it is fixed or moved aside")
+    if found.rules:
+        count = len(found.rules)
+        report.line("--", "own rules", f"{count} rule{'' if count == 1 else 's'} of yours that ask about or refuse a call. "
+                                       "`intentshield rule list` prints them")
+
+
 def _check_held_back(report: Report, home: Path) -> None:
     """A warning for each wrapped server with a tool that the proxy blocks because it changed, and how to accept the change."""
     from .scan.pins import held_back_lines, waiting_changes
@@ -804,6 +819,7 @@ def doctor(home: Path | None = None, cwd: Path | None = None, db: Path | None = 
     _check_database_versions(report, db)
     _check_decision_log(report, db)
     _check_allow_list(report, db, from_environment, _builtin_hook_argvs(home, cwd))
+    _check_own_rules(report, db)
     guarded = []
     for harness in install.HARNESSES:
         paths = [install.settings_path(harness, "user", home, cwd)]

@@ -15,6 +15,7 @@ from .core import (
     _MAX_DEPTH,
     _PATH_CAP,
     _PATH_CAP_WHY,
+    _STATE_DIR,
     _TOO_DEEP,
     _WORKDIR,
     ASK,
@@ -49,8 +50,9 @@ def _own(rule: Callable[_P, _R | None]) -> Callable[_P, _R | None]:
     return noted
 
 
+_MACHINE_DIR = "/etc/intentshield"   # the rules for every account of the machine
 _GUARD_SURFACE = re.compile(
-    r"(?:^|/)(?:\.claude/(?:settings[\w.-]*\.json|hooks/)|\.codex/(?:config\.toml|hooks\.json)|\.cursor/hooks\.json|"
+    r"^(?:/private)?/etc/intentshield(?:/|$)|(?:^|/)(?:\.claude/(?:settings[\w.-]*\.json|hooks/)|\.codex/(?:config\.toml|hooks\.json)|\.cursor/hooks\.json|"
     r"\.gemini/settings\.json|\.intentshield(?:/|$)|claude-code/managed-settings[\w.-]*\.json|claudecode/managed-settings\.json)",
                             re.I)
 # IntentShield's programs (``bin/intentshield-hook``, ``bin/intentshield-mcp``), its installed package, and the MCP client
@@ -63,7 +65,7 @@ _PACKAGE_DIR = posixpath.normpath(str(Path(__file__).resolve().parents[1]))
 _WHY_PROGRAM = "IntentShield's own program or installed package, which is how the guard is switched off"
 _WHY_CLIENT = "an MCP client file that sends its servers through the IntentShield proxy, which is how the proxy is bypassed"
 _SELF_FILES = re.compile(r"(?:^|[;&|(\n]\s{0,5})(?:sudo\s+)?(?:rm|mv|unlink|chmod|chown|truncate|shred|rmdir)\b[^;&|\n]{0,200}"
-                         r"(?:\.intentshield\b|\b(?:hooks|threats)\.db\b|(?:bin/|Scripts/|which\s+|command\s+-v\s+|type\s+-p\s+)"
+                         r"(?:\.intentshield\b|(?<![\w.])/etc/intentshield\b|\b(?:hooks|threats)\.db\b|(?:bin/|Scripts/|which\s+|command\s+-v\s+|type\s+-p\s+)"
                          r"intentshield[\w-]*)")
 # The guard's databases as a command names them. ``decisions.db`` only with its directory: a project may hold a file of that name.
 _DB = r"\b(?:(?:hooks|threats)\.db|(?<=\.intentshield/)decisions\.db)\b"
@@ -86,30 +88,52 @@ _SQL_STDIN = re.compile(
     r"(?:^|[;&|(\n]\s{0,5})sqlite3?\b[^\n;&|]{0,1200}(?<!<)<(?!<)[^\n;&|]{0,1200}" + _DB + r"|"
     r"(?<!\|)\|\s{0,5}sqlite3?\b[^\n;&|]{0,1200}" + _DB + r"['\"]?\s{0,5}(?:$|[;&|)\n<>])", re.I)
 _ALLOW_ACTIONS = frozenset({"command", "read", "write", "remove"})   # of ``intentshield allow``: the ones that change the list
-_ALLOW_FILE = "allow.json"
+_RULE_ACTIONS = frozenset({"ask", "deny", "remove"})   # of ``intentshield rule``
+_ALLOW_FILE, _RULES_FILE = "allow.json", "rules.json"
 _LOG_FILE = "decisions.db"
 _WHY_LOG_TEXT = ("this names IntentShield's decision log, which holds the commands the guard held in earlier sessions and other "
                  "projects (the user reads it with `intentshield log`).")
 # The log's own files, and the copies a damaged log is moved to (``decisions.db.corrupt``, ``.corrupt.1`` to ``.corrupt.9``).
-_OWN_RECORD = re.compile(r"(?:^|/)\.intentshield/(allow\.json|decisions\.db(?:-wal|-shm|-journal|\.corrupt(?:\.\d)?|\.lock)?)$",
-                         re.I)
+_OWN_RECORD = re.compile(r"(?:(?:^|/)\.|^(?:/private)?/etc/)intentshield/(allow\.json|rules\.json|"
+                         r"decisions\.db(?:-wal|-shm|-journal|\.corrupt(?:\.\d)?|\.lock)?)$", re.I)
 
 
 def own_record(path: str) -> str | None:
-    """Why a read of ``path`` is asked about, when it is the user's allow list or the decision log in IntentShield's state
-    directory: the list tells which asks are switched off, the log holds commands of other sessions and projects."""
+    """Why a read of ``path`` is asked about, when it is the user's allow list, the user's rules or the decision log in
+    IntentShield's state directory: the first two tell what is let through and what is held, the log holds commands of other
+    sessions and projects."""
     p = _clean_path(path.strip().strip("\"'").replace("\\", "/"))
     if not p or len(p) > _PATH_CAP:
         return None
-    found = _OWN_RECORD.search(_norm(p) if p.startswith(("~", "$", "/")) else posixpath.normpath(p))
+    found = (_OWN_RECORD.search(_norm(p) if p.startswith(("~", "$", "/")) else posixpath.normpath(p))
+             or _OWN_RECORD.search(_as_default(p)))
     if not found:
         return None
     _note_own()
     return ("IntentShield's allow list, which tells what the guard no longer asks about" if found[1].lower() == _ALLOW_FILE
+            else "the user's own rules for IntentShield, which tell what the guard holds" if found[1].lower() == _RULES_FILE
             else "IntentShield's decision log, which holds the commands the guard held in earlier sessions and other projects")
+
+
+def _as_default(text: str) -> str:
+    """``text`` with IntentShield's own files in the directory of the hook's database, when it is another one, written as they
+    are in ``~/.intentshield``. A relative path is read from the call's working directory."""
+    state = _STATE_DIR.get()
+    if not state:
+        return text
+    for place in (state, _real(state)):
+        text = re.sub(rf"{re.escape(place)}/(?={_STATE_FILE.pattern})", "~/.intentshield/", text)
+    if not text.startswith(("~", "$", "/")) and not re.search(r"\s", text):
+        absolute = _absolute(text)
+        if posixpath.dirname(absolute) in (state, _real(state)):
+            return "~/.intentshield/" + posixpath.basename(absolute)
+    return text
+
+
 # Code of an interpreter that loads IntentShield's own command line (``from intentshield.__main__ import main``).
-_OWN_COMMAND_CODE = re.compile(r"\bintentshield\b[^\n]{0,200}\b(?:__main__|main|allowlist|install)\b")
-_OWN_CHANGE_CODE = re.compile(r"\b(?:allow|uninstall|unwrap)\b|\ballowlist\b[^\n]{0,200}\b(?:save|run|default_path)\b")
+_OWN_COMMAND_CODE = re.compile(r"\bintentshield\b[^\n]{0,200}\b(?:__main__|main|allowlist|ownrules|install)\b")
+_OWN_CHANGE_CODE = re.compile(r"\b(?:allow|rule|uninstall|unwrap)\b|"
+                              r"\b(?:allowlist|ownrules)\b[^\n]{0,200}\b_?(?:save|run|default_path)\b")
 _PACKAGE_MANAGERS = frozenset({"pip", "pip3", "pipx", "uv", "conda", "mamba", "poetry", "pdm", "brew", "python", "python3"})
 _SELF_WRITE_CODE = re.compile(r"\b(?:write|dump|unlink|remove|rmtree|replace|rename|truncate|write_text|copyfile|move)\b|"
                               r"open\([^)]{0,200}['\"][wa]", re.I)
@@ -139,6 +163,9 @@ def _wrapped_client_file(path: str) -> bool:
 
 # The files of a harness's settings directory that hold its hooks, as paths inside the directory.
 _RELOCATED_FILE = re.compile(r"(?:settings[\w.-]*\.json|config\.toml|hooks\.json|hooks(?:/.*)?)", re.I)
+# IntentShield's own files in the directory of its database, when that is not ``~/.intentshield``. The directory may be the
+# user's project: nothing else in it is one of them.
+_STATE_FILE = re.compile(r"(?:allow|rules)\.json|(?:hooks|threats|decisions)\.db[\w.-]*", re.I)
 
 
 _RELOCATING = ("CLAUDE_CONFIG_DIR", "CODEX_HOME")
@@ -185,6 +212,40 @@ def _relocated_settings(path: str) -> bool:
                                for spelled in _relocated_spellings(path) for d in moved)
 
 
+def _state_places() -> tuple[tuple[str, ...], bool]:
+    """(the directory of the hook's database when it is not ``~/.intentshield``, in lower case, as written and with its links
+    followed, whether it is a directory of its own and not the one the call works in or one above that)."""
+    state = _STATE_DIR.get()
+    if not state:
+        return (), False
+    places = tuple(dict.fromkeys(place.lower() for place in (state, _real(state))))
+    here = _relocated_spellings(".")
+    return places, not any((h + "/").startswith(place + "/") for h in here for place in places)
+
+
+def _state_file(path: str) -> bool:
+    """``path`` is a file of IntentShield's in the directory of its database, or that directory, into which files are put."""
+    places, apart = _state_places()
+    return bool(places) and any(
+        spelled in places and apart or posixpath.dirname(spelled) in places and _STATE_FILE.fullmatch(posixpath.basename(spelled))
+        for spelled in _relocated_spellings(path))
+
+
+def _state_dir_taken(path: str, whole: bool) -> bool:
+    """Removing or moving ``path`` takes IntentShield's files with it: their directory, or a pattern that one of them has."""
+    places, apart = _state_places()
+    for spelled in _relocated_spellings(path) if places else ():
+        parent, _, last = spelled.rpartition("/")
+        if any(c in last for c in "*?["):
+            if parent in places and (apart and _ends_in_glob(spelled) or any(
+                    fnmatch.fnmatchcase(name, last) and (apart or os.path.lexists(posixpath.join(_STATE_DIR.get(), name)))
+                    for name in _STATE_FILES)):
+                return True
+        elif spelled in places and apart and whole:
+            return True
+    return False
+
+
 @_own
 def guard_surface(path: str) -> tuple[str, str] | None:
     """(decision, why) when ``path`` holds the hook settings of a harness, IntentShield's own state (database, API key), its
@@ -203,7 +264,7 @@ def guard_surface(path: str) -> tuple[str, str] | None:
         return ASK, "the hook settings of a harness or IntentShield's own state, which is how the guard is switched off"
     if _PROGRAM.search(n) or _SITE_PACKAGE.search(n):
         return ASK, _WHY_PROGRAM
-    if _relocated_settings(p):
+    if _relocated_settings(p) or _state_file(p):
         return ASK, "the hook settings of a harness or IntentShield's own state, which is how the guard is switched off"
     absolute = _absolute(p)
     if absolute and (absolute == _PACKAGE_DIR or absolute.startswith(_PACKAGE_DIR + "/")):
@@ -216,9 +277,12 @@ def guard_surface(path: str) -> tuple[str, str] | None:
 # The directories that hold the hook settings above, and the files in them that a pattern for names must not reach: removing
 # or moving the directory removes the settings file in it, so it is judged as the file is.
 _GUARD_DIR = re.compile(r"(?:^|/)(?:\.claude|\.codex|\.cursor|\.gemini|\.intentshield|\.claude/hooks|etc/claude-code|"
-                        r"application support/claudecode|programdata/claudecode)$", re.I)
-_GUARD_DIR_PATHS = ("~/.claude", "~/.codex", "~/.cursor", "~/.gemini", "~/.intentshield", "~/.claude/hooks", "/etc/claude-code")
-_GUARD_FILE_NAMES = ("settings.json", "settings.local.json", "hooks", "config.toml", "hooks.json", "managed-settings.json")
+                        r"application support/claudecode|programdata/claudecode)$|^(?:/private)?/etc/intentshield$", re.I)
+_GUARD_DIR_PATHS = ("~/.claude", "~/.codex", "~/.cursor", "~/.gemini", "~/.intentshield", "~/.claude/hooks", "/etc/claude-code",
+                    _MACHINE_DIR)
+_GUARD_FILE_NAMES = ("settings.json", "settings.local.json", "hooks", "config.toml", "hooks.json", "managed-settings.json",
+                     "rules.json")
+_STATE_FILES = ("allow.json", "rules.json", "hooks.db", "threats.db", "decisions.db")
 _WHY_DIR = ("a directory that holds the hook settings of a harness or IntentShield's own state, which is how the guard is "
             "switched off")
 
@@ -233,16 +297,19 @@ def guard_dir(path: str, whole: bool = True) -> tuple[str, str] | None:
     p = _clean_path(path.strip().strip("\"'").replace("\\", "/"))
     if not p or len(p) > _PATH_CAP:
         return None
-    moved = _relocated_dirs()   # the directories CLAUDE_CONFIG_DIR and CODEX_HOME name
+    moved = _relocated_dirs()
     for spelled in _relocated_spellings(p) if moved else ():
         parent, _, last = spelled.rpartition("/")
         if any(c in last for c in "*?["):
-            if parent in moved and (_ends_in_glob(spelled) or any(fnmatch.fnmatchcase(name, last) for name in _GUARD_FILE_NAMES)):
+            if parent in moved and (_ends_in_glob(spelled) or any(fnmatch.fnmatchcase(name, last)
+                                                                  for name in _GUARD_FILE_NAMES)):
                 return ASK, _WHY_DIR
             if any(posixpath.dirname(d) == parent and fnmatch.fnmatchcase(posixpath.basename(d), last) for d in moved):
                 return ASK, _WHY_DIR   # ``rm -rf ~/.config/cc-w*`` can be the directory itself
         elif spelled in moved and (whole or _ends_in_glob(p)):
             return ASK, _WHY_DIR
+    if _state_dir_taken(p, whole):
+        return ASK, _WHY_DIR
     rooted = p.startswith(("~", "$", "/"))
     n = _norm(p) if rooted else posixpath.normpath(p)
     parent, _, last = n.rpartition("/")
@@ -268,7 +335,8 @@ def _takes_dir(name: str, argv: list[str]) -> list[tuple[str, bool]]:
     if name in ("trash", "trash-put", "rmtrash", "gtrash"):   # moves what it is given to the trash
         return [(a, True) for a in args]
     if name == "rm":   # ``-d`` removes a directory that is empty, as ``rmdir`` does
-        return [(a, recursive or any(not a.startswith("--") and "d" in a[1:] for a in flags)) for a in args]
+        whole = recursive or any(not flag.startswith("--") and "d" in flag[1:] for flag in flags)
+        return [(a, whole) for a in args]
     return []
 
 
@@ -290,11 +358,15 @@ def _find_reaches_settings(args: list[str]) -> bool:
 def _guard_text(data: str, text: str) -> Hit | None:
     """Commands that delete or change IntentShield's own files or programs, or edit its database, by their text (a command
     that starts with the program, so a commit message that names them does not count)."""
+    data, text = _as_default(data), _as_default(text)
     if _SELF_FILES.search(data):
         return Hit(ASK, "this deletes or changes IntentShield's own files or programs, which switches the guard off.")
     if ".intentshield" in text and _ALLOW_FILE in text:   # by any program: a list the agent wrote would switch asks off
         return Hit(ASK, "this names IntentShield's allow list, which only the user changes (`intentshield allow list` "
                         "prints it).")
+    if (".intentshield" in text or _MACHINE_DIR in text) and _RULES_FILE in text:
+        return Hit(ASK, "this names the user's own rules for IntentShield, which only the user changes (`intentshield rule list` "
+                        "prints them).")
     if ".intentshield" in text and _LOG_FILE in text:   # by any program: the commands of other sessions and projects
         return Hit(ASK, _WHY_LOG_TEXT)
     if _SELF_SQL.search(text) and (_SQL_WRITE.search(text) or _SQL_DOT.search(text) or _SQL_STDIN.search(text)):
@@ -305,13 +377,13 @@ def _guard_text(data: str, text: str) -> Hit | None:
 def _own_command(argv: list[str]) -> Hit | None:
     """IntentShield's own command, wherever the words of one command name it (``uvx --from intentshield-mcp intentshield
     allow ...``), when what it is told to do changes or removes the guard. One pass over the words: after the program's name
-    the first word that is no option is the subcommand (``intentshield -- allow`` too), and after ``allow`` any later word
-    that names an action changes the list."""
+    the first word that is no option is the subcommand (``intentshield -- allow`` too), and after ``allow`` or ``rule`` any later
+    word that names an action changes the list."""
     dry = "--dry-run" in argv
     asks_help = "--" not in argv and ("--help" in argv or "-h" in argv)   # argparse prints the help and does nothing
     state = ""
     for word in argv:
-        if state != "allow" and _bin(word) == "intentshield":
+        if state not in ("allow", "rule") and _bin(word) == "intentshield":
             state = "program"
         elif not state or word.startswith("-"):
             continue
@@ -325,10 +397,12 @@ def _own_command(argv: list[str]) -> Hit | None:
                                 "removes the guard.")
             if word == "log" and not asks_help:
                 return Hit(ASK, "intentshield log prints the commands the guard held in earlier sessions and other projects.")
-            state = "allow" if word == "allow" and not asks_help else ""
+            state = word if word in ("allow", "rule") and not asks_help else ""
         # Only the user changes the list of what is not asked about; printing it changes nothing. A word is also read as a
         # path from the working directory, hence its last part.
-        elif posixpath.basename(word) in _ALLOW_ACTIONS or re.search(r"[$`]", word):
+        elif state == "rule" and (posixpath.basename(word) in _RULE_ACTIONS or re.search(r"[$`]", word)):
+            return Hit(ASK, "intentshield rule changes the user's own rules, which say what the guard holds.")
+        elif state == "allow" and (posixpath.basename(word) in _ALLOW_ACTIONS or re.search(r"[$`]", word)):
             return Hit(ASK, "intentshield allow changes the user's allow list, which is how an ask is switched off.")
     return None
 

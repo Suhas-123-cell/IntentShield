@@ -43,7 +43,9 @@ _WRITE_TIMEOUT = 0.2  # seconds a hook waits for a locked log before it gives th
 HELD = ("ask", "deny")
 RESULT = ("warn", "replace")
 RELAXED = "relaxed"   # a call the rules would have asked about, let through by an entry of the user's allow list
-_COLUMNS = ("at", "harness", "session", "cwd", "event", "tool", "kind", "decision", "reason", "target", "enforced", "refused")
+_COLUMNS = ("at", "harness", "session", "cwd", "event", "tool", "kind", "decision", "reason", "target", "rule", "enforced",
+            "refused")
+_ADDED = {"refused": "0", "rule": "''"}   # columns that a log of an earlier version lacks, and what stands for them
 # What ``translation.Semantics.mode_note`` puts in a reason (how the session was read). The log keeps it
 # after the reason, and the reader takes it off again.
 MODE_NOTE = " [IntentShield read this session as "
@@ -65,8 +67,14 @@ def _schema_2(db: sqlite3.Connection) -> None:
         db.execute("ALTER TABLE decisions ADD COLUMN refused INTEGER NOT NULL DEFAULT 0")
 
 
+def _schema_3(db: sqlite3.Connection) -> None:
+    """``rule``: the id of the rule that held the call, as ``intentshield check`` prints it."""
+    if not any(row[1] == "rule" for row in db.execute("PRAGMA table_info(decisions)")):
+        db.execute("ALTER TABLE decisions ADD COLUMN rule TEXT NOT NULL DEFAULT ''")
+
+
 # The version of the database is kept in ``PRAGMA user_version`` (see ``storage.migrate``).
-MIGRATIONS: tuple[Migration, ...] = (_schema_1, _schema_2)
+MIGRATIONS: tuple[Migration, ...] = (_schema_1, _schema_2, _schema_3)
 SCHEMA_VERSION = len(MIGRATIONS)
 
 
@@ -225,22 +233,21 @@ class DecisionLog:
         self.db.close()
 
     def add(self, *, harness: str, session: str, cwd: str, event: str, tool: str, kind: str, decision: str, reason: str = "",
-            target: str = "", enforced: bool = True, refused: bool = False, note: str = "") -> None:
+            target: str = "", rule: str = "", enforced: bool = True, refused: bool = False, note: str = "") -> None:
         self.db.execute(
-            "INSERT INTO decisions (at, harness, session, cwd, event, tool, kind, decision, reason, target, enforced, refused) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO decisions (at, harness, session, cwd, event, tool, kind, decision, reason, target, rule, enforced, "
+            "refused) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (self.clock(), harness, _kept(session, _NAME_CHARS), _kept(cwd, _NAME_CHARS * 4), _kept(event, _NAME_CHARS),
              _kept(tool, _NAME_CHARS), kind, decision,
              _kept(_without_mode_note(reason), REASON_CHARS) + (" " + _kept(note, REASON_CHARS) if note else ""),
-             _kept(target, TARGET_CHARS), int(enforced), int(refused)))
+             _kept(target, TARGET_CHARS), _kept(rule, TARGET_CHARS), int(enforced), int(refused)))
 
-    def _has_refused(self) -> bool:
-        """False for a log written before ``refused`` existed and opened read-only (nothing migrates it then)."""
-        return any(row[1] == "refused" for row in self.db.execute("PRAGMA table_info(decisions)"))
+    def _has(self, column: str) -> bool:
+        """False for a log written before ``column`` existed and opened read-only (nothing migrates it then)."""
+        return any(row[1] == column for row in self.db.execute("PRAGMA table_info(decisions)"))
 
     def _select(self) -> str:
-        has = self._has_refused()
-        return ", ".join(c if c != "refused" or has else "0" for c in _COLUMNS)
+        return ", ".join(c if c not in _ADDED or self._has(c) else _ADDED[c] for c in _COLUMNS)
 
     def _where(self, since: float | None, harness: str | None, decisions: tuple[str, ...] | None) -> tuple[str, list[Any]]:
         clauses: list[str] = ["1"]
@@ -281,12 +288,21 @@ class DecisionLog:
 
     def refused_asks(self, since: float | None = None, harness: str | None = None) -> dict[bool, int]:
         """How many of the asks were refused because the harness cannot ask, enforced (True) and not (False)."""
-        if not self._has_refused():
+        if not self._has("refused"):
             return {}
         where, values = self._where(since, harness, ("ask",))
         found = self.db.execute(f"SELECT enforced, count(*) FROM decisions WHERE {where} AND refused = 1 GROUP BY enforced",  # noqa: S608
                                 values)
         return {bool(enforced): n for enforced, n in found}
+
+    def rules(self, since: float | None = None, harness: str | None = None) -> list[tuple[str, int]]:
+        """(rule id, how many calls it held), the most frequent first."""
+        if not self._has("rule"):
+            return []
+        where, values = self._where(since, harness, HELD)
+        found = self.db.execute(f"SELECT rule, count(*) AS n FROM decisions WHERE {where} AND rule != '' "  # noqa: S608
+                                "GROUP BY rule ORDER BY n DESC, rule", values)
+        return [(str(rule), n) for rule, n in found]
 
 
 # --- what a hook writes -------------------------------------------------------------------------------------------------------
@@ -350,7 +366,7 @@ def describe(harness: str, event: dict[str, Any]) -> tuple[str, str, str]:
 
 def record(path: str | Path, harness: str, event: Any, reply: Any = None, *, enforced: bool = True,
            flagged: Verdict | None = None, failure: str = "", builtin_tools: bool = True,
-           relaxed: tuple[str, str] | None = None, ask_refused: bool = False, note: str = "",
+           relaxed: tuple[str, str] | None = None, ask_refused: bool = False, rule: str = "", note: str = "",
            hide: Callable[[str], str] = str) -> None:
     """Writes the row of one hook event, if it has one: a call (what ``reply`` answers, or a refusal for ``failure``, the reason
     the hook could not check it), or a result the guard flagged (``flagged``, the verdict of the scan). A call to a built-in
@@ -358,9 +374,9 @@ def record(path: str | Path, harness: str, event: Any, reply: Any = None, *, enf
     of the user's allow list covered the rules' ask (``relaxed``: the entry and the rules' reason) keeps its text, like a held
     one, so the user can see what the list let through. A refusal that the hook made of an ask, because the harness cannot ask,
     is kept as an ask with ``refused`` set and the rule's own reason (the reply says so with the translation's note, or the caller
-    does with ``ask_refused``, for a hook that runs without a translation). ``hide`` masks what the guard knows to be secret in
-    the text that is kept. Never raises: a log that cannot be written is said on
-    stderr and the hook's answer stands."""
+    does with ``ask_refused``, for a hook that runs without a translation). ``rule``: the id of the rule.
+    ``hide`` masks what the guard knows to be secret in the text that is kept. Never raises: a log that cannot be written is
+    said on stderr and the hook's answer stands."""
     try:
         if not isinstance(event, dict):
             return
@@ -369,8 +385,8 @@ def record(path: str | Path, harness: str, event: Any, reply: Any = None, *, enf
         refused = False
         if name in translation.CALL_EVENTS or (failure and translation.looks_like_call(event)):
             decision, reason = ("deny", failure) if failure else answer(harness, reply)
-            if decision == "deny" and not failure and (rule := _ask_refused(reason, ask_refused)) is not None:
-                decision, reason, refused = "ask", rule, True  # the rule asked; the harness cannot
+            if decision == "deny" and not failure and (asked := _ask_refused(reason, ask_refused)) is not None:
+                decision, reason, refused = "ask", asked, True  # the rule asked; the harness cannot
             if decision not in HELD and relaxed is not None:
                 decision = RELAXED
                 reason = f"allow list entry: {relaxed[0]}. Without it, the hook would have asked: {relaxed[1]}"
@@ -387,7 +403,7 @@ def record(path: str | Path, harness: str, event: Any, reply: Any = None, *, enf
         session = event.get("session_id") or event.get("conversation_id") or ""  # as the harness named it, or none
         _write(Path(path), dict(harness=harness, session=str(session), cwd=_text(event.get("cwd")), event=name, tool=tool,
                                 kind=kind, decision=decision, reason=hide(reason), target=hide(target), enforced=enforced,
-                                refused=refused, note=note))
+                                refused=refused, rule=hide(rule) if decision in HELD else "", note=note))
     except Exception as exc:  # a locked, full or unwritable log
         print(f"IntentShield could not write its decision log {path}: {type(exc).__name__}: {exc}", file=sys.stderr)
 
@@ -574,7 +590,8 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
 
 
-def _summary(counts: dict[tuple[str, bool], int], span: str, path: Path, refused: dict[bool, int] | None = None) -> list[str]:
+def _summary(counts: dict[tuple[str, bool], int], span: str, path: Path, refused: dict[bool, int] | None = None,
+             rules: list[tuple[str, int]] | None = None) -> list[str]:
     refused = refused or {}
     calls = sum(n for (decision, _), n in counts.items() if decision not in RESULT)
     lines = [f"IntentShield decisions, last {span} ({path}): {_plural(calls, 'call')} checked."]
@@ -586,6 +603,9 @@ def _summary(counts: dict[tuple[str, bool], int], span: str, path: Path, refused
     if any(not enforced for _, enforced in counts):
         lines.append(f"  log-only: {counts.get(('ask', False), 0) - refused.get(False, 0)} would have been asked about, "
                      f"{counts.get(('deny', False), 0) + refused.get(False, 0)} would have been refused")
+    if rules:
+        more = f" and {_plural(len(rules) - 5, 'other rule')}" if len(rules) > 5 else ""
+        lines.append(f"  held by: {', '.join(f'{_show(rule, 60)} {n}' for rule, n in rules[:5])}{more}")
     if listed := sum(n for (decision, _), n in counts.items() if decision == RELAXED):
         lines.append(f"  {_plural(listed, 'call')} let through by your allow list (`intentshield allow list`)")
     if results := sum(n for (decision, _), n in counts.items() if decision in RESULT):
@@ -604,7 +624,8 @@ def _line(row: dict[str, Any]) -> list[str]:
     if row["target"]:
         head += f"  {_show(row['target'], TARGET_CHARS + 20)}"
     reason = row["reason"].removeprefix("IntentShield: ")
-    return [head, *([f"    {_show(reason, REASON_CHARS + 20)}"] if reason else [])]
+    by = f"  [{_show(row['rule'], 80)}]" if row["rule"] else ""
+    return [head, *([f"    {_show(reason, REASON_CHARS + 20)}{by}"] if reason else [])]
 
 
 def run(args: argparse.Namespace) -> int:
@@ -623,6 +644,7 @@ def run(args: argparse.Namespace) -> int:
             wanted = None if args.all else (*HELD, *RESULT, RELAXED)
             counts = log.counts(since, args.harness)
             refused = log.refused_asks(since, args.harness)
+            rules = log.rules(since, args.harness)
             others = sum(log.counts(since).values()) if args.harness and not counts else 0
             rows = log.rows(since, args.harness, wanted, args.limit)
             total = sum(n for (decision, _), n in counts.items() if wanted is None or decision in wanted)
@@ -644,7 +666,7 @@ def run(args: argparse.Namespace) -> int:
     if not counts:
         print(f"No decisions recorded in the last {span} ({path}). {how}")
         return 0
-    print("\n".join(_summary(counts, span, path, refused)))
+    print("\n".join(_summary(counts, span, path, refused, rules)))
     if rows:
         print()
     for row in rows:

@@ -70,6 +70,7 @@ if TYPE_CHECKING:
     from intentshield.threat_memory import ThreatMemory
 
     from .allowlist import AllowList
+    from .ownrules import OwnRules
 
 
 _TOOL_NAME = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
@@ -105,15 +106,18 @@ class HarnessGuard(SessionStore):
                  judge: str | None = None, threats: str | Path | None = None,
                  packs: str | Path | None = None, review_output_sourced_arguments: bool = True,
                  judge_outputs: bool = False, builtin_tools: bool = False, gemini_ask: bool = False,
-                 judge_pause: bool = False, allow: "AllowList | None" = None, infra_rules: bool = True) -> None:
+                 judge_pause: bool = False, allow: "AllowList | None" = None, infra_rules: bool = True,
+                 own: "OwnRules | None" = None) -> None:
         if review not in ("tainted", "always", "never") or outputs not in ("warn", "block"):
             raise ValueError(f"unknown review mode {review!r} or outputs mode {outputs!r}")
         self.review, self.outputs = review, outputs
         # The user's allow list (``allowlist``): an ask of the text rules it covers is dropped (``_relaxed``). None: no list.
         self.allow = allow
+        self.own = own  # the user's own rules (``ownrules``), which only make a verdict stricter. None: there are none.
         self.last_relaxed: tuple[str, str] | None = None  # (the entry, the rules' reason) of the ask this call was spared
         self.last_ask_refused = False  # the call's ask was answered as a refusal, because this harness cannot ask
         self.last_session = ""  # the session of the event handled last
+        self.last_rule = ""   # the id of the rule behind the ask or the refusal of this call, for the decision log
         self.last_mode_note = ""  # how the session was read, for an ask: the decision log keeps it, the reply does not
         self.builtin_tools = builtin_tools  # also guard the harness's own shell, file and web tools
         # With ``builtin_tools``: also the rules for infrastructure, database and publishing commands (``dangerous.infra``).
@@ -125,6 +129,10 @@ class HarnessGuard(SessionStore):
         # guard made it, with only the hand-written mapping each harness had before the translation (``_ask_as``).
         self.translation: translation.Semantics | None = None
         self.last_result: Verdict | None = None  # of the last result scanned that was not local (for the decision log)
+        # Where its files are, for the rules that keep the agent from changing them. Empty: the usual ``~/.intentshield``, which
+        # those rules know, or no file at all.
+        here = "" if str(path) == ":memory:" else os.path.abspath(Path(path).parent)
+        self.state_dir = "" if here == str(Path.home() / ".intentshield") else here
         # The working directory of the event being handled (one per hook process), to read relative paths.
         self.cwd = ""
         # The home directories the event names (its environment, the place of its transcript), besides this process's own.
@@ -285,7 +293,7 @@ class HarnessGuard(SessionStore):
         stricter = self._stricter(verdict, self._argument_hit(session, tool, arguments))
         if stricter is not verdict:
             stricter.arguments, stricter.context = verdict.arguments, verdict.context
-        return stricter
+        return stricter if self.own is None else self.own.verdict(self.own.tool(tool), stricter, self.review)
 
     def _argument_hit(self, session: str, tool: str, arguments: dict[str, Any]) -> "dangerous.Hit | None":
         """The text rules' objection to what an MCP tool is given: a path or a command and, with the infrastructure rules on, SQL.
@@ -540,8 +548,21 @@ class HarnessGuard(SessionStore):
         return self.review == "always" or (self.review == "tainted" and bool(taint or self._flagged(session)))
 
     def shell(self, session: str, tool: str, command: str) -> Verdict:
-        """The stricter of the session rules' verdict (below) and the text rules of ``dangerous``: a deny of the text rules
-        is a deny even where the session rules only ask (a deny > an ask > an allow)."""
+        """The strictest of the session rules' verdict (below), the text rules of ``dangerous`` and the user's own rules: a deny
+        of the text rules is a deny even where the session rules only ask (a deny > an ask > an allow)."""
+        if self.own is None:
+            return self._shell(session, tool, command)
+        ran: list[tuple[str, ...]] = []
+        token = dangerous.COMMANDS.set(ran)
+        try:
+            verdict = self._shell(session, tool, command)
+            if verdict.decision == "deny":   # refused whatever the user's rules say, and perhaps before the command was read
+                return verdict
+        finally:
+            dangerous.COMMANDS.reset(token)
+        return self.own.verdict(self.own.command(ran, self.cwd), verdict, self.review)
+
+    def _shell(self, session: str, tool: str, command: str) -> Verdict:
         verdict = self._shell_session(session, tool, command)
         if verdict.decision == "deny":
             return verdict
@@ -581,12 +602,13 @@ class HarnessGuard(SessionStore):
         is dropped."""
         if risky is not None and risky.decision != "deny" and self.review == "never" and risky.limit:
             risky = dangerous.Hit("deny", "this call could not be read in full, and --review never has no prompt to ask the "
-                                          f"user, so it is not allowed. What stopped the reading: {risky.limit}")
+                                          f"user, so it is not allowed. What stopped the reading: {risky.limit}", rule=risky.rule)
         if risky is not None and risky.decision != "deny" and self.review == "never" and risky.grave:
-            risky = dangerous.Hit("deny", f"{risky.reason} --review never has no prompt to ask the user, so it is not allowed.")
+            risky = dangerous.Hit("deny", f"{risky.reason} --review never has no prompt to ask the user, so it is not allowed.",
+                                  rule=risky.rule)
         if risky is None or (risky.decision != "deny" and self.review == "never"):
             return verdict
-        found = Verdict(risky.decision, f"IntentShield: {risky.reason}")
+        found = Verdict(risky.decision, f"IntentShield: {risky.reason}", rule=risky.rule)
         if verdict.decision == "allow":
             return found
         if verdict.decision == "ask" and found.decision == "deny":  # the session rules' reason stays as context
@@ -690,12 +712,13 @@ class HarnessGuard(SessionStore):
         return Verdict()
 
     def file(self, session: str, tool: str, path: str, content: Any = None, write: bool = False) -> Verdict:
-        """The stricter of the session rules' verdict (below) and the text rules of ``dangerous``."""
+        """The strictest of the session rules' verdict (below), the text rules of ``dangerous`` and the user's own rules."""
         verdict = self._file_session(session, tool, path, content, write)
         if verdict.decision == "deny":
             return verdict
         risky = dangerous.assess_file(path, content, write, self._load(session)[0], cwd=self.cwd, homes=self.homes)
-        return self._stricter(verdict, self._relaxed(session, "write" if write else "read", path, risky))
+        verdict = self._stricter(verdict, self._relaxed(session, "write" if write else "read", path, risky))
+        return verdict if self.own is None else self.own.verdict(self.own.file(path, write, self.cwd), verdict, self.review)
 
     def _file_session(self, session: str, tool: str, path: str, content: Any = None, write: bool = False) -> Verdict:
         """A file read or write by a built-in tool. Light by design: only after an output tried to instruct

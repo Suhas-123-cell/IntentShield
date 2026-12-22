@@ -222,7 +222,7 @@ def test_json_prints_one_object_with_the_seven_keys_first_and_the_install_after_
     assert len(out.strip().splitlines()) == 1
     found = json.loads(out)
     assert list(found)[:7] == ["decision", "reason", "grave", "firm", "limit", "infra_rules", "cwd"]
-    assert list(found)[7:] == ["allow_list_entry", "without_allow_list", "with_infra_rules", "install"]
+    assert list(found)[7:] == ["allow_list_entry", "without_allow_list", "with_infra_rules", "install", "rule"]
     assert found["decision"] == "ask"
     assert "environment file" in found["reason"]
     assert (found["grave"], found["firm"], found["limit"], found["infra_rules"]) == (False, False, "", True)
