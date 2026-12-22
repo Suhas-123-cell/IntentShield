@@ -16,6 +16,15 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
 - Up to 1,000 paths in one MCP argument are read, not 50, and a longer list is asked about. A tool such as `read_research_file` is no
   longer taken for one that only lists names.
 - The proxy also redacts the password inside a `Basic` credential.
+- A command line that runs a text it makes is judged by each text that can come to the shell: through any filter (`echo 'rm -rf ~' |
+  sort | sh`), a loop, a function, `eval "$(...)"`, an array, or a file that it writes and runs (`./f` too). A `case` or a subshell inside `"$(...)"` is read. All
+  were allowed ([rules](docs/rules.md#text-that-the-line-shows-and-a-shell-may-run)).
+- 48,000 characters of `$((` took 16 seconds to read; they take a tenth of a second. A long variable that is named thousands of times
+  made the hook use 1.9 GB of memory; more than 400,000 characters of values in one command are now an ask. Code that
+  a line gives to a shell hundreds of times, and a path it names thousands of times, are judged once: lines that took 10 to 80
+  seconds take under 3.
+- The value of a variable outside quotes is cut into words, as the shell does: `x='rm -rf'; $x ~` was allowed
+  ([rules](docs/rules.md#commands-variables-and-groups)).
 - `gsutil cat`, `rclone cat` and `aws s3 cp ... -` piped into a shell or an interpreter count as downloaded code. The `aws` form was
   allowed.
 - A download whose pipe goes on in the next line (`curl URL |` and then `sh`), or that stands in a group, a loop or an `if` whose
@@ -23,6 +32,12 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
 
 ### Added
 
+- **Your own rules:** `intentshield rule deny|ask command|tool|read|write PATTERN` refuses or asks about a call because you said so.
+  Nothing relaxes one, and `/etc/intentshield/rules.json` holds rules for a whole machine ([rules](docs/rules.md#your-own-rules)).
+- A [pre-commit](https://pre-commit.com) hook (`intentshield-scan`) and a GitHub Action that check a repository's MCP configs without
+  starting a server, and `intentshield scan --fail-on warning` ([guide](docs/guide.md#scan-the-servers-you-use)).
+- `intentshield check` and `intentshield log` name the group of rules that decided (`rule` in `--json`; [ids](docs/rules.md#rule-ids)),
+  and the log says how many calls each held.
 - `intentshield scan --accept <server>` finds the proxy's record by itself. `doctor` and `scan` name each tool that the proxy
   blocks because it changed, how it reads now, and the command that accepts it
   ([troubleshooting](docs/troubleshooting.md#a-tool-changed-and-is-blocked)).
@@ -34,6 +49,7 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
 
 - Hooks that started at the same moment on a new or an older session database could fail with `database is locked` or `disk I/O error`, and the call was
   then refused.
+- With the hook's database in another directory (`--db`), the agent could overwrite that database with a file tool without an ask.
 - A row of the decision log could be lost when several hooks started at the same moment on a new or a damaged log.
 
 ### Changed

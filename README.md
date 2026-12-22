@@ -134,6 +134,7 @@ The first and third figures come from small sets written for this repository; th
 - **What an ask looks like.** A prompt on Claude Code 2.1.85 or later in an interactive session; a refusal on Codex CLI and in any
   headless run; on Cursor and Gemini CLI a prompt only for shell commands, with options ([per harness][asks]).
 - **An ask you keep getting:** `intentshield allow` lets a command or file you name pass; never a refused one ([allow list][allow]).
+- **Your own rules:** `intentshield rule deny command 'terraform apply'`; also `ask`, MCP tools and files ([how][own]).
 - **Records:** the hooks keep a decision log (`intentshield log`). A proxy and the gateway keep an audit database
   ([stored locally](#what-is-stored-locally)).
 - **Tests:** over 20,000 test cases ([count and platforms][testing]).
@@ -209,6 +210,7 @@ model on macOS. The [report][report] has every count and caveat.
 [authorship]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/contribution.md#authorship-and-process
 [troubleshooting]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/troubleshooting.md
 [allow]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/rules.md#the-allow-list
+[own]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/rules.md#your-own-rules
 [asks]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/guide.md#when-the-guard-blocks-or-asks-about-something-legitimate
 [rules]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/rules.md
 [rule-limits]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/rules.md#known-limits

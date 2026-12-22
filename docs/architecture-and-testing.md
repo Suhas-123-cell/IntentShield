@@ -151,6 +151,7 @@ Notes on the table above:
 | | `harness/store.py` | The sessions database: intent, taint, flags, and when each harness last ran a hook. Kept at a schema version in `PRAGMA user_version`, with ordered migrations; a database from a newer release still works. |
 | | `harness/decisions.py` | The decision log (`decisions.db`): one row for every call a hook checked, what `--log-only` answers, and the `intentshield log` command. |
 | | `harness/allowlist.py` | The user's allow list (`allow.json`): the entries, the matcher, where a hook may read the list, and the `intentshield allow` command. |
+| | `harness/ownrules.py` | The user's own rules (`rules.json`): calls that are asked about or refused because the user said so, where a hook reads them, and the `intentshield rule` command. |
 | | `harness/verdict.py` | The verdict, the kinds of built-in tools, how each harness answers an ask, and how a tool name is read. |
 | | `harness/sensitive.py` | The names the rules look for: persistence paths, argument names for a command, a path or text, shell-script and JSON recognition. |
 | | `harness/mcpcall.py` | Whether an MCP tool's name says it destroys something no prompt asked for, and where injection wording in a call's arguments stands. |
@@ -189,6 +190,7 @@ Notes on the table above:
 | | `dangerous/quotes.py` | Where a quoted string, a `$(...)` and a `${...}` end. |
 | | `dangerous/normalise.py` | One spelling for what the shell reads as the same: continuations, `$'...'`, comments, substitutions. |
 | | `dangerous/payloads.py` | The words whose text another program runs (`bash -c '...'`), noted while the line is read. |
+| | `dangerous/shown.py` | The second, coarse reading of a line that runs a text it makes: which commands run one, and which texts can come to them. |
 | | `dangerous/variables.py` | Variables, brace lists and the working directory of one command line. |
 | | `dangerous/writes.py` | Which paths a command writes: redirects, `tee`, `dd of=`, the destination of copies, in-place edits (`sed -i`, `perl -pi`, `gawk -i inplace`), editors, `tar -C`, `unzip -d` and a `find` that deletes or runs a command. |
 | | `dangerous/runners.py` | Programs that run another program (`sudo`, `env`, `flock`, `ssh`, `find -exec`): the words read through to the command behind them, with a cap of 8 wrappers. |
@@ -550,6 +552,8 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_check_command.py` | `intentshield check`: allow, ask and deny, the notes on an ask, `--no-infra-rules`, `--cwd`, stdin, joined words, `--json`, exit codes (64: usage error), nothing run or written, a 200,000-character command, the help; it follows the install (hook options, allow list, overriding flags) |
 | `test_decision_log.py` | the decision log: a row for every call checked, text kept only for a held call and masked, an unwritable log changes no answer; `--log-only` answers nothing on each harness, also when the hook fails, and has no environment variable; `intentshield log`; the log-only install and doctor's warning |
 | `test_allow_list.py` | the allow list: what an entry covers (a `*` never a second command, a path through a link), what it never relaxes (a deny, a firm ask, a session ask, a flagged session), where the hook reads it, the log rows, `intentshield allow` and doctor |
+| `test_own_rules.py` | the user's own rules: a command found wherever it stands, tools, files, searches and patches, that nothing relaxes one, a damaged file, `intentshield rule`, and the ids of the built-in rules |
+| `test_team_files.py` | the pre-commit hook and the GitHub Action: the options they pass exist, the configs they pick, the step's exit status and its SARIF file; the walk through the Quick start that CI runs for each harness |
 | `test_infra_rules.py` | the infrastructure rules (`--no-infra-rules` turns them off): what is asked about and what is a grave ask for each program, ordinary work that is not, nothing without `--builtin-tools`, SQL on a client's input and in an MCP tool's argument, the allow list and `--review never`, install |
 | `test_mcp_proxy_pins.py` | the transparent proxy's pins: a tool changed between two starts is held back until `scan --accept` takes it, and `scan` and `doctor` name it |
 | `test_results_figures.py` | figures that the results pages state, checked against the committed result files |
@@ -557,8 +561,10 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_quote_ends.py` | where a double-quoted string, a `$(...)` and a `${...}` end, checked against `bash -n` |
 | `test_mutation_list.py` | the list of deliberate breaks in `scripts/mutation_check.py` still fits the code; the weekly `mutation` workflow runs them |
 | `test_infra_ask_rate.py` | `benchmarks/infra_ask_rate.py`: which lines of a Makefile, a workflow and a page count as commands, and the published figures against the committed rows |
+| `test_ordinary_session.py` | an ordinary working day through the Claude Code, Codex CLI and Gemini CLI hooks: 40 shell commands, file reads and writes and MCP calls, none of which is held |
 | `test_ordinary_calls_not_asked.py` | calls that are no longer asked about (a listed project file, an id its own server gave, a UUID, a local database, a bucket listing), each beside the calls next to it that still are |
 | `test_passed_on_text.py` | what reaches a shell or leaves by a way round: `cat` and `tee`, `xargs sudo`, a function that runs its arguments, a numbered `grep`, padding before a secret, a long list of paths, with near-misses |
+| `test_shown_text.py` | a line that runs a text it makes is judged by the texts it shows; messages and ordinary scripts are not; the lines of `scripts/shell_differential.py` |
 | `test_dangerous_inline_code.py` | interpreter code that runs what it downloads, `find` over the whole working directory, and escaped parentheses, with near-misses |
 | `test_shell_decoded.py` | text that a decoder hands to a program that runs it: judged when the command holds it, asked about when it does not |
 | `test_dangerous_size_limits.py` | a command over the character, command, word or nesting limit asks, and a deny placed after the cut is not lost; hostile input stays linear |

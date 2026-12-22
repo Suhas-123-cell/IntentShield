@@ -49,10 +49,10 @@ harness: [layers.md](layers.md#what-each-layer-sees-and-stops).
 
 | step | what you get | words | minutes |
 |---|---|---|---|
-| the [README](../README.md) down to Results | what it does, how to install it, its threat model, what it stops and does not stop, what to expect day to day, where the documents are, what is stored locally | 1,985 | 8 |
+| the [README](../README.md) down to Results | what it does, how to install it, its threat model, what it stops and does not stop, what to expect day to day, where the documents are, what is stored locally | 2,058 | 8 |
 | [contribution.md](contribution.md) | what the work does and does not support as a research contribution | 1,950 | 7 |
 | [hook-fidelity-report.md](hook-fidelity-report.md) | the one study: method, version matrix, four findings, the guard comparison, limits | 3,152 | 12 |
-| all three | | 7,087 | 28 |
+| all three | | 7,160 | 28 |
 
 The first two steps alone take 15 minutes. The report's [appendix](hook-fidelity-report-appendix.md) holds the denominators, the
 per-build detail and the long caveats. Everything else is reference to look up a number or a protocol.

@@ -188,9 +188,12 @@ INTENTSHIELD_PROXY_CONFIG= INTENTSHIELD_CONTROL_TOKEN= GEMINI_API_KEY= GROQ_API_
 Three more checks run outside the test job: a Docker job builds the image, runs the demo proxy check in it and runs the code tests there (`pytest -q -m "not study"`), a
 `next-python` job runs the tests on Python 3.15, which is not supported yet, and is allowed to fail (a red mark on it is advisory and does not fail the workflow), and an
 `audit` workflow checks the locked dependencies against the PyPI advisory database on each push and weekly.
-Two more run weekly, when started by hand and on some pull requests. `uv run python scripts/mutation_check.py` (about 15 seconds) breaks
+
+Three more run weekly, when started by hand and on some pull requests. `uv run python scripts/mutation_check.py` (about 15 seconds) breaks
 the security code in a copy of the tree, one line at a time, and fails if the tests named for that line still pass; add a line to its
-list when you add a check that a wrong edit could switch off. The `codeql` workflow is GitHub's own analysis of the code.
+list when you add a check that a wrong edit could switch off. The same workflow runs `scripts/shell_differential.py`, which compares the
+shell reader with a real bash in a container without a network (the command is at the top of the file). The `codeql` workflow is
+GitHub's own analysis of the code.
 
 CI runs the test job on Linux with Python 3.11 to 3.14 and on macOS with 3.12, and one job tests the lowest allowed versions of the direct dependencies on 3.11. The module map, the test inventory by
 area and how to diagnose a failure are in [docs/architecture-and-testing.md](docs/architecture-and-testing.md).

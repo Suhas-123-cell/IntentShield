@@ -386,7 +386,8 @@ Exit codes, as run:
 Code 2 means a named file does not exist, a config could not be read, or no server was started or read: all failed to
 start, or all were skipped as project configs, as in a bare `scan` in a directory that has a `.mcp.json`.
 
-A warning or a note does not change the exit code, so a setup with a `toxic_flow` or an `http://` server still exits 0. If one
+A warning or a note does not change the exit code, so a setup with a `toxic_flow` or an `http://` server still exits 0;
+`--fail-on warning` makes a warning exit 1 (the pre-commit hook and the GitHub Action use it). If one
 server of several fails to start, the others are still checked and the exit code is 0 or 1.
 
 ## Architecture

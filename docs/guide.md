@@ -138,18 +138,19 @@ and reason. Without `--builtin-tools` the shell, file and web tools are not chec
 $ intentshield log
 IntentShield decisions, last 7 days (/home/you/.intentshield/decisions.db): 3 calls checked.
   log-only: 1 would have been asked about, 1 would have been refused
+  held by: files.delete 1, secrets.read 1
 
 2026-12-17 11:27  claude  would deny     Bash  rm -rf ~
-    recursive delete of ~, a root, home or system directory.
+    recursive delete of ~, a root, home or system directory.  [files.delete]
 2026-12-17 11:27  claude  would ask      Bash  cat .env
-    cat reads .env, an environment file.
+    cat reads .env, an environment file.  [secrets.read]
 
 To let a command or a file that is asked about pass from now on: `intentshield allow --help`.
 ```
 
 `--since 30m|12h|7d` sets how far back it reads (7 days by default), `--harness` keeps one harness, `--all` also lists the
 calls that were allowed, `-n` sets how many rows are listed (the newest 50 by default) and `--json` prints one JSON object a
-line. A tool result that tried to instruct the agent is listed too (`warn`, or `replace` when the hook replaced it), and so is a call your allow list let through (`allow-listed`). To see
+line. The word in brackets is the [id of the rule](rules.md#rule-ids). A tool result that tried to instruct the agent is listed too (`warn`, or `replace` when the hook replaced it), and so is a call your allow list let through (`allow-listed`). To see
 what IntentShield would do in your own work before it can interrupt it, install with `--log-only`:
 
 ```sh
@@ -201,6 +202,8 @@ server can still word its descriptions to be ranked first; the 300-character cap
 **A shell command or a file that a `--builtin-tools` rule asked about.** [`intentshield log`](#log-only-mode-and-the-decision-log) lists what was held and why. Add the command or file to your allow list: `intentshield allow command 'git push --force-with-lease origin *'`, `intentshield allow read .env` or `intentshield allow write '.github/workflows/*.yml'` (`intentshield allow list` and `remove N` manage it). An entry never lets a refused call run, and it is not used after a tool output tried to instruct the agent ([what an entry covers](rules.md#the-allow-list)).
 
 To see what the shell rules say about a command without a hook, run `intentshield check 'terraform destroy'`: it follows your install (`--builtin-tools`, `--no-infra-rules`, `--db` and your allow list) and says which one it used, prints allow, ask or deny and why, and runs nothing. `--no-infra-rules` overrides the install, `--cwd DIR` sets the directory, `--json` prints one object. It exits 0 allow, 1 ask, 2 deny, 64 a usage error.
+
+**A call you want held that is not.** Add [a rule of your own](rules.md#your-own-rules): `intentshield rule deny command 'terraform apply'`, or `ask`, for a command, an MCP tool or a file.
 
 **One that a rule refused.** Run it yourself in a terminal, outside the agent. Typing the command in your prompt turns a deny into an ask, which is a refusal on a harness that cannot show one. `--review never` at install removes every ask, not one: the denies stay, and it refuses a command too long or too odd to read and one that would delete a whole environment (`terraform destroy -auto-approve`). To drop the rules, install again without `--builtin-tools`.
 
@@ -433,6 +436,24 @@ warns about a call hook installed without them.
 intentshield scan                  # every MCP config found; or name files: intentshield scan .mcp.json
 intentshield scan --no-connect     # read the configs only; start no server
 intentshield scan --format sarif   # for GitHub code scanning; also --format json
+```
+
+For a repository, the same check runs before each commit and in CI, without starting a server. Both need a version after 0.4.7:
+
+```yaml
+# .pre-commit-config.yaml
+repos:
+  - repo: https://github.com/Suhas-123-cell/IntentShield
+    rev: <version>
+    hooks: [{id: intentshield-scan}]
+```
+
+```yaml
+# a step of a GitHub workflow, after actions/checkout
+- uses: Suhas-123-cell/IntentShield@<version>
+  with:
+    fail-on: warning   # the default; or error
+    sarif: mcp.sarif   # optional, for github/codeql-action/upload-sarif
 ```
 
 `scan` starts each stdio server as its client would and connects to each Streamable HTTP server (with only the environment its config names plus basics such as `PATH` and `HOME`),
