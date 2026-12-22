@@ -220,7 +220,7 @@ def test_the_readme_opens_with_what_the_tool_does_and_for_whom_and_reaches_the_f
     assert first == min(i for i, p in enumerate(paragraphs) if p.startswith("IntentShield checks"))
     assert "study" not in paragraphs[first] and "It is for developers" in paragraphs[first]
     quick = text.split("\n## Quick start\n")[1].split("\n```\n")[0]
-    assert quick.count("\nintentshield ") + quick.count("\nuv tool ") == 4, quick    # install, demo, install a harness, wrap
+    assert quick.count("\nintentshield ") + quick.count("\nuv tool ") == 5, quick   # install, demo, check, install, wrap
     assert "\nintentshield wrap " in quick
     # what the hook covers and what the proxy covers, in the opening
     assert "The **hook** (`install`) checks each MCP call before it runs" in before_quick_start
@@ -299,7 +299,7 @@ def test_the_hook_overhead_in_the_guide_matches_the_benchmark_row_and_the_readme
     low, high = (float(x) for x in match.groups())
     tag = re.search(r"73\.5 to 74\.1 ms per\s+event", READ("docs/benchmarks.md"))
     assert tag
-    guide = re.sub(r"\s+", " ", READ("docs/guide.md"))
+    guide = re.sub(r"\s+", " ", READ("docs/troubleshooting.md"))
     stated = re.search(r"Each hook is a process of about (\d+) to (\d+) ms", guide)
     assert stated and float(stated.group(1)) <= low and float(stated.group(2)) >= 74.1
     assert "about 60 ms" not in guide

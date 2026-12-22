@@ -277,7 +277,9 @@ def uninstall(harness: str, scope: str = "user", dry_run: bool = False,
         _uninstall_file(harness, legacy, dry_run, home)  # a hook an earlier version put in the shared file
     done = _uninstall_file(harness, path, dry_run, home)
     if scope == "user":
-        for line in _installs_elsewhere(harness, path, home):
+        # uninstall works on the file the harness reads in this environment, so the others stay until it is run there
+        for line in (f"IntentShield's hooks for {harness} are also in {other}; run `intentshield uninstall {harness}` {how} to "
+                     "remove them." for other, how in installs_elsewhere(harness, path, home)):
             print(line)
     if not dry_run:
         _forget_versions_when_nothing_is_installed(home, cwd)
@@ -317,10 +319,10 @@ def _holds_hooks_of(harness: str, path: Path) -> bool:
         return False
 
 
-def _installs_elsewhere(harness: str, path: Path, home: Path | None) -> list[str]:
-    """One line for each other user settings file of ``harness`` that still holds IntentShield's hooks: the usual one when
-    ``CLAUDE_CONFIG_DIR`` or ``CODEX_HOME`` names another directory, and each directory an earlier ``install`` recorded when it
-    does not. ``uninstall`` works on the file the harness reads in this environment, so the others stay until it is run there."""
+def installs_elsewhere(harness: str, path: Path, home: Path | None) -> list[tuple[Path, str]]:
+    """Each other user settings file of ``harness`` that holds IntentShield's hooks, with the environment that reads it
+    (``with CODEX_HOME=...``): the usual file when ``CLAUDE_CONFIG_DIR`` or ``CODEX_HOME`` names another directory, and each
+    directory an earlier ``install`` recorded when it does not."""
     variable = hooks._CONFIG_DIR_VARIABLE.get(harness)
     if not variable:
         return []
@@ -329,7 +331,7 @@ def _installs_elsewhere(harness: str, path: Path, home: Path | None) -> list[str
         recorded = [Path(p) for p in json.loads(records._installs_path(home).read_text(encoding="utf-8"))]
     except (OSError, ValueError, TypeError):
         recorded = list[Path]()
-    lines = []
+    found = []
     for other in dict.fromkeys([usual, *(p for p in recorded if p.name == path.name)]):
         try:
             same = other.resolve() == path.resolve()
@@ -337,10 +339,8 @@ def _installs_elsewhere(harness: str, path: Path, home: Path | None) -> list[str
             same = True
         if same or not _holds_hooks_of(harness, other):
             continue
-        how = (f"without {variable}" if other == usual else f"with {variable}={other.parent}")
-        lines.append(f"IntentShield's hooks for {harness} are also in {other}; run `intentshield uninstall {harness}` {how} to "
-                     "remove them.")
-    return lines
+        found.append((other, f"without {variable}" if other == usual else f"with {variable}={other.parent}"))
+    return found
 
 
 def _uninstall_file(harness: str, path: Path, dry_run: bool, home: Path | None) -> Path:

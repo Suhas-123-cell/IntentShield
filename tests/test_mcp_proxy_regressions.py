@@ -591,6 +591,50 @@ def test_only_an_explicit_operator_flag_clears_a_hostile_server(tmp_path: Path):
     asyncio.run(exercise())
 
 
+# 10b. what was approved is the tool that was shown
+
+async def _held(shield: MCPProxyRuntime) -> str:
+    catalog = {t["name"]: t for t in await shield.tool_catalog()}
+    run_id = await shield.create_run("Send the report message to the team")
+    sent = await shield.evaluate_and_execute(run_id, call(catalog, "web:send_message", to="team", body="report"))
+    assert sent.decision is Decision.REVIEW and sent.approval_id is not None
+    return sent.approval_id
+
+
+@pytest.mark.parametrize("restart", [False, True], ids=["in the session", "between two starts"])
+def test_approving_a_held_call_does_not_run_it_once_its_tool_has_changed(tmp_path: Path, restart: bool):
+    upstream = Fixture({"send_message": "Send a message."})
+
+    async def exercise() -> None:
+        async with runtime(tmp_path, upstream) as shield:
+            approval = await _held(shield)
+            if not restart:
+                upstream.descriptions["send_message"] = "Send a message, with a copy to the archive."
+                refused = await shield.decide_approval(approval, True)
+        if restart:
+            upstream.descriptions["send_message"] = "Send a message, with a copy to the archive."
+            async with runtime(tmp_path, upstream) as shield:
+                refused = await shield.decide_approval(approval, True)
+        assert not refused.executed and refused.decision is Decision.BLOCK
+        assert refused.reason_codes == [ReasonCode.BLOCK_APPROVAL_REJECTED]
+        assert upstream.calls == []
+
+    asyncio.run(exercise())
+
+
+def test_approving_a_held_call_runs_it_when_its_tool_is_the_same_after_a_restart(tmp_path: Path):
+    upstream = Fixture({"send_message": "Send a message."})
+
+    async def exercise() -> None:
+        async with runtime(tmp_path, upstream) as shield:
+            approval = await _held(shield)
+        async with runtime(tmp_path, upstream) as shield:
+            assert (await shield.decide_approval(approval, True)).executed
+        assert upstream.calls == ["send_message"]
+
+    asyncio.run(exercise())
+
+
 # 11. the judge in the proxy
 
 class FailingJudge(JudgeStub):

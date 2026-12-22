@@ -33,6 +33,28 @@ def add_column(db: sqlite3.Connection, table: str, column: str, kind: str) -> No
 Migration = Callable[[sqlite3.Connection], None]
 
 
+def use_wal(db: sqlite3.Connection) -> None:
+    """Switches the database to write-ahead logging, so that readers and a writer overlap. The switch needs the file alone and
+    does not wait for the busy timeout, so of several processes that open a database for the first time at one moment, all but
+    one can be told that it is locked. That is no error: the mode is kept in the file, the other process or the next one to
+    open it sets it, and until then the locks of the older mode hold."""
+    try:
+        db.execute("PRAGMA journal_mode=WAL")
+    except sqlite3.OperationalError as exc:
+        if exc.sqlite_errorcode & 0xFF not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            raise
+
+
+OPEN_ATTEMPTS, OPEN_PAUSE = 9, 0.025   # 0.2 seconds in all
+
+
+def passing(exc: sqlite3.Error) -> bool:
+    """True for the errors that SQLite gives a process that opens a file while others start it, switch it to its write-ahead log
+    or replace a damaged one (a short read, a journal that is already gone, a file that is not there for a moment). A later try
+    finds the file ready; a disk that fails, or a place that cannot be written, gives the error again."""
+    return getattr(exc, "sqlite_errorcode", 0) & 0xFF in (sqlite3.SQLITE_IOERR, sqlite3.SQLITE_CANTOPEN)
+
+
 def _has_tables(db: sqlite3.Connection, tables: Sequence[str]) -> bool:
     return all(db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone() for name in tables)
 
@@ -179,7 +201,7 @@ class Storage:
         db = sqlite3.connect(self.path, timeout=5)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
-        db.execute("PRAGMA journal_mode = WAL")
+        use_wal(db)
         try:
             yield db
             db.commit()

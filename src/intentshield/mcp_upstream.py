@@ -7,6 +7,7 @@ when MCP adds fields while still using the official SDK for the wire protocol.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -443,21 +444,38 @@ def _secret_value(name: str, value: str) -> bool:
 
 _AUTH_SCHEME = re.compile(r"(?:bearer|basic|token)\s+(\S.*)", re.I | re.S)
 _AUTH_HEADERS = frozenset({"authorization", "proxy-authorization"})
+# A word that no sentence has: long, or eight characters and more with letters and digits in it.
+_KEY_WORD = re.compile(r"\b(?:\w{20,}|(?=[A-Za-z_]*\d)(?=\d*[A-Za-z_])\w{8,})\b")
 
 
 def _secret_parts(name: str, value: str) -> list[str]:
     """The credential values in the variable or header ``name``. For an ``Authorization`` or ``Proxy-Authorization``
     value, and for any value that starts with ``Bearer``, ``Basic`` or ``Token`` and a space, the part after the scheme
-    is one as well as the whole value: a server that echoes the token alone shows that part."""
+    is one as well as the whole value: a server that echoes the token alone shows that part. Outside those two headers a part
+    of several words counts only when a word in it looks like a key (``Basic setup of the server`` is prose).
+    The password inside a ``Basic`` value is one too."""
 
     parts = [value] if _secret_value(name, value) else []
     text = value.strip()
     scheme = _AUTH_SCHEME.fullmatch(text)
     words = text.split(None, 1)
     rest = scheme[1].strip() if scheme else words[1].strip() if name.casefold() in _AUTH_HEADERS and len(words) == 2 else ""
+    if name.casefold() not in _AUTH_HEADERS and re.search(r"\s", rest) and not _KEY_WORD.search(rest):
+        rest = ""
     if rest and _secret_value("authorization", rest):
         parts.extend([value, rest])
+    if rest and scheme and text[:5].casefold() == "basic" and (password := _basic_password(rest)):
+        parts.append(password)
     return parts
+
+
+def _basic_password(encoded: str) -> str:
+    """The password in the ``user:password`` that a ``Basic`` credential encodes, or "" when there is none worth hiding."""
+    try:
+        password = base64.b64decode(encoded, validate=True).decode("utf-8").partition(":")[2]
+    except ValueError:
+        return ""
+    return password if _secret_value("password", password) else ""
 
 
 def _credential_values(*mappings: Mapping[str, str]) -> tuple[str, ...]:

@@ -391,7 +391,7 @@ def test_wrap_says_what_environment_a_wrapped_server_gets(tmp_path, home, capsys
     install.wrap(mcp, out_dir=tmp_path / "proxies", proxy=str(proxy))
     lines = capsys.readouterr().out.splitlines()
     note = next(line for line in lines if line.startswith("note: a wrapped server sees only"))
-    assert "PATH and HOME" in note and "env entry" in note and "docs/guide.md#troubleshooting" in note
+    assert "PATH and HOME" in note and "env entry" in note and "docs/troubleshooting.md" in note
     assert lines[-1].startswith("Next:")
 
 

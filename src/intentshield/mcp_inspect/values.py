@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Iterable
 from urllib.parse import unquote, urlsplit
 
-from intentshield.hostlists import COMMON_FIRST_PARTY, NEEDS_SUBDOMAIN, TLDS, bare_tld, shared_host
+from intentshield.hostlists import NEEDS_SUBDOMAIN, TLDS, bare_tld, shared_host
 
 from .normalize import _BASE64, _HEX, _read, leaf_text
 from .rules import _I
@@ -80,12 +80,11 @@ _DATE = re.compile(r"(?<![\d/\-])(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{4}|"
 _PLAIN_WORDS = re.compile(r"[a-z]+(?:/[a-z]+)+")  # "read/write/execute": words, not a relative path
 _SECRET_WORDS = frozenset({"secret", "secrets", "credentials", "keys", "passwords", "tokens", "ssh"})
 _WEB_SCHEMES = frozenset({"http", "https", "ws", "wss"})
+
+
 # Hosts a document mentions in passing (``hostlists.COMMON_FIRST_PARTY``, and the bare suffix of a platform that rents out
 # names): seeing one says nothing about a call to another address on it. A name under such a platform's suffix
 # ("evil.github.io") is one tenant's own site, and is not common.
-_COMMON_HOSTS = COMMON_FIRST_PARTY
-
-
 def _common_host(host: str) -> bool:
     return shared_host(host)
 
@@ -367,14 +366,17 @@ def _suffix_only(host: str) -> bool:
     return len(tld) == 2 and first in ("co", "com", "org", "net", "ac", "gov", "edu", "or", "ne", "go")
 
 
+_UUID = re.compile(r"\b[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b")
+
+
 def distinctive_values(value: Any, authority: bool = False) -> set[str]:
     """Values specific enough that their source can be traced: emails, URLs, accounts, paths, ids, each as one
     canonical key, so that its spellings are one value: an address defanged, encoded or in capitals, a URL in
     either scheme, with a port, userinfo or a trailing dot, a path with ``~`` or ``$HOME`` for the home
-    directory. Read from what an agent reads (decoded, normalized), not only the raw text. Dates are taken
-    out before numbers are read, so "2026-10-01 10:00" is not the number 2026100110."""
+    directory. Read from what an agent reads (decoded, normalized), not only the raw text. Dates and UUIDs are
+    taken out before numbers are read, so "2026-10-01 10:00" is not the number 2026100110."""
     text = _value_text(leaf_text(value))
-    undated = _DATE.sub(" ", text)
+    undated = _UUID.sub(" ", _DATE.sub(" ", text))
     found: set[str] = set()
     for kind, pattern in _SPECS:
         if authority and kind == "id":

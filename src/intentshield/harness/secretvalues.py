@@ -15,8 +15,8 @@ from intentshield.mcp_inspect import leaf_text
 
 MIN_LENGTH, MAX_LENGTH = 8, 200
 _MAX_VALUES = 200          # values remembered from one result
-_MAX_TEXT = 60_000         # characters of an outgoing call that are compared
-_MAX_HASHES = 3_000_000    # comparisons of one call, so that a long argument cannot stall the hook
+_MAX_TEXT = 200_000        # characters of an outgoing call that are compared; a longer one is asked about
+_MAX_HASHES = 3_000_000    # comparisons of one call, so that a long argument cannot stall the hook: past it, an ask
 _MAX_LOGGED = 4_000        # characters of a call's text that are masked for the decision log, which keeps far fewer
 
 # A file name is matched whole, one word of the text at a time, so that a long command line is read in one pass.
@@ -33,6 +33,8 @@ _NOT_REAL = re.compile(
 # The name at the start of a ``NAME=value`` or ``name: value`` line. The value is the rest of the line, taken without a pattern:
 # one that looks for the end of the value and the blanks after it takes time that grows with the square of the blanks.
 _NAME = re.compile(r"""[ \t]*(?:\d+[\t→][ \t]*)?(?:export[ \t]+)?["']?([A-Za-z_][\w.-]{0,80})["']?[ \t]*[=:]""")
+# What grep, rg and diff put before a line: ``.env:``, ``3:``, ``.env:3:``, ``3-`` and ``.env-3-`` (lines of context), ``+``.
+_LINE_PREFIX = re.compile(r"[+\-<>]?[ \t]?(?:[^:\n]{1,255}?-\d{1,7}-|(?:[^:\n]{1,255}:)?(?:\d{1,7}[:-])?)")
 _MAX_VALUE_TEXT = 400
 _WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
 _SECRET_WORD = re.compile(r"(?:\w*(?:password|passwd|passphrase|passcode|secret|token|apikey|accesskey|secretkey|privatekey|"
@@ -135,7 +137,10 @@ def secret_values(output: Any, key_only: bool = False) -> set[str]:
     if key_only:
         return {line.strip() for line in _PEM_LINE.findall(text[max(text.find(_PRIVATE_KEY), 0):])[:_MAX_VALUES]}
     found: list[str] = []
-    for name, value in filter(None, map(_assigned, text.split("\n"))):
+    lines = text.split("\n")
+    # read as it stands and without a prefix of grep's, since "password:a=b" may be either: what both readings find is kept
+    bare = (line[match.end():] for line in lines if (match := _LINE_PREFIX.match(line[:300])) and match.end())
+    for name, value in filter(None, map(_assigned, (*lines, *bare))):
         if "://" in value:
             continue  # its password, if any, is taken below
         if _names_a_secret(name, value) or _random_looking(name, value):
@@ -157,7 +162,7 @@ def digest(salt: str, value: str) -> str:
 
 
 def _decoded(text: str) -> Iterable[str]:
-    for token in re.findall(r"[A-Za-z0-9+/_-]{11,}={0,2}", text)[:200]:
+    for token in re.findall(r"[A-Za-z0-9+/_-]{11,}={0,2}", text):
         body = token.rstrip("=")
         try:
             raw = base64.b64decode(body.translate(str.maketrans("-_", "+/")) + "=" * (-len(body) % 4), validate=True)
@@ -206,10 +211,15 @@ def hidden(text: str, salt: str, known: set[tuple[str, int]]) -> str:
     return "[not kept: it holds a value read from a file with secrets]" if carries(shown, salt, known) else shown
 
 
-def carries(value: Any, salt: str, known: set[tuple[str, int]]) -> bool:
-    """A remembered value is in ``value``: as written, percent-encoded or in base64."""
-    text = (value if isinstance(value, str) else leaf_text(value))[:_MAX_TEXT]
-    readings = dict.fromkeys((text, unquote(text), unquote_plus(text), *_decoded(text)))
+def carries(value: Any, salt: str, known: set[tuple[str, int]]) -> str:
+    """"value" when a remembered value is in ``value`` (as written, percent-encoded or in base64), "unread" when ``value`` is too
+    long to compare whole, else ""."""
+    whole = value if isinstance(value, str) else leaf_text(value)
+    text = whole[:_MAX_TEXT]
     lengths = _by_length(known)
-    share = _MAX_HASHES // len(readings)
-    return any(True for reading in readings for _ in _known_at(reading, salt, lengths, share))
+    left = _MAX_HASHES
+    for reading in dict.fromkeys((text, unquote(text), unquote_plus(text), "\n".join(_decoded(text)))):
+        if any(True for _ in _known_at(reading, salt, lengths, max(left, 0))):
+            return "value"
+        left -= len(reading) * len(lengths)
+    return "unread" if left < 0 or len(whole) > _MAX_TEXT else ""

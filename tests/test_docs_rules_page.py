@@ -13,6 +13,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 RULES = (ROOT / "docs" / "rules.md").read_text(encoding="utf-8")
 GUIDE = (ROOT / "docs" / "guide.md").read_text(encoding="utf-8")
+TROUBLESHOOTING = (ROOT / "docs" / "troubleshooting.md").read_text(encoding="utf-8")
 
 
 def _rows(section: str) -> list[list[str]]:
@@ -52,7 +53,7 @@ def test_the_page_lists_the_known_limits_and_what_is_not_read():
 def test_the_guide_points_to_the_rules_page_and_no_longer_holds_the_rules():
     assert "(rules.md)" in GUIDE or "[rules.md](rules.md)" in GUIDE
     assert "**Dangerous-command rules.**" not in GUIDE and "**What the parser reads.**" not in GUIDE
-    assert len(GUIDE.splitlines()) < 700    # the two tables of messages (reasons and doctor) are what keeps it long
+    assert len(GUIDE.split()) < 8_500    # words, not lines: a cap on lines is met by making them longer
 
 
 # --- the rows of the page that were measured against the code -----------------------------------------------------------------
@@ -344,6 +345,7 @@ DOCTOR_MESSAGES = (
     "skips them as written",
     "the proxy hides",
     "no check failed",
+    "nothing is guarded in this environment",
     "installed without the verdict translation",
     "was written by a newer IntentShield",
     "no IntentShield hook for",
@@ -359,11 +361,11 @@ DOCTOR_MESSAGES = (
 def test_the_doctor_messages_that_have_a_row_are_in_the_code_and_in_the_table():
     code = " ".join((ROOT / "src" / "intentshield" / "doctor.py").read_text(encoding="utf-8").replace('"\n', "").split())
     code = code.replace('" "', "").replace('"', "")
-    table = " ".join("\n".join(line for line in GUIDE.split("### doctor")[1].split("### Notes")[0].splitlines()
+    table = " ".join("\n".join(line for line in TROUBLESHOOTING.split("\n## doctor\n")[1].split("\n## Notes\n")[0].splitlines()
                               if line.startswith("|")).replace("`", "").split())
     for phrase in DOCTOR_MESSAGES:
         assert phrase in code, f"doctor.py no longer says: {phrase!r}"
-        assert phrase in table, f"the guide's doctor table has no row for: {phrase!r}"
+        assert phrase in table, f"the doctor table of troubleshooting.md has no row for: {phrase!r}"
 
 
 def test_after_an_injection_a_write_of_an_ordinary_file_is_allowed_where_the_equivalent_commands_ask(tmp_path, monkeypatch):

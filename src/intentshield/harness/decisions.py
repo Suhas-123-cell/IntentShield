@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from intentshield import credentials, translation
-from intentshield.storage import Migration, migrate
+from intentshield.storage import OPEN_ATTEMPTS, OPEN_PAUSE, Migration, migrate, passing, use_wal
 
 from .text import _private_dir, _show
 from .verdict import _BUILTIN, NO_RETRY, Verdict
@@ -207,7 +207,7 @@ class DecisionLog:
             self.path.touch(mode=0o600)
         self.db = sqlite3.connect(self.path, timeout=_WRITE_TIMEOUT, isolation_level=None)
         try:
-            self.db.execute("PRAGMA journal_mode=WAL")
+            use_wal(self.db)
             version = migrate(self.db, MIGRATIONS, ("decisions",))
             try:
                 self.db.execute("DELETE FROM decisions WHERE at < ?", (self.clock() - KEEP_DAYS * 86_400,))
@@ -260,7 +260,7 @@ class DecisionLog:
              limit: int | None = None) -> list[dict[str, Any]]:
         """The rows, oldest first; with ``limit`` the newest that many."""
         where, values = self._where(since, harness, decisions)
-        found = self.db.execute(f"SELECT {self._select()} FROM decisions WHERE {where} ORDER BY id DESC"
+        found = self.db.execute(f"SELECT {self._select()} FROM decisions WHERE {where} ORDER BY id DESC"  # noqa: S608
                                 + (" LIMIT ?" if limit is not None else ""), [*values, *([limit] if limit is not None else [])])
         out = [dict(zip(_COLUMNS, row, strict=True)) for row in found]
         for row in out:  # the types the printer expects, whatever another writer left in a column
@@ -275,7 +275,7 @@ class DecisionLog:
     def counts(self, since: float | None = None, harness: str | None = None) -> dict[tuple[str, bool], int]:
         """How many rows there are of each decision, enforced and not."""
         where, values = self._where(since, harness, None)
-        found = self.db.execute(f"SELECT decision, enforced, count(*) FROM decisions WHERE {where} GROUP BY decision, enforced",
+        found = self.db.execute(f"SELECT decision, enforced, count(*) FROM decisions WHERE {where} GROUP BY decision, enforced",  # noqa: S608
                                 values)
         return {(decision, bool(enforced)): n for decision, enforced, n in found}
 
@@ -284,7 +284,7 @@ class DecisionLog:
         if not self._has_refused():
             return {}
         where, values = self._where(since, harness, ("ask",))
-        found = self.db.execute(f"SELECT enforced, count(*) FROM decisions WHERE {where} AND refused = 1 GROUP BY enforced",
+        found = self.db.execute(f"SELECT enforced, count(*) FROM decisions WHERE {where} AND refused = 1 GROUP BY enforced",  # noqa: S608
                                 values)
         return {bool(enforced): n for enforced, n in found}
 
@@ -484,20 +484,23 @@ def _set_aside(path: Path) -> bool:
             return False
         aside = _aside_name(path)
         try:
+            # The rest of the old file must not be read into the new one. It goes first: once the file has moved, another hook can
+            # start the new log, and these names are then that log's.
+            for suffix in ("-wal", "-shm"):
+                path.with_name(path.name + suffix).unlink(missing_ok=True)
             os.replace(path, aside)
         except OSError as exc:   # the name is a directory, or the directory cannot be written: the log stays where it is
             print(f"IntentShield: the decision log {path} is damaged and could not be moved to {aside} ({exc.strerror}); "
                   "calls are still checked, but not logged.", file=sys.stderr)
             return False
-        for suffix in ("-wal", "-shm"):  # the rest of the old file must not be read into the new one
-            path.with_name(path.name + suffix).unlink(missing_ok=True)
     print(f"IntentShield: the decision log {path} was damaged, so it was moved to {aside} and a new one is started. "
           "The rows of the old file are not read any more.", file=sys.stderr)
     return True
 
 
 def _write(path: Path, row: dict[str, Any]) -> None:
-    for attempt in range(2):
+    may_set_aside = True
+    for attempt in range(OPEN_ATTEMPTS):
         try:
             log = DecisionLog(path)
             try:
@@ -506,9 +509,15 @@ def _write(path: Path, row: dict[str, Any]) -> None:
                 log.close()
             return
         except sqlite3.DatabaseError as exc:
-            if attempt or not _damaged(exc):
+            if attempt == OPEN_ATTEMPTS - 1:
                 raise
-            _set_aside(path)  # moved, or already replaced by another hook: either way the next try opens a readable file
+            if passing(exc):
+                time.sleep(OPEN_PAUSE)
+            elif may_set_aside and _damaged(exc):
+                may_set_aside = False
+                _set_aside(path)  # moved, or already replaced by another hook: either way the next try opens a readable file
+            else:
+                raise
 
 
 def silent(harness: str, event: Any) -> dict[str, Any] | None:

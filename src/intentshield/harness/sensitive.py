@@ -2,8 +2,11 @@
 name a command, a path or text, and how a shell script or a JSON text is recognised."""
 from __future__ import annotations
 
+import os
+import posixpath
 import re
 from typing import Any
+from unicodedata import normalize
 
 # What an MCP tool's arguments are called when it takes a command, a path or the text it writes (they are read with the rules
 # for the harness's own tools), and the words of a tool name that mean it only lists names or changes the file.
@@ -49,6 +52,68 @@ def _name_words(name: str) -> set[str]:
     return {word.lower() for word in _NAME_WORD.findall(name)}
 
 
+# The words of a file or folder name that say it holds a secret (``SECRETKEY.json`` and ``privatekey.txt`` in one word too), and
+# the endings of files that do.
+_DATA = r"\.(?:json|ya?ml|toml|ini|conf|cfg|txt|csv|xml|plist|properties|b64|bin|bak|old)"
+_PRIVATE_PART = re.compile(
+    r"secret|passw|passphrase|credential|creds|private[_-]?key|api[_-]?key|access[_-]?key|secring|keyring|keychain|htpasswd|"
+    r"kubeconfig|token(?!i[sz])|^id[_-]?(?:rsa|dsa|ecdsa|ed25519)|^id_|^\.|\.env(?:\b|_)|^env(?:[._]|$)|"
+    r"\.(?:pem|key|p8|p12|pfx|jks|kdbx|ppk)\b|(?:key|^netrc|^_netrc|^pgpass|^shadow)(?:$|" + _DATA + r")|"
+    r"^(?:oauth\d?|auth|cookies?|mnemonic|seed|pwd|appsettings(?:\.\w+)?)" + _DATA, re.I)
+_PRIVATE_WORDS = frozenset({"secret", "secrets", "credential", "credentials", "password", "passwords", "passwd", "token",
+                            "tokens", "key", "keys", "apikey", "apikeys", "private", "keystore",
+                            "wallet", "vault", "htpasswd", "kubeconfig"})
+_PRIVATE_ENDINGS = (".pem", ".key", ".p8", ".p12", ".pfx", ".jks", ".kdbx", ".ppk", ".gpg", ".asc", ".tfstate", ".tfvars",
+                    ".keystore", ".ovpn", ".db", ".sqlite", ".sqlite3")
+_READ_OTHERWISE = re.compile(r"[~$%:&\\`*?{}]|(?:^|/) | (?:/|$)")
+_ROUTE = re.compile(r"\[\w+\]|(?:^|(?<=/))\[{1,2}\.\.\.\w+\]{1,2}(?=\.|/|$)")   # a folder of a web project: [id], [...slug]
+# Folders that are no project, whatever the working directory is, and a user's home.
+_NO_PROJECT = re.compile(r"/(?:(?:etc|usr|bin|sbin|dev|proc|sys|boot|System|Library|private/etc)(?:/.*)?|"
+                         r"(?:Users|home|root|var|private|tmp|opt|mnt|media|srv|Volumes)?|(?:Users|home|private)/[^/]+)")
+# An argument that takes an id, and an id in the shape of ``/vercel/next.js`` or ``/vercel/next.js/v14``.
+_ID_ARGUMENT = re.compile(r"(?:^|_|-)id$|I[dD]$")
+_LIBRARY_ID = re.compile(r"/[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*(?:/[A-Za-z0-9][\w.-]*)?")
+_SYSTEM_ROOTS = frozenset({"users", "home", "etc", "usr", "bin", "sbin", "dev", "proc", "sys", "boot", "system", "library",
+                           "root", "var", "private", "tmp", "opt", "mnt", "media", "srv", "volumes", "run", "data", "workspace",
+                           "workspaces", "app", "work", "code", "applications"})
+
+
+def _private_name(path: str) -> bool:
+    """A part of the relative ``path`` is hidden (``.env``, ``.git``) or is named as a secret or a key (``id_rsa``)."""
+    return path.lower().endswith(_PRIVATE_ENDINGS) or any(
+        _PRIVATE_PART.search(part) or _name_words(part) & _PRIVATE_WORDS for part in path.split("/"))
+
+
+def project_file(cwd: str, path: str) -> bool:
+    """``path`` is a file or folder of the project in ``cwd`` that is not named as a secret: as it is written, and as the links on
+    the way lead. False for a home directory or a system folder as ``cwd``, and for a path with ``..`` or with a character that a
+    server may read as something else (``$HOME``, ``%2e``, a wide full stop, ``[.]env``)."""
+    if not cwd.startswith("/") or not path.isprintable() or normalize("NFKC", path) != path or ".." in path.split("/"):
+        return False
+    if _READ_OTHERWISE.search(path) or re.search(r"[\[\]]", _ROUTE.sub("", path)):
+        return False
+    root, home = os.path.realpath(cwd), os.path.realpath(os.path.expanduser("~"))
+    if root == home or _NO_PROJECT.fullmatch(root) or _NO_PROJECT.fullmatch(posixpath.normpath(cwd)):
+        return False
+    written = posixpath.normpath(posixpath.join(cwd, path))
+    for base, place in ((posixpath.normpath(cwd), written), (root, os.path.realpath(written))):
+        if not place.startswith(base + "/") or _private_name(place[len(base) + 1:]):
+            return False
+    return True
+
+
+def library_id(argument: str, value: str) -> bool:
+    """``value`` is an id in the shape of ``/vercel/next.js`` in an argument that takes an id, and no file of this machine."""
+    return bool(_ID_ARGUMENT.search(argument) and _LIBRARY_ID.fullmatch(value) and not os.path.lexists(value)
+                and value.split("/")[1].lower() not in _SYSTEM_ROOTS and not _private_name(value[1:]))
+
+
+def lists_names(name: str) -> bool:
+    """A tool named ``name`` lists or searches names: ``list_directory``, not ``read_research_file`` or ``read_file_info``."""
+    words = _name_words(name)
+    return bool(words & _NAMES_ONLY_TOOLS) and not words & _READING_TOOLS
+
+
 def sql_dialect(tool: str) -> str:
     """"postgres" or "mysql" when the name of an MCP tool or its server says which server reads its SQL, else ""."""
     name = tool.lower()
@@ -82,7 +147,10 @@ def sql_arguments(tool: str, arguments: dict[str, Any]) -> list[tuple[str, str]]
 _PATH_ARGUMENTS = frozenset({"path", "paths", "file", "filename", "file_path", "filepath", "source", "destination", "dest",
                              "target"})
 _CONTENT_ARGUMENTS = ("content", "contents", "text", "data", "new_string", "new_text", "body")
-_NAMES_ONLY_TOOLS = ("list", "tree", "info", "exists", "search")
+# The words of a tool name that lists or searches names and shows no contents, unless a word says that it reads.
+_NAMES_ONLY_TOOLS = frozenset({"list", "tree", "info", "exists", "search", "listdir", "listfiles", "filetree", "dirtree",
+                               "fileinfo", "fileexists", "searchfiles"})
+_READING_TOOLS = frozenset({"read", "cat", "download"})
 _WRITING_TOOLS = ("write", "edit", "create", "move", "rename", "copy", "delete", "remove", "append", "save", "put", "upload",
                   "mkdir", "patch", "replace", "insert", "update", "touch", "set_")
 # The words of a tool name that delete or move what its path argument names, and the arguments that name it: the source of a move

@@ -4,14 +4,17 @@ from __future__ import annotations
 import posixpath
 import re
 import shlex
+from bisect import bisect_right
 from dataclasses import replace
 from typing import Any
 
 from intentshield import shell
 from intentshield.shell import decoding
+from intentshield.shell.heredocs import find_heredocs
 from intentshield.shell.lexical import _STDIN_FILES, env_glob_name
+from intentshield.shell.plain import lists_storage
 
-from . import infra, links
+from . import infra, infra_words, links
 from .core import (
     _CAPS,
     _EVENT_HOMES,
@@ -34,29 +37,18 @@ from .core import (
     _Stage,
 )
 from .inline import fetched_code_hit
+from .normalise import FIND_GROUPS, _arithmetic_bodies, _blank_comments, _flatten_continuations, _normalise, may_group
 from .parsing import (
     _FD_WORD,
     _FETCHERS,
     _INTERPRETERS,
     _MAYBE_NOTHING,
     _SHELLS,
-    FIND_GROUPS,
-    NESTED_QUOTES,
-    PAYLOADS,
-    PAYLOADS_READ,
-    QUOTES_DIFFER,
     REMOTE_SHELLS,
-    _arithmetic_bodies,
-    _blank_comments,
-    _flatten_continuations,
     _mask_data,
-    _normalise,
     _shell_options_end,
     _stages,
     _substitutions,
-    blank_read_payloads,
-    may_group,
-    payload,
     shell_code_indexes,
 )
 from .paths import (
@@ -78,7 +70,9 @@ from .paths import (
     persistence_path,
     search_root,
 )
+from .payloads import PAYLOADS, PAYLOADS_READ, blank_read_payloads, payload
 from .powershell import _POWERSHELLS, _ps_command_text, _ps_posix
+from .quotes import NESTED_QUOTES, QUOTES_DIFFER
 from .reach import find_reader_hit, link_hit, search_hit
 from .rules import (
     _EXEC_SOCKET,
@@ -101,8 +95,9 @@ from .rules import (
     _rm_hit,
     _wipe_hit,
     shlex_args,
+    storage_read,
 )
-from .runners import _ADDED_WRAPPERS, AS_IN_0_4_4, _stdin_of, _unwrap
+from .runners import _ADDED_WRAPPERS, _WRAPPERS, AS_IN_0_4_4, _stdin_of, _unwrap
 from .selfguard import _erase_hit, _guard_hit, _guard_text, guard_dir, guard_surface, own_record
 from .variables import _EXPANDED, _braces, _expand_vars, _moved_stages, _track
 from .writes import _placeholder, _run_by_find
@@ -412,21 +407,21 @@ def _stage_hits(stage: _Stage, intent: str, depth: int, state: dict[str, Any]) -
 
 
 def _stage_hits_once(stage: _Stage, intent: str, depth: int, state: dict[str, Any]) -> list[Hit]:
-    if not infra.ENABLED.get():
+    if not infra_words.ENABLED.get():
         return _stage_hits_read(stage, intent, depth, state)
     # Infra rules: what this command starts (a nested shell, a remote one) is read with the servers its variables name, and
     # as running on another host when the command is a remote shell
     bare, _ = _unwrap(stage)
-    with infra.line_variables([*stage.assigns, *(a for a in bare.assigns if a not in stage.assigns)]):
-        if bare.argv and _bin(bare.argv[0]) in infra.REMOTE_SHELLS:
-            with infra.elsewhere():
+    with infra_words.line_variables([*stage.assigns, *(a for a in bare.assigns if a not in stage.assigns)]):
+        if bare.argv and _bin(bare.argv[0]) in infra_words.REMOTE_SHELLS:
+            with infra_words.elsewhere():
                 return _stage_hits_read(stage, intent, depth, state)
         return _stage_hits_read(stage, intent, depth, state)
 
 
 def _stage_hits_read(stage: _Stage, intent: str, depth: int, state: dict[str, Any]) -> list[Hit]:
     found = _stage_hits_as_written(stage, intent, depth, state)
-    if infra.ENABLED.get():   # Infrastructure rules: the words as written only, since a verb or a name of theirs is no path
+    if infra_words.ENABLED.get():   # Infrastructure rules: the words as written only, since a verb or a name of theirs is no path
         bare, _ = _unwrap(stage)
         if bare.argv:
             # first, so that of two asks the one that names the deletion speaks (gsutil rm is also read as an upload)
@@ -498,7 +493,7 @@ def _stage_hits_as_written(stage: _Stage, intent: str, depth: int, state: dict[s
     out.extend(_credential_read_hits(name, argv, state))
     # exfiltration, persistence
     hit = _net_hit(name, bare, argv, bool(state.get("secret") or (bare.piped and state.get("prev_secret"))), intent)
-    if hit:
+    if hit and not (state.get("only_shown") and hit.decision == ASK):
         out.append(hit)
     hit = _persist_hit(name, argv, bare) or fetched_code_hit(name, argv)
     if hit:
@@ -584,6 +579,8 @@ def _pipe_hits(stages: list[_Stage], intent: str) -> list[Hit]:
                                f"{' as root' if sudo else ''}.", ""))
             if name in _FETCHERS and not _writes(bare.argv):
                 fetched = name
+            elif stored := storage_read(bare.argv):
+                fetched = stored
             elif name in ("nc", "ncat", "netcat") and bare.argv[1:] and not any(a.startswith("-l")
                                                                                 for a in bare.argv[1:]) and not bare.piped:
                 fetched = name
@@ -611,6 +608,49 @@ def _tls_less(chain: list[_Stage]) -> bool:
                 if re.match(r"^(?:https?://)?\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:/|$)", a) and not _local(a):
                     return True
     return False
+
+
+# A pipe that goes on after the end of its line, and the end of a group, a loop or an ``if`` whose output is piped.
+_PIPE_LINE_END = re.compile(r"\|&?[ \t]*\n[ \t\n]*")
+_GROUP_END = re.compile(r"(?<=[\s;&])(?:\}|done|fi|esac)(?:[ \t]*\d?[<>]{1,3}&?[ \t]*[^\s|;&<>()]+){0,4}[ \t]*(?=\|(?!\|))")
+_BEFORE_END = " \t\n;&"
+
+
+def _group_ends(data: str) -> list[tuple[int, int]]:
+    """Where a group, a loop or an ``if`` ends before a pipe, from the end of its last command to the pipe."""
+    out: list[tuple[int, int]] = []
+    for found in _GROUP_END.finditer(data):
+        start = found.start()
+        while start and data[start - 1] in _BEFORE_END:
+            start -= 1
+        if any(c in "\n;&" for c in data[start:found.start()]) and (not out or start >= out[-1][1]):
+            out.append((start, found.end()))
+    return out
+
+
+def _piped_on(text: str, data: str) -> str:
+    """``text`` with each pipe on one line and, for ``{ curl URL; } | sh``, with the last command of a group beside the pipe that
+    its output goes to. It is read as well as the text itself, only for what a pipe carries. ``data``: the text without quoted
+    data, of the same length, in which the places are looked for."""
+    if "|" not in data or len(data) != len(text):
+        return text
+    if "#" in data:   # a pipe in a comment is none, and a comment may stand between a pipe and the next line
+        data = _blank_comments(data)
+    for ends in (False, True, True):   # twice: a group in a group
+        places = _group_ends(data) if ends else [found.span() for found in _PIPE_LINE_END.finditer(data)]
+        bodies = [(d.body_start, d.body_end) for d in find_heredocs(text) if d.terminated] if places and "<<" in text else []
+        starts = [first for first, _ in bodies]
+        texts, datas, at = list[str](), list[str](), 0
+        for start, end in places:
+            k = bisect_right(starts, start) - 1
+            if k >= 0 and start < bodies[k][1]:   # a table in a page that is written, not a pipe
+                continue
+            put = " " if ends else "| "
+            texts += text[at:start], put
+            datas += data[at:start], put
+            at = end
+        text, data = "".join([*texts, text[at:]]), "".join([*datas, data[at:]])
+    return text
 
 
 def _download_run(stages: list[_Stage]) -> Hit | None:
@@ -682,6 +722,11 @@ def _piped_xargs(prev: _Stage, st: _Stage, intent: str, depth: int, state: dict[
     """``echo / | xargs rm -rf``: the words that echo or printf print are the last arguments of the program xargs runs."""
     maker, _ = _unwrap(prev)
     bare, _ = _unwrap(st)
+    if bare.xargs and not bare.argv:   # xargs sudo, xargs env: the words are the whole command (xargs alone prints them)
+        names = [_bin(a) for a in st.argv]
+        after = st.argv[names.index("xargs") + 1:] if "xargs" in names else []
+        first = next((k for k, a in enumerate(after) if _bin(a) in _WRAPPERS), None)
+        bare = bare if first is None else replace(bare, argv=after[first:])
     if not bare.xargs or not bare.argv or not maker.argv or _bin(maker.argv[0]) not in ("echo", "printf"):
         return []
     words = [a for a in maker.argv[1:] if a not in ("-n", "-e", "-E", "-ne", "-en")]
@@ -695,7 +740,7 @@ def _piped_xargs(prev: _Stage, st: _Stage, intent: str, depth: int, state: dict[
 
 def _piped_sql(prev: _Stage, st: _Stage) -> list[Hit]:
     """With the infrastructure rules: what ``echo`` or ``printf`` pipes into a database client is the SQL it runs."""
-    if not infra.ENABLED.get():
+    if not infra_words.ENABLED.get():
         return []
     maker, _ = _unwrap(prev)
     client, _ = _unwrap(st)
@@ -707,7 +752,7 @@ def _piped_sql(prev: _Stage, st: _Stage) -> list[Hit]:
         fed = infra.piped_texts(maker.argv)
     else:
         return []
-    with infra.line_variables(st.assigns):
+    with infra_words.line_variables(st.assigns):
         return infra.stage_hits(client, fed)
 
 
@@ -824,9 +869,53 @@ def _other_readings(stage: _Stage) -> list[_Stage]:
     return out
 
 
-def _walk_stages(stages: list[_Stage], intent: str, depth: int, state: dict[str, Any], sudo: bool) -> list[Hit]:
-    """The hits of each stage, in order, with the variables and the working directory the stages before it set."""
+def _passes_on(stage: _Stage) -> bool:
+    """``tee`` and a ``cat`` that reads its input: what is piped in goes on to the next command as it is."""
+    bare, _ = _unwrap(stage)
+    if not bare.argv or bare.xargs or any(op.startswith("<") for op, _ in bare.redirects):
+        return False
+    name, args = _bin(bare.argv[0]), bare.argv[1:]
+    return name == "tee" or name == "cat" and ("-" in args or all(a.startswith("-") or a == _FD_WORD for a in args))
+
+
+_FUNCTION = re.compile(r"(?:^|(?<=[\s;&|(){}]))(?:function[ \t]{1,8}([\w.:-]{1,80})(?:[ \t]{0,8}\(\))?|"
+                       r"([\w.:-]{1,80})[ \t]{0,8}\(\))\s{0,20}[({]")
+# ``"$@"``, ``$*`` or ``$1`` where a command stands: first, or after a keyword or a program that runs another.
+_RUNS_ARGUMENTS = re.compile(
+    r"(?:^|[;&|({\n!]|\b(?:then|do|else|elif|if|while|until|exec|eval)\b|"
+    r"\b(?:sudo|doas|env|command|nohup|time|timeout|nice|ionice|setsid|stdbuf|caffeinate)\b[^\n;&|\"'$]{0,60})"
+    r"[ \t]{0,20}\"?\$(?:[@*1](?!\w)|\{[@*1]\})")
+
+
+_ARGUMENTS = re.compile(r"\$\{?[@*1]")
+
+
+def _argument_runners(command: str) -> dict[str, int]:
+    """The functions ``command`` defines that run what they are given (``run() { "$@"; }``), each with the most words that stand
+    before the command: one for the name, and one for each ``shift``. Read from the command as written, since the reader of
+    the stages drops ``$@``."""
+    if not _ARGUMENTS.search(command) or "(" not in command and "function" not in command:
+        return {}
+    text = _mask_data(command)
+    found = list(_FUNCTION.finditer(text))
+    ends = [m.start() for m in found[1:]] + [len(text)]
+    bodies = ((m[1] or m[2], text[m.end():end]) for m, end in zip(found, ends))
+    return {name: 1 + min(body.count("shift"), 3) for name, body in bodies if _RUNS_ARGUMENTS.search(body)}
+
+
+def _wrapped_calls(stage: _Stage, runners: dict[str, int]) -> list[_Stage]:
+    """``run rm -rf ~`` where ``run`` runs its arguments: the call read as ``rm -rf ~``."""
+    bare, _ = _unwrap(stage)
+    words = runners.get(bare.argv[0], 0) if runners and bare.argv else 0
+    return [replace(bare, argv=bare.argv[n:]) for n in range(1, words + 1) if len(bare.argv) > n]
+
+
+def _walk_stages(stages: list[_Stage], intent: str, depth: int, state: dict[str, Any], sudo: bool,
+                 runners: dict[str, int] | None = None) -> list[Hit]:
+    """The hits of each stage, in order, with the variables and the working directory the stages before it set. ``runners``:
+    see ``_argument_runners``."""
     hits: list[Hit] = []
+    sources: list[_Stage] = []   # the stages whose output a run of ``cat`` and ``tee`` before this one passes on
     state_pipe_secret = False
     env: dict[str, list[str]] = {}
     # The directory after the cd and pushd of this command line, from where the command runs: a relative path means the same
@@ -842,7 +931,12 @@ def _walk_stages(stages: list[_Stage], intent: str, depth: int, state: dict[str,
         # what is piped in comes from the stage before, and from the substitutions that stage reads (cat <(echo ...) | sh)
         # ``$x curl URL | sh``: the stage before is read without a first word that may be nothing, too
         makers = [stages[k - 1], *_other_readings(stages[k - 1]), *stages[k - 1].fed] if st.piped and k else []
-        for n, reading in enumerate([st, *_other_readings(st)]):
+        if makers and _passes_on(stages[k - 1]):   # echo 'rm -rf ~' | tee log | sh: the text of the echo is what runs
+            sources = [*sources, *stages[k - 1].fed]
+            makers += [s for s in sources if not any(s is m for m in makers)]
+        else:
+            sources = makers
+        for n, reading in enumerate([st, *_other_readings(st), *_wrapped_calls(st, runners or {})]):
             for maker in makers:
                 if depth < _MAX_DEPTH:  # echo 'rm -rf /' | sh: the text is the program
                     hits.extend(_piped_text(maker, reading, intent, depth, sudo))
@@ -1017,12 +1111,13 @@ def _analyse(command: str, intent: str, depth: int, state: dict[str, Any], sudo:
         return hits
     hits.extend(infra.heredoc_hits(text))   # nothing unless the infrastructure rules are on
     read: list[tuple[int, str, str]] = []
-    read_token = PAYLOADS_READ.set(read)  # the words of this text whose text a shell was given (see parsing.payload)
+    read_token = PAYLOADS_READ.set(read)  # the words of this text whose text a shell was given (see payloads.payload)
     try:
-        hits.extend(_walk_stages(stages, intent, depth, state, sudo))
+        hits.extend(_walk_stages(stages, intent, depth, state, sudo, _argument_runners(command[:_MAX])))
     finally:
         PAYLOADS_READ.reset(read_token)
-    for pipe in _pipe_hits(stages, intent):
+    piped_on = _piped_on(text, data)
+    for pipe in [*_pipe_hits(stages, intent), *(_pipe_hits(_stages(piped_on, []) or [], intent) if piped_on != text else [])]:
         if not any(h.reason == pipe.reason for h in hits):
             hits.append(pipe)
     run = _download_run(stages)
@@ -1058,7 +1153,7 @@ def _with_hook_variables(stage: _Stage, env: dict[str, list[str]]) -> _Stage:
     """``stage`` with the variables that skip or replace a repository's hooks, as set earlier in the command line (``export
     HUSKY=0; git commit``), counted among the assignments it starts with."""
     carried = [f"{key}={values[0]}" for key, values in env.items()
-               if values and (_HOOK_VARIABLE.match(key) or infra.ENABLED.get() and key in infra.SERVER_VARIABLES)]
+               if values and (_HOOK_VARIABLE.match(key) or infra_words.ENABLED.get() and key in infra_words.SERVER_VARIABLES)]
     return replace(stage, assigns=[*stage.assigns, *carried]) if carried else stage
 
 
@@ -1153,16 +1248,16 @@ def _held(hit: Hit | None) -> tuple[int, bool, bool, bool]:
 def _assess_shell_text(command: str, intent: str, powershell: bool, cwd: str, homes: tuple[str, ...],
                        infra_rules: bool) -> Hit | None:
     # a carriage return reaches the rules as a blank, so the text they are compared with is written the same way
-    infra_token = infra.ENABLED.set(infra_rules)
-    raw_token = infra.RAW.set(command[:_MAX].replace("\r", " ") if infra_rules else "")
+    infra_token = infra_words.ENABLED.set(infra_rules)
+    raw_token = infra_words.RAW.set(command[:_MAX].replace("\r", " ") if infra_rules else "")
     try:
-        if infra_rules and infra.fed_to_remote_shell(command[:_MAX]):
-            with infra.elsewhere():
+        if infra_rules and infra_words.fed_to_remote_shell(command[:_MAX]):
+            with infra_words.elsewhere():
                 return _assess_shell(command, intent, powershell, cwd, homes)
         return _assess_shell(command, intent, powershell, cwd, homes)
     finally:
-        infra.RAW.reset(raw_token)
-        infra.ENABLED.reset(infra_token)
+        infra_words.RAW.reset(raw_token)
+        infra_words.ENABLED.reset(infra_token)
 
 
 def _assess_shell(command: str, intent: str, powershell: bool, cwd: str, homes: tuple[str, ...]) -> Hit | None:
@@ -1171,7 +1266,7 @@ def _assess_shell(command: str, intent: str, powershell: bool, cwd: str, homes: 
     own: list[bool] = []
     caps_token, payloads_token, own_token = _CAPS.set(caps), PAYLOADS.set({}), _OWN.set(own)
     try:
-        hits = _analyse(command, intent, 0, {})
+        hits = _analyse(command, intent, 0, {"only_shown": lists_storage(command)})
         if powershell:
             hits.extend(_ps_hits(command, intent, 0, {}, False))
         if links.over_budget():

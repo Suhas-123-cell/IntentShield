@@ -71,6 +71,7 @@ def test_decoded_code_of_an_interpreter():
     "base64 -d payload.b64 | sh",
     "cat payload.b64 | base64 -d | bash",
     "base64 -d -i payload.b64 | sh",
+    "echo aGk= | openssl base64 -d -in payload.b64 | sh",   # the file is decoded, not what is piped in
     "echo $PAYLOAD | base64 -d | sh",
     "echo !!! | base64 -d | sh",
     "eval \"$(base64 -d config.b64)\"",

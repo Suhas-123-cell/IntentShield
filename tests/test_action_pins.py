@@ -128,7 +128,7 @@ def test_the_uv_version_is_the_same_everywhere_it_is_written():
     dockerfile = ROOT / "Dockerfile"
     if dockerfile.is_file():
         for number, line in enumerate(dockerfile.read_text(encoding="utf-8").splitlines(), 1):
-            found = re.search(r"ghcr\.io/astral-sh/uv:([^\s]+)", line)
+            found = re.search(r"ghcr\.io/astral-sh/uv:([^\s@]+)@sha256:[0-9a-f]{64}\s", line)
             if found:
                 versions[f"Dockerfile:{number}"] = found[1]
     assert versions

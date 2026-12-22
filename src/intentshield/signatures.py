@@ -393,7 +393,7 @@ class RuleStore:
 
     def rules(self, status: str | None = None) -> list[dict[str, Any]]:
         with self.connect() as db:
-            query = "SELECT * FROM learned_rules" + (" WHERE status=?" if status else "") + " ORDER BY created_at"
+            query = "SELECT * FROM learned_rules" + (" WHERE status=?" if status else "") + " ORDER BY created_at"  # noqa: S608
             return [dict(r) for r in db.execute(query, (status,) if status else ())]
 
 

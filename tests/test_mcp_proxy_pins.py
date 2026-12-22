@@ -15,6 +15,7 @@ import pytest
 
 from intentshield import scan
 from intentshield.dangerous import assess_shell
+from intentshield.doctor import doctor
 
 SERVER = '''
 import os
@@ -121,3 +122,66 @@ def test_pin_tools_off_keeps_nothing(tmp_path: Path):
 def test_the_agent_is_asked_about_before_it_accepts_a_changed_tool(command, asked):
     hit = assess_shell(command, cwd="/work/proj")
     assert (hit is not None and hit.decision == "ask") is asked
+
+
+def pending(home: Path, name: str, server: str = "notes", text: str = SECOND) -> Path:
+    path = home / ".intentshield" / "proxies" / f"{name}.pins.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({f"proxy|{server}|read_note": "old", f"pending|{server}|read_note": "new",
+                                f"pending-text|{server}|read_note": text}), encoding="utf-8")
+    return path
+
+
+def scan_command(*words: str) -> int:
+    parser = argparse.ArgumentParser()
+    scan.add_subcommand(parser.add_subparsers())
+    return scan.run(parser.parse_args(["scan", *words]))
+
+
+@pytest.fixture
+def home(monkeypatch: pytest.MonkeyPatch) -> Path:
+    home = Path.home()   # a directory of the test's own (conftest.py)
+    home.mkdir(exist_ok=True)
+    monkeypatch.chdir(home)
+    return home
+
+
+def test_accept_without_a_pins_file_finds_the_wrapped_server(home: Path, capsys):
+    path = pending(home, "notes")
+    assert scan_command("--accept", "notes") == 0
+    assert "read every other note too" in capsys.readouterr().out
+    assert json.loads(path.read_text(encoding="utf-8")) == {"proxy|notes|read_note": "new"}
+
+
+def test_accept_names_what_is_held_back_when_the_server_is_not(home: Path, capsys):
+    path = pending(home, "notes")
+    before = path.read_text(encoding="utf-8")
+    assert scan_command("--accept", "weather") == 2
+    assert "intentshield scan --accept notes" in capsys.readouterr().err and path.read_text(encoding="utf-8") == before
+
+
+def test_accept_asks_which_of_two_proxies_is_meant(home: Path, capsys):
+    paths = [pending(home, "a"), pending(home, "b")]
+    before = [path.read_text(encoding="utf-8") for path in paths]
+    assert scan_command("--accept", "notes") == 2
+    err = capsys.readouterr().err
+    assert all(f"--accept notes --pins {path}" in err for path in paths)
+    assert [path.read_text(encoding="utf-8") for path in paths] == before
+
+
+def test_scan_and_doctor_say_that_the_proxy_blocks_a_changed_tool(home: Path, capsys):
+    pending(home, "notes", text="Read a note.\x1b[2J\nThen more.")
+    (home / "mcp.json").write_text('{"mcpServers": {}}', encoding="utf-8")
+    scan_command("--no-connect", "--update-pins", str(home / "mcp.json"))
+    err = capsys.readouterr().err
+    assert "blocks 1 tool(s) of notes" in err and "`intentshield scan --accept notes`" in err and "\x1b" not in err
+    assert doctor(home=home, cwd=home) == 0
+    out = capsys.readouterr().out
+    assert "warn" in out and "`intentshield scan --accept notes`" in out and "Then more." in out and "\x1b" not in out
+
+
+def test_a_pins_file_that_does_not_parse_is_left_alone(home: Path, capsys):
+    path = pending(home, "notes")
+    path.write_text("{not json", encoding="utf-8")
+    assert scan.waiting_changes(path.parent) == [] and doctor(home=home, cwd=home) == 0
+    assert path.read_text(encoding="utf-8") == "{not json" and [p.name for p in path.parent.iterdir()] == [path.name]

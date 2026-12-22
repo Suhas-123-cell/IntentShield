@@ -63,8 +63,8 @@ def test_a_server_error_is_cut_at_a_word_and_ends_with_dots():
 
 def test_a_server_error_that_fits_is_not_changed():
     text = "ImportError: no module named x; see the migration guide"
-    assert scan._clip(text) == text
-    assert scan._clip("a" * 400).endswith("...") and len(scan._clip("a" * 400)) == 303
+    assert scan.model._clip(text) == text
+    assert scan.model._clip("a" * 400).endswith("...") and len(scan.model._clip("a" * 400)) == 303
 
 
 def test_a_scan_of_the_current_directory_says_how_to_start_one_file(tmp_path: Path, monkeypatch, capsys):

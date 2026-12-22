@@ -394,3 +394,16 @@ def test_print_entry_for_cursor_says_to_set_fail_closed_and_the_others_do_not(ca
     assert "./guard.sh" in captured.out and '"failClosed": true' in captured.err
     wrap_hook.main(["--harness", "claude", "--print-entry", "--", "./guard.sh"])
     assert capsys.readouterr().err == ""
+
+
+def test_doctor_names_hooks_that_only_another_configuration_directory_reads(tmp_path, monkeypatch, capsys):
+    home, other = tmp_path / "home", tmp_path / "claude-work"
+    home.mkdir(exist_ok=True)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(other))
+    install.install("claude", home=home, cwd=home)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    capsys.readouterr()
+    assert doctor.doctor(home=home, cwd=home) == 0
+    out = capsys.readouterr().out
+    assert f"CLAUDE_CONFIG_DIR={other}" in out and "nothing is guarded in this environment" in out
+    assert "nothing is installed" not in out

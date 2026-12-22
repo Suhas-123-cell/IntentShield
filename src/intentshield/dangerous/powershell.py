@@ -35,7 +35,6 @@ _PS_VALUED = frozenset({"filter", "include", "exclude", "readcount", "totalcount
                         "encoding", "stream", "credential", "erroraction", "ea", "method", "headers", "contenttype", "useragent",
                         "timeoutsec", "maximumredirection", "proxy", "websession", "outfile", "uri", "body", "infile", "path",
                         "literalpath"})
-_PS_SPLIT = re.compile(r"\s*(?:\|\||&&|[|;&\n])\s*")
 _PS_WORD_BREAK = frozenset("(){}@,")
 _PS_URL = re.compile(r"https?://[^\s'\"()<>`]{1,300}", re.I)
 

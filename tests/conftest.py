@@ -102,7 +102,7 @@ def pytest_sessionfinish(session, exitstatus):
 # Tests that check documents, committed results or the study's benchmark data against each other (they need a full clone, not an
 # installed package): `pytest -m "not study"` leaves them out.
 _STUDY_FILES = ("test_docs_", "test_hook_fidelity", "test_paper_numbers", "test_provenance", "test_security_review_counts",
-                "test_coverage_study")
+                "test_coverage_study", "test_infra_ask_rate")
 
 
 # An image built from the Dockerfile carries no docs/ or results/ (they are most of the repository, and only the study's

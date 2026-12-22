@@ -70,8 +70,6 @@ RANGES: dict[str, dict[str, list[list[str]]]] = {
         "timeout": [["run", "0.66.0", "0.66.0", "runs"]],
     },
 }
-# The classes, worst first, for merging an unknown version with what is known.
-UNSAFE = ("unmeasured", "uncertain")
 
 CALL_EVENTS = ("PreToolUse", "BeforeTool", "beforeMCPExecution", "beforeShellExecution", "beforeReadFile")
 # Events the harnesses document that carry a tool's name but do not ask whether to run it: a result, a permission dialog or a

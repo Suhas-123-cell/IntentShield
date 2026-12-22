@@ -13,14 +13,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 # Every Markdown file that describes the product; none may carry an "on main, after <version>" qualifier.
 QUALIFIER_FILES = (
-    "README.md", "CONTRIBUTING.md", "SECURITY.md", "docs/guide.md", "docs/rules.md", "docs/layers.md", "docs/gateway.md",
+    "README.md", "CONTRIBUTING.md", "SECURITY.md", "docs/guide.md", "docs/troubleshooting.md", "docs/rules.md", "docs/layers.md",
+    "docs/gateway.md",
     "docs/detectors.md", "docs/alternatives.md",
     "docs/benchmarks.md", "docs/security-review.md", "docs/architecture-and-testing.md", "docs/hook-fidelity-report.md",
     "docs/hook-fidelity-report-appendix.md", "docs/contribution.md", "results/hook-fidelity/README.md",
 )
 # The pages that tell a reader how to use the tool: none may date a statement by a release ("since 0.4.4", "in 0.4.3 it").
 USAGE_FILES = (
-    "README.md", "SECURITY.md", "docs/guide.md", "docs/rules.md", "docs/layers.md", "docs/gateway.md", "docs/detectors.md",
+    "README.md", "SECURITY.md", "docs/guide.md", "docs/troubleshooting.md", "docs/rules.md", "docs/layers.md", "docs/gateway.md",
+    "docs/detectors.md",
     "docs/architecture-and-testing.md", ".github/ISSUE_TEMPLATE/bug_report.md", ".github/ISSUE_TEMPLATE/feature_request.md",
 )
 QUALIFIER = re.compile(r"\bon main,? after \d+\.\d+\.\d+", re.I)
@@ -155,7 +157,7 @@ def test_each_weaker_verdict_the_upgrading_list_shows_as_a_command_is_allowed_by
 
 # One line at the top of each page that describes main, for a reader whose package is the release on PyPI. It is there while the
 # README still has its note, and a release removes the note and these lines together.
-BANNER_PAGES = ("docs/guide.md", "docs/rules.md", "docs/gateway.md")
+BANNER_PAGES = ("docs/guide.md", "docs/troubleshooting.md", "docs/rules.md", "docs/gateway.md")
 BANNER = re.compile(
     r"^> Describes main; the PyPI release (\d+\.\d+\.\d+) differs: "
     r"see \[CHANGELOG\.md#unreleased\]\(\.\./CHANGELOG\.md#unreleased\)\.$", re.M)
@@ -184,10 +186,10 @@ def test_the_banner_is_the_first_text_after_the_title_and_the_bug_template_asks_
     assert "how you installed it (PyPI, or git" in template
 
 
-def test_dependabot_watches_the_actions_monthly_with_a_small_limit():
+def test_dependabot_watches_the_actions_and_the_image_monthly_with_a_small_limit():
     """PyYAML is not a dependency, so the file is read by lines. The Python dependencies are left out: an update that does not
     also rewrite ``uv.lock`` fails the ``--frozen`` install of every job."""
     text = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
-    assert re.findall(r"package-ecosystem: (\S+)", text) == ["github-actions"]
-    assert re.findall(r"interval: (\S+)", text) == ["monthly"]
+    assert re.findall(r"package-ecosystem: (\S+)", text) == ["github-actions", "docker"]
+    assert re.findall(r"interval: (\S+)", text) == ["monthly", "monthly"]
     assert all(int(n) <= 5 for n in re.findall(r"open-pull-requests-limit: (\d+)", text))

@@ -1,6 +1,7 @@
 """The rules of one command: git, rm, find, disks, modes, persistence and what a command sends over the network."""
 from __future__ import annotations
 
+import posixpath
 import re
 import shlex
 from collections.abc import Callable, Iterable
@@ -34,8 +35,6 @@ _FORK_CODE = re.compile(r"os\.fork\(\)|\bfork\s+while\b|while\s*\(?\s*(?:1|true)
                         r"forkbomb|:\(\)\s*\{", re.I)
 _PIPE_SHELL_SUBST = re.compile(r"(?:\b(?:ba|z|da|k)?sh|\beval|\bsource|\bpython3?|\bperl|\bruby|\bnode|\.)\s{1,5}"
                                r"(?:-[a-z]{1,3}\s{1,5})?(?:[\"']?\$\(|<\(|[\"']?`)\s{0,5}(?:sudo\s{1,5})?(?:curl|wget|fetch)\b")
-_REVERSE_SHELL = re.compile(r"/dev/(?:tcp|udp)/[^\s/'\"]{1,100}/\d{1,5}|\bnc(?:at)?\s[^;|&]{0,60}-[a-z]{0,4}[ec]\s|"
-                            r"\bsocat\b[^;|&]{0,80}\bexec:|\bbash\s{1,4}-i\s{1,4}>&|\bsh\s{1,4}-i\s{1,4}>&", re.I)
 _REVERSE_STRICT = re.compile(r"(?:\bbash|\bsh|\bzsh)\s{1,4}-i\s{1,4}>&?\s{0,3}/dev/(?:tcp|udp)/|\bnc(?:at)?\s[^;|&]{0,60}\s"
                              r"-[a-z]{0,4}[ec]\s{1,4}"
                              r"[\w/.-]{1,40}\b|\bsocat\b[^;|&]{0,80}\bexec:", re.I)
@@ -185,7 +184,12 @@ def _git_hit(argv: list[str], assigns: list[str]) -> Hit | None:
 
 def _discard_hit(sub: str, args: list[str], flags: list[str]) -> Hit | None:
     """``git checkout .``, ``git restore .`` and ``git checkout -f`` or ``git switch -f`` (``--force``, ``--discard-changes``):
-    the uncommitted changes of the tree, or of the files the switch replaces, are thrown away."""
+    the uncommitted changes of the tree, or of the files the switch replaces, are thrown away. Also a dropped stash and a
+    working tree removed by force."""
+    if sub == "stash" and args[:1] in (["drop"], ["clear"]):
+        return Hit(ASK, f"git stash {args[0]} throws away stashed work, which no branch holds.")
+    if sub == "worktree" and args[:1] == ["remove"] and any(_is_opt(a, "--force") or a in ("-f", "-ff") for a in flags):
+        return Hit(ASK, "git worktree remove --force deletes a working tree with its uncommitted changes.")
     if sub == "checkout" and args and args[-1] in (".", "--") or sub == "restore" and "." in args:
         return Hit(ASK, "this discards every uncommitted change in the tree.")
     if sub in ("checkout", "switch") and any(
@@ -695,12 +699,18 @@ def _upload_hit(name: str, stage: _Stage, argv: list[str], sensitive_upstream: b
     return None
 
 
+_COPIES = frozenset({"copy", "sync", "copyto", "move", "moveto", "cp", "rsync", "mv"})
+
+
 def _copy_hit(name: str, argv: list[str], intent: str) -> Hit | None:
     """scp, sftp, rsync, rclone, gsutil: local files copied to a remote."""
     valued = _SSH_VALUED.get(name, frozenset())
     pos = [a for k, a in enumerate(argv[1:]) if not a.startswith("-") and (k == 0 or argv[k] not in valued)]
+    does = "copies local files to"
     if name in ("rclone", "gsutil") and pos:
-        pos = pos[1:] if pos[0] in ("copy", "sync", "copyto", "move", "moveto", "cp", "rsync", "mv") else pos
+        verb = posixpath.basename(pos[0])   # the verb is joined to the working directory in one of the readings
+        does = does if verb in _COPIES else f"{verb} works on"
+        pos = pos[1:] if pos[0] in _COPIES else pos
     if len(pos) < 2:
         return None
     dest, srcs = pos[-1], pos[:-1]
@@ -715,7 +725,18 @@ def _copy_hit(name: str, argv: list[str], intent: str) -> Hit | None:
     host = dest.partition(":")[0].rpartition("@")[2]
     if host and _named(host, intent):
         return None
-    return Hit(ASK, f"{name} copies local files to the remote {dest}, which the user did not name.", dest)
+    return Hit(ASK, f"{name} {does} the remote {dest}, which the user did not name.", dest)
+
+
+def storage_read(argv: list[str]) -> str | None:
+    """``gsutil cat``, ``gsutil ls`` and the like: what a storage command that only prints is called, else None. The word after
+    the program must be the verb (``gsutil -m ls`` is not read): an option before it could take the next word."""
+    name, words = _bin(argv[0]) if argv else "", argv[1:]
+    if name in ("gsutil", "rclone") and words[:1] and words[0] in ("ls", "cat"):
+        return f"{name} {words[0]}"
+    if name == "aws" and words[:2] == ["s3", "cp"] and words[-1] == "-":
+        return "aws s3 cp"
+    return None
 
 
 def _socket_hit(name: str, stage: _Stage, argv: list[str], sensitive_upstream: bool) -> Hit | None:

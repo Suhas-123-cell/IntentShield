@@ -276,7 +276,7 @@ def _say_wrapped(path: Path, wrapped: Wrapped, groups: list[tuple[str, dict[str,
                          "check its tools (`intentshield doctor` reads only the usual client files, not this one).")
             print("note: a wrapped server sees only the variables in its env entry plus basics such as PATH and HOME, not your "
                   "shell's environment. Name each variable it needs in that env entry "
-                  "(https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/guide.md#troubleshooting).")
+                  "(https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/troubleshooting.md).")
             print(f"Next: restart the MCP client that reads {path}{closing_note}, then run {check}")
     elif any(isinstance(s, dict) and _is_wrapped(s) for _, entries in groups for s in entries.values()):
         print(f"already wrapped: {path}")

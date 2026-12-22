@@ -107,6 +107,7 @@ PARAGRAPH_FILES = (
     "docs/contribution.md",
     "docs/hook-fidelity-report.md",
     "docs/guide.md",
+    "docs/troubleshooting.md",
     "docs/rules.md",
     "docs/alternatives.md",
 )
@@ -201,7 +202,8 @@ def test_the_changelog_opens_with_an_unreleased_heading_and_closed_code_spans():
 
 
 # The pages that tell a user how to run the tool. A variable that the code reads is named in at least one of them.
-USER_PAGES = ("README.md", "CONTRIBUTING.md", "SECURITY.md", "docs/README.md", "docs/guide.md", "docs/layers.md",
+USER_PAGES = ("README.md", "CONTRIBUTING.md", "SECURITY.md", "docs/README.md", "docs/guide.md", "docs/troubleshooting.md",
+              "docs/layers.md",
               "docs/gateway.md", "docs/rules.md", "docs/detectors.md", "docs/benchmarks.md", "docs/architecture-and-testing.md")
 # Names that are not settings: none today. Add one here with the reason when the code names a variable it does not read.
 NOT_SETTINGS: frozenset[str] = frozenset()
@@ -238,7 +240,7 @@ def test_the_page_on_other_tools_is_dated_short_and_makes_no_ranking_or_count_cl
 def test_the_page_on_other_tools_names_each_project_by_its_address_and_marks_each_capability_ahead_level_or_behind():
     for address in ("kenryu42/cc-safety-net", "Dicklesworthstone/destructive_command_guard", "snyk/agent-scan",
                     "IBM/mcp-context-forge", "lasso-security/mcp-gateway", "cisco-ai-defense/mcp-scanner",
-                    "invariantlabs-ai/invariant-gateway", "TracineHQ/guard", "fu351/doberman-core", "SECBLOK/belay"):
+                    "invariantlabs-ai/invariant-gateway", "TracineHQ/guard", "DobermanCore/Doberman-Core", "SECBLOK/belay"):
         assert f"https://github.com/{address})" in ALTERNATIVES, address
     for address in ("https://pypi.org/project/ai-guardian/)", "https://prempti.falco.org/)"):
         assert address in ALTERNATIVES, address

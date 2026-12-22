@@ -225,7 +225,7 @@ def test_the_scan_report_names_not_started_servers_once_and_drops_the_hook_label
 
 
 def test_the_scan_report_says_when_hooks_are_installed(tmp_path, monkeypatch):
-    monkeypatch.setattr(scan, "guarded", lambda client, home: True)
+    monkeypatch.setattr(scan.render, "guarded", lambda client, home: True)
     assert scan.report([_server()], [], tmp_path, connected=False).splitlines()[0] == \
         "claude-code: 1 server(s), IntentShield hooks installed"
 

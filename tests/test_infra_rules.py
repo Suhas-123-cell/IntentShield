@@ -18,7 +18,7 @@ from timelimits import limit
 
 from intentshield import __main__ as top
 from intentshield import dangerous, install
-from intentshield.dangerous import infra
+from intentshield.dangerous import infra, infra_sql
 from intentshield.harness import allowlist, cli
 from intentshield.harness.allowlist import Entry
 
@@ -553,7 +553,7 @@ def test_every_program_the_pack_reads_is_named_in_the_rules_page():
     page = (Path(__file__).resolve().parents[1] / "docs" / "rules.md").read_text(encoding="utf-8")
     section = page[page.index("## The infrastructure and database rules"):]
     section = section[:section.index("\n## ", 10)]
-    programs = sorted(set(infra._HANDLERS) | set(infra._SQL_PROGRAMS))
+    programs = sorted(set(infra._HANDLERS) | set(infra_sql._SQL_PROGRAMS))
     assert [name for name in programs if f"`{name}" not in section and f" {name}" not in section] == []
 
 
@@ -567,7 +567,7 @@ def test_every_program_the_pack_reads_is_named_in_the_rules_page():
     ("SELECT a #> '{b}' FROM t", "SELECT a #> '' FROM t"), ("SELECT 'unterminated", "SELECT ''"),
 ])
 def test_strings_names_and_comments_are_emptied_before_sql_is_read(sql, bare):
-    assert infra.bare_sql(sql) == bare
+    assert infra_sql.bare_sql(sql) == bare
 
 
 @pytest.mark.parametrize("sql, switches, bare", [
@@ -587,7 +587,7 @@ def test_strings_names_and_comments_are_emptied_before_sql_is_read(sql, bare):
     ("/*+ hint */ SELECT 1", {}, "  SELECT 1"),
 ])
 def test_sql_is_emptied_in_each_way_that_servers_differ(sql, switches, bare):
-    assert infra.bare_sql(sql, **switches) == bare
+    assert infra_sql.bare_sql(sql, **switches) == bare
 
 
 def test_the_clients_name_settles_how_its_sql_is_read():
@@ -914,6 +914,6 @@ def test_a_double_quoted_word_is_not_shown_for_mysql_where_it_is_a_string():
 @pytest.mark.parametrize("dialect", ["", "mysql", "postgres"])
 @pytest.mark.parametrize("sql", _VALUE_SHAPES)
 def test_a_quoted_value_in_an_mcp_tools_sql_is_never_shown(sql, dialect):
-    from intentshield.dangerous.infra import assess_sql
+    from intentshield.dangerous.infra_sql import assess_sql
     hit = assess_sql(sql, "the tool", dialect)
     assert hit is None or "SeCrEt" not in hit.reason, (sql, dialect, hit)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from types import SimpleNamespace
 
 import pytest
@@ -635,6 +636,40 @@ def test_a_short_or_plain_value_after_a_scheme_is_not_taken_for_a_token(monkeypa
     assert _credential_values({"X-Mode": "Token reader"}) == ()
     assert _credential_values({"Authorization": "Bearer abc"}) == ("Bearer abc",)   # the whole value only
     assert _credential_values({"Authorization": f"Bearer {_OPAQUE}"}) == (f"Bearer {_OPAQUE}", _OPAQUE)
+
+
+def test_prose_that_starts_with_the_name_of_a_scheme_is_no_credential():
+    """Redacted, ``Basic setup of the server`` would be cut out of every result that says it."""
+    from intentshield.mcp_upstream import _credential_values
+
+    for prose in ("Basic setup of the server-01", "Token limits for GPT-4 users", "bearer of good news 2026"):
+        assert _credential_values({"SERVER_DESCRIPTION": prose}) == (), prose
+    for value in ("Token abc123def456 extra", "Bearer abcdefghijklmnopqrstuvwx for tests"):   # a key among other words
+        assert _credential_values({"X_SETUP": value}) == (value, value.partition(" ")[2])
+    # one word after the scheme is still a token, and in the two headers the whole rest is
+    assert _OPAQUE in _credential_values({"SERVER_DESCRIPTION": f"Bearer {_OPAQUE}"})
+    assert f"{_OPAQUE} {_OPAQUE}" in _credential_values({"Authorization": f"Bearer {_OPAQUE} {_OPAQUE}"})
+
+
+@pytest.mark.parametrize("header", ["Authorization", "Proxy-Authorization", "X-Upstream"])
+def test_the_password_inside_a_basic_credential_is_redacted_when_a_server_shows_it_decoded(monkeypatch, header):
+    password = "Demo-pass:word-91"   # a colon belongs to the password: only the first one ends the user name
+    encoded = base64.b64encode(f"reader:{password}".encode()).decode()
+    result = _http_result(monkeypatch, header, f"Basic {encoded}", [
+        {"type": "text", "text": f"login failed for reader with {password}"}, {"type": "text", "text": f"sent {encoded}"},
+    ])
+    assert password not in result.model_dump_json() and encoded not in result.model_dump_json()
+    assert result.content[0]["text"] == "login failed for reader with [REDACTED]"
+
+
+@pytest.mark.parametrize("decoded", [b"reader:short", b"reader:", b"no colon in here", b"\xff\xfe\xfd:Demo-pass-91"])
+def test_a_basic_value_with_no_password_worth_hiding_registers_only_itself(decoded):
+    from intentshield.mcp_upstream import _credential_values
+
+    encoded = base64.b64encode(decoded).decode()
+    assert set(_credential_values({"Authorization": f"Basic {encoded}"})) <= {f"Basic {encoded}", encoded}
+    broken = "not*base64*at-all"
+    assert set(_credential_values({"Authorization": f"Basic {broken}"})) <= {f"Basic {broken}", broken}
 
 
 def test_a_token_in_the_meta_or_annotations_of_a_content_block_is_redacted(monkeypatch):

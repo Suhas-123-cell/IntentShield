@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from . import install, translation
+from .install.settings import installs_elsewhere
 
 # The events whose hooks a guarded harness needs: the prompt (intent), the call and its result.
 REQUIRED = {"claude": ("UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure"),
@@ -627,7 +628,8 @@ def _connect(report: Report, targets: list[tuple[Path, str, dict[str, Any]]], ti
     try:
         from .mcp_inspect import scan_description, tool_text
         from .mcp_upstream import MCPUpstream, MCPUpstreamConfig
-        from .scan import _server_stderr, safe_environment
+        from .scan import _server_stderr
+        from .scan.launch import safe_environment
     except ModuleNotFoundError as exc:
         print(f"intentshield doctor: --connect needs the package '{exc.name}'; pip install intentshield-mcp", file=sys.stderr)
         report.line("FAIL", "--connect", f"the package '{exc.name}' is not installed")
@@ -784,6 +786,14 @@ def _check_allow_list(report: Report, db: Path, named_by_environment: bool, hook
                                        "writes them)")
 
 
+def _check_held_back(report: Report, home: Path) -> None:
+    """A warning for each wrapped server with a tool that the proxy blocks because it changed, and how to accept the change."""
+    from .scan.pins import held_back_lines, waiting_changes
+
+    for path, held, command in held_back_lines(waiting_changes(home / ".intentshield" / "proxies")):
+        report.line("warn", str(path), held, command=f". If you trust the new text, run `{command}` and restart the client")
+
+
 def doctor(home: Path | None = None, cwd: Path | None = None, db: Path | None = None, connect: bool = False,
            connect_project: bool = False, verbose: bool = False) -> int:
     home, cwd = home or Path.home(), cwd or Path.cwd()
@@ -806,9 +816,16 @@ def doctor(home: Path | None = None, cwd: Path | None = None, db: Path | None = 
             project = path.parent.parent if path != paths[0] else None
             if path.exists() and _check_harness(report, harness, path, runs, home, project, cwd):
                 guarded.append(harness)
+    away = 0
     for harness in install.HARNESSES:
         if harness not in guarded:
-            report.line("--", harness, f"no IntentShield hooks (run `intentshield install {harness}` if you use it)")
+            elsewhere = installs_elsewhere(harness, install.settings_path(harness, "user", home, cwd), home)
+            for other, how in elsewhere:
+                report.line("--", harness, f"its hooks are in {other}, which only a session started {how} reads",
+                            command=f". To check them, run `intentshield doctor` {how}")
+            if not elsewhere:
+                report.line("--", harness, f"no IntentShield hooks (run `intentshield install {harness}` if you use it)")
+            away += len(elsewhere)
     proxied = 0
     started: list[tuple[Path, str, dict[str, Any]]] = []
     unstarted: list[Path] = []
@@ -821,6 +838,7 @@ def doctor(home: Path | None = None, cwd: Path | None = None, db: Path | None = 
                 unstarted += [path] if targets else []  # a server a repository's own file names is code the repository chose
             else:
                 started += targets
+    _check_held_back(report, home)
     if connect:
         if not started and not unstarted and not report.problems:  # --connect with nothing wrapped would print nothing
             report.line("--", "--connect", "no wrapped MCP server was found to start. `intentshield wrap <file>` puts the "
@@ -833,6 +851,9 @@ def doctor(home: Path | None = None, cwd: Path | None = None, db: Path | None = 
                  if report.remote else "")
     if report.problems:
         print(f"\n{report.problems} problem(s)" + (f", {report.warnings} warning(s)" if report.warnings else ""))
+    elif away and not guarded and not proxied:
+        print(f"\nnothing is guarded in this environment; {away} install(s) for another configuration directory are listed "
+              "above.")
     elif not guarded and not proxied:
         print("\nnothing is installed: no IntentShield hooks and no wrapped MCP server were found, so nothing is guarded. "
               "Install the hooks with `intentshield install <harness>` (claude, codex, cursor or gemini). That is as far as "

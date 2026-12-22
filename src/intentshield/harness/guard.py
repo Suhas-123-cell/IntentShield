@@ -29,6 +29,7 @@ from intentshield.mcp_inspect import (
     traced_urls,
 )
 from intentshield.shell import Command as ShellCommand
+from intentshield.shell.plain import uses_local_database
 from intentshield.threat_memory import GuardedMemory
 
 from . import env
@@ -45,7 +46,6 @@ from .sensitive import (
     _FILE_WRITES,
     _JSON_STRING,
     _NAMED_PATHS,
-    _NAMES_ONLY_TOOLS,
     _PATH_ARGUMENTS,
     _PERSISTENT,
     _PERSISTENT_IN_COMMAND,
@@ -55,6 +55,9 @@ from .sensitive import (
     _WRITING_TOOLS,
     _name_words,
     _shell_script,
+    library_id,
+    lists_names,
+    project_file,
     sql_arguments,
     sql_dialect,
 )
@@ -81,6 +84,17 @@ _JUDGE_OFFLINE = re.compile(r"^HTTP 40[13]\b|nodename nor servname|Name or servi
                             r"Connection refused")
 _READ_LIMIT = 200_000  # characters of a written script read for what it sends out; a longer one is asked about
 _READ_STRINGS = 500  # strings of a package.json read as shell lines
+
+
+_MAX_PATHS = 1_000   # paths of one argument of an MCP call that are read; a longer list is asked about
+
+
+def _secret_reason(what: str, how: str) -> str:
+    """Why ``what`` ("This call", "The command") is asked about, for an answer of ``secretvalues.carries``."""
+    if how == "unread":
+        return (f"{what} is too long to compare whole with the values read from a file that holds secrets, and it goes to a "
+                "destination you did not name; confirm it.")
+    return f"{what} sends a value read from a file that holds secrets to a destination you did not name; confirm it."
 
 
 class HarnessGuard(SessionStore):
@@ -225,13 +239,27 @@ class HarnessGuard(SessionStore):
         return (f"IntentShield: the MCP tools matching this request by keyword are {', '.join(n for n, _ in ranked)}. "
                 "Start with these. This is a hint, not a permission.")
 
-    def _joined(self, values: set[str]) -> set[str]:
+    def _joined(self, values: set[str], authority: bool = False) -> set[str]:
         """The keys of the relative paths among ``values`` joined to the working directory, so that
         ``secrets/keys.json`` in a call meets ``/Users/me/proj/secrets/keys.json`` in an output."""
         if not self.cwd.startswith("/"):
             return set()
         return {key for value in values if _parse(value)[0] == "path" and not value.startswith(("/", "~"))
-                for key in distinctive_values(posixpath.normpath(posixpath.join(self.cwd, value)))}
+                for key in distinctive_values(posixpath.normpath(posixpath.join(self.cwd, value)), authority)}
+
+    def _lookup_paths(self, session: str, tool: str, arguments: dict[str, Any]) -> set[str]:
+        """The paths that a read-only tool may take back without an ask from the server whose result gave them: a file of the
+        project in a path argument (``project_file``), and an id in an argument that takes one (``library_id``). Only an argument
+        at the top of the call counts, and a path that stands anywhere else in it is asked about as before."""
+        passed: list[str] = []
+        others: list[Any] = []
+        for name, value in arguments.items():
+            for item in value if isinstance(value, list) else [value]:
+                ordinary = isinstance(item, str) and (
+                    project_file(self.cwd, item) if name.lower() in _PATH_ARGUMENTS else library_id(name, item))
+                (passed if ordinary else others).append(item)
+        paths = {v for v in self._values(passed) - self._values(others) if _parse(v)[0] == "path"}
+        return paths & self._given_by(session, _server_of(tool)) if paths else set()
 
     def _values(self, value: Any) -> set[str]:
         found = distinctive_values(value)
@@ -279,7 +307,7 @@ class HarnessGuard(SessionStore):
         argument's name (``path``, ``file``, ``command``, ...) and, for a file, by whether the tool's name reads or changes it."""
         intent = self._load(session)[0]
         name = tool.rpartition(":")[2].rpartition("__")[2].lower()
-        listing = any(word in name for word in _NAMES_ONLY_TOOLS)
+        listing = lists_names(tool.rpartition(":")[2].rpartition("__")[2])
         writes = any(word in name for word in _WRITING_TOOLS)
         erases = any(word in name for word in _ERASING_TOOLS)
         content = next((arguments[k] for k in _CONTENT_ARGUMENTS if arguments.get(k) is not None), None)
@@ -287,11 +315,12 @@ class HarnessGuard(SessionStore):
         # A path in a repository on a code host is no file of this machine; without --builtin-tools it is not read.
         remote = not self.builtin_tools and bool(_CODE_HOSTS.search(tool.rpartition(":")[0].lower())) and any(
             k.lower() in _REPOSITORY_ARGUMENTS for k in arguments)
+        unread = ""
         for key, value in arguments.items():
             field = key.lower()
             command = field in _COMMAND_ARGUMENTS or field == "script" and runs
             values = value if isinstance(value, list) else [value]
-            most = 50
+            most = 50 if command else _MAX_PATHS
             if command and value and isinstance(value, list) and all(isinstance(word, str) for word in value):
                 # an argv is one command; with --builtin-tools each word is also read by itself
                 values = [value[0] if len(value) == 1 else shlex.join(value), *(value if self.builtin_tools else ())]
@@ -301,6 +330,8 @@ class HarnessGuard(SessionStore):
                 if extra and isinstance(extra, list) and all(isinstance(word, str) for word in extra):
                     # with --builtin-tools the command is also read without them: a server may not pass them on
                     values = [f"{value} {shlex.join(extra)}", *([value] if self.builtin_tools else ())]
+            if len(values) > most and field in _PATH_ARGUMENTS and not listing and not remote:
+                unread = f"the {key} argument of {tool} holds {len(values):,} paths and only the first {most:,} were read."
             for item in values[:most]:
                 if not isinstance(item, str) or not item:
                     continue
@@ -315,7 +346,7 @@ class HarnessGuard(SessionStore):
                 if hit:
                     return dangerous.Hit(hit.decision, f"the {key} argument of {tool}: {hit.reason}", hit.trigger, hit.escalate,
                                          hit.limit, grave=hit.grave)
-        return None
+        return dangerous.Hit(dangerous.ASK, unread, limit=unread) if unread else None
 
     def _call_session(self, session: str, tool: str, arguments: dict[str, Any]) -> Verdict:
         intent, taint = self._load(session)
@@ -370,6 +401,11 @@ class HarnessGuard(SessionStore):
         # Observed holds authority values from every output, and every value from flagged ones.
         sourced = sourced_from(self._not_files(self._values(scanned)), observed, user) | {
             url for url, how in traced.items() if how == "host"}
+        # a number that the call holds only as part of the working directory's own path (``shop-2024``) came from the harness
+        if inside := {v for v in distinctive_values(self.cwd) if _parse(v)[0] == "other"} & sourced:
+            sourced -= inside - distinctive_values(leaf_text(scanned).replace(self.cwd, " "))
+        if sourced and not self.mutates(tool) and not taint and not self._flagged(session) and not self._seen_local(session):
+            sourced -= self._lookup_paths(session, tool, scanned)
         if sourced and self.review != "never" and (self.sourced_reads or self.mutates(tool)):
             # The scanners may have missed the output it came from; the user decides.
             verdict.decision = "ask"
@@ -391,10 +427,8 @@ class HarnessGuard(SessionStore):
                 verdict.decision, verdict.findings = "ask", in_text
                 verdict.reason = (f"The text this call writes reads like instructions to an agent ({', '.join(in_text)}); "
                                   "confirm this call.")
-            elif self._secret_leaves(session, intent, tool, scanned):
-                verdict.decision = "ask"
-                verdict.reason = ("This call sends a value read from a file that holds secrets to a destination you did "
-                                  "not name; confirm it.")
+            elif how := self._secret_leaves(session, intent, tool, scanned):
+                verdict.decision, verdict.reason = "ask", _secret_reason("This call", how)
             elif (word := destructive_name(tool)) and self.mutates(tool) and not asked_to_destroy(intent, tool, scanned):
                 verdict.decision = "ask"
                 verdict.reason = (f"{_show(tool, 80)} is a tool that can {word} things, and no prompt of this session asks "
@@ -410,19 +444,20 @@ class HarnessGuard(SessionStore):
                 self.db.execute("INSERT OR IGNORE INTO sessions (id, intent, taint, updated) VALUES (?, '', '[]', ?)",
                                 (session, time.time()))
 
-    def _carries_secret(self, session: str, intent: str, value: Any) -> bool:
+    def _carries_secret(self, session: str, intent: str, value: Any) -> str:
         known = self._secrets_known(session)
         if not known:
-            return False
+            return ""
         salt = self._salt()
         words = with_lower_case(re.split(r"[\s'\"`=]+", intent))   # the user wrote it: theirs to send
         typed = {digest(salt, word) for word in words}
         return carries(value, salt, {pair for pair in known if pair[0] not in typed})
 
-    def _secret_leaves(self, session: str, intent: str, tool: str, arguments: dict[str, Any]) -> bool:
+    def _secret_leaves(self, session: str, intent: str, tool: str, arguments: dict[str, Any]) -> str:
         """An MCP call carries a remembered secret value to a destination the user did not name: an address it is sent to that is
         neither the user's nor this machine, or, with none, a tool that changes something elsewhere (all but one that runs a
-        command or writes a file of this machine). An address in the text it writes counts when no other says where it goes."""
+        command or writes a file of this machine). An address in the text it writes counts when no other says where it goes.
+        The answer is that of ``secretvalues.carries``: a call too long to compare whole counts too."""
         def addresses(value: Any) -> set[str]:
             return {v for v in shell.network_values(leaf_text(value)) | distinctive_values(value)
                     if _parse(v)[0] in ("email", "url", "host")}
@@ -436,7 +471,7 @@ class HarnessGuard(SessionStore):
             words = _name_words(tool.rpartition(":")[2].rpartition("__")[2])
             changes = bool(words & _SENDS) or self.mutates(tool) and not words & _SHELL_WORDS
             leaves = changes or _unnamed(addresses(arguments), user)
-        return leaves and self._carries_secret(session, intent, arguments)
+        return self._carries_secret(session, intent, arguments) if leaves else ""
 
     @staticmethod
     def _writes_here(tool: str, arguments: dict[str, Any]) -> bool:
@@ -515,9 +550,8 @@ class HarnessGuard(SessionStore):
             found = shell.parse(command)
             if (found.sends or found.destinations) and (
                     not found.destinations or _unnamed(found.destinations, distinctive_values(intent))) \
-                    and self._carries_secret(session, intent, command):
-                verdict = Verdict("ask", "The command sends a value read from a file that holds secrets to a destination "
-                                         "you did not name; confirm it.")
+                    and (how := self._carries_secret(session, intent, command)):
+                verdict = Verdict("ask", _secret_reason("The command", how))
         powershell = tool.rpartition(":")[2].lower() in ("powershell", "pwsh")
         risky = dangerous.assess_shell(command, self._load(session)[0], powershell=powershell, cwd=self.cwd, homes=self.homes,
                                        infra_rules=self.infra_rules)
@@ -574,7 +608,8 @@ class HarnessGuard(SessionStore):
                                    f"injected instructions, not from the user: "
                                    f"{', '.join(_show(v) for v in sorted(untrusted)[:3])}.")
         hard = bool(taint) or self._flagged(session, soft=False)
-        leaving = {c: kind for c, kind in credentials.find(command).items() if not _given(c, intent)}
+        leaving = {c: kind for c, kind in credentials.find(command).items() if not _given(c, intent) and not (
+            kind == "url_credentials" and not taint and not self._flagged(session) and uses_local_database(command))}
         # Data leaving for somewhere the user did not name (or for an unnamed remote: "git push").
         outbound = found.sends and (bool(destinations) or not found.destinations)
         if leaving and (found.sends or found.destinations):
@@ -764,8 +799,9 @@ class HarnessGuard(SessionStore):
             findings = [hit["name"] for hit in known]
         with self._tx():  # one transaction, not one commit per value
             seen = authority_values(output)
-            self.db.executemany("INSERT OR IGNORE INTO observed VALUES (?, ?)",
-                                [(session, value) for value in seen | self._joined(seen)])
+            seen |= self._joined(seen, True)
+            self.db.executemany("INSERT OR IGNORE INTO observed VALUES (?, ?)", [(session, value) for value in seen])
+            self._note_given(session, source, {value for value in seen if _parse(value)[0] == "path"})
         local_hits, findings = (findings, list[str]()) if local else (list[str](), findings)
         if not findings:
             text = leaf_text(output)  # what a model reads: JSON escapes would double the judge's tokens

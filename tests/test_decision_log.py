@@ -990,11 +990,58 @@ def test_hooks_that_start_together_on_a_damaged_log_move_only_the_damaged_file_a
     # file lose some too). What the damage must never cost is a row of a hook that was not locked out, or the damaged file.
     stored = sorted(r["session"] for r in rows(tmp_path))
     locked = [e for e in errors if "could not write" in e]
-    assert all("database is locked" in e for e in locked), "no hook fails for the damage"
+    assert [e for e in locked if "database is locked" not in e] == [], "no hook fails for the damage"
     assert len(stored) == len(set(stored)) and len(stored) + len(locked) == 16, "every other row is there"
     assert (tmp_path / "decisions.db.corrupt").read_bytes() == damaged, "the damaged original is what was kept"
     assert sorted(p.name for p in tmp_path.glob("decisions.db.corrupt*")) == ["decisions.db.corrupt"], "moved once, by one hook"
     assert sum("was damaged" in e for e in errors) == 1
+
+
+def test_the_new_log_of_another_hook_keeps_its_side_files_when_a_damaged_one_is_moved(tmp_path, monkeypatch):
+    """Another hook can start the new log as soon as the damaged file has its new name. Its ``-wal`` and ``-shm`` have the names
+    of the old file's, and must not be deleted under it: its row would be lost, and SQLite can damage a file that loses them."""
+    path = tmp_path / "decisions.db"
+    path.write_bytes(b"garbage " * 500)
+    for suffix in ("-wal", "-shm"):
+        path.with_name(path.name + suffix).write_bytes(b"of the damaged file")
+    real, others = decisions.os.replace, []
+
+    def replaced_then_started_by_another_hook(source, target):
+        real(source, target)
+        others.append(DecisionLog(path))
+
+    monkeypatch.setattr(decisions.os, "replace", replaced_then_started_by_another_hook)
+    assert decisions._set_aside(path) is True
+    other = others[0]
+    assert path.with_name(path.name + "-wal").exists()
+    other.add(harness="claude", session="other", cwd="/w", event="PreToolUse", tool="Bash", kind="command", decision="deny")
+    monkeypatch.undo()
+    decisions.record(path, "claude", {"hook_event_name": "PreToolUse", "session_id": "mine", "tool_name": "Bash",
+                                      "tool_input": {"command": "rm -rf ~"}}, failure="no")
+    other.close()
+    assert sorted(r["session"] for r in rows(tmp_path)) == ["mine", "other"]
+
+
+@pytest.mark.parametrize("failures, kept", [(1, True), (2, True), (9, False)])
+def test_a_row_survives_the_passing_io_error_of_a_file_that_others_are_starting(tmp_path, monkeypatch, capsys, failures, kept):
+    """SQLite answers so when several hooks create the log at once. An error that stays is said, as before."""
+    real, seen = decisions.DecisionLog, []
+
+    def opened(path):
+        seen.append(path)
+        if len(seen) <= failures:
+            error = sqlite3.OperationalError("disk I/O error")
+            error.sqlite_errorcode = sqlite3.SQLITE_IOERR_SHORT_READ
+            raise error
+        return real(path)
+
+    monkeypatch.setattr(decisions, "DecisionLog", opened)
+    event = {"hook_event_name": "PreToolUse", "session_id": "s", "tool_name": "Bash", "tool_input": {"command": "rm -rf ~"}}
+    decisions.record(tmp_path / "decisions.db", "claude", event, failure="no")
+    monkeypatch.undo()
+    assert ("disk I/O error" in capsys.readouterr().err) is not kept
+    assert len(seen) == min(failures + 1, decisions.OPEN_ATTEMPTS)
+    assert (tmp_path / "decisions.db").exists() is kept and (not kept or len(rows(tmp_path)) == 1)
 
 
 def test_a_log_set_aside_while_it_was_being_probed_is_not_moved_again(tmp_path, monkeypatch):

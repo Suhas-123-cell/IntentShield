@@ -21,7 +21,8 @@ def pins_path(database_path: str) -> Path:
 
 def check_pins(path: Path, tools: list[MCPTool]) -> list[str]:
     """The qualified names of ``tools`` that differ from what was accepted. Tools seen for the first time are pinned."""
-    from intentshield.scan import load_pins, save_pins, tool_digest
+    from intentshield.scan.pins import load_pins, save_pins
+    from intentshield.scan.roles import tool_digest
 
     pins = load_pins(path)
     before = dict(pins)

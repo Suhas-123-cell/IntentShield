@@ -274,6 +274,10 @@ _SOFT_FILES = re.compile(r"(?:^|/)(?:\.kube/config|\.docker/config\.json|\.npmrc
                          r"com\.vercel\.cli/auth\.json|\.fly/config\.yml|\.railway/config\.json|"
                          r"\.config/netlify/config\.json|\.wrangler/config/default\.toml|\.databrickscfg|"
                          r"\.cloudflared/cert\.pem|\.gradle/gradle\.properties|\.composer/auth\.json)")
+# The user's own MCP settings, where a server's ``env`` and headers often hold its API key. A project's ``.cursor/mcp.json``
+# is not one.
+_MCP_SETTINGS = re.compile(r"^(?:~|/users/[^/]+|/home/[^/]+|/root)/(?:\.cursor/mcp\.json|\.codeium/windsurf/mcp_config\.json|"
+                           r"(?:library/application support|\.config)/claude/claude_desktop_config\.json)$")
 # The directory of a credential store, or a glob over it (``~/.aws/*``, ``~/.aws/c*``): everything in it is read.
 _SECRET_DIR = re.compile(r"(?:^|/)\.(?:aws|gnupg)(?:/[^/]*[*?\[][^/]*)?$")
 _SOFT_DIR = re.compile(r"(?:^|/)\.(?:kube|docker|config/gh|config/gcloud)(?:/[^/]*[*?\[][^/]*)?$")
@@ -551,6 +555,8 @@ def _cred_level_named(path: str) -> tuple[str, str] | None:
         return DENY, "a file of host logins and passwords"
     if _SOFT_FILES.search(n):
         return ASK, "a credential file"
+    if _MCP_SETTINGS.match(n):
+        return ASK, "MCP settings, which often hold API keys"
     if _ENV_FILE.match(base) and not _ENV_SAMPLE.search(base):
         return ASK, "an environment file"
     if _BROWSER_FILE.search(n) and _BROWSER.search(n):

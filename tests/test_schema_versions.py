@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
@@ -14,7 +15,8 @@ import pytest
 
 from intentshield import storage, threat_memory
 from intentshield.harness import HarnessGuard, store
-from intentshield.storage import Storage, migrate, newer_schema
+from intentshield.harness.decisions import DecisionLog
+from intentshield.storage import Storage, migrate, newer_schema, use_wal
 from intentshield.threat_memory import ThreatMemory
 
 # --- the databases as 0.4.4 and earlier left them --------------------------------------------------------------------------
@@ -258,6 +260,73 @@ def test_starts_at_the_same_moment_on_old_databases_do_not_collide(tmp_path: Pat
     assert errors == []
     assert _version(threats) == 1 and _version(hooks) == 1
     assert len(_rows(hooks, "SELECT * FROM sessions")) == 1 and len(_rows(threats, "SELECT * FROM threat_indicators")) == 1
+
+
+def test_a_switch_of_the_journal_mode_that_finds_the_database_in_use_is_left_for_later(tmp_path: Path):
+    path = tmp_path / "x.db"
+    with closing(sqlite3.connect(path, isolation_level=None)) as other, closing(sqlite3.connect(path, timeout=0)) as db:
+        other.execute("CREATE TABLE t (a)")
+        other.execute("BEGIN IMMEDIATE")
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            db.execute("PRAGMA journal_mode=WAL")
+        use_wal(db)
+        other.execute("COMMIT")
+        assert db.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+        use_wal(db)
+        assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+
+
+@pytest.mark.parametrize("fails, opens", [(1, True), (5, True), (100, False)])
+def test_the_hook_database_is_opened_again_after_the_passing_io_error_of_a_first_start(tmp_path, monkeypatch, fails, opens):
+    """Others switch the new file to its write-ahead log at that moment. A disk that goes on failing is still an error."""
+    real, tries = store.migrate, []
+
+    def migrating(db, *args):
+        tries.append(db)
+        if len(tries) <= fails:
+            error = sqlite3.OperationalError("disk I/O error")
+            error.sqlite_errorcode = sqlite3.SQLITE_IOERR_SHORT_READ
+            raise error
+        return real(db, *args)
+
+    monkeypatch.setattr(store, "migrate", migrating)
+    monkeypatch.setattr(store.time, "sleep", lambda seconds: None)
+    if opens:
+        HarnessGuard(tmp_path / "h.db").db.close()
+        assert len(tries) == fails + 1
+    else:
+        with pytest.raises(sqlite3.OperationalError, match="disk I/O"):
+            HarnessGuard(tmp_path / "h.db")
+        assert len(tries) == storage.OPEN_ATTEMPTS
+
+
+def test_only_a_lock_is_passed_over_when_the_journal_mode_is_switched(tmp_path: Path):
+    broken = tmp_path / "x.db"
+    broken.write_bytes(b"not a database, and long enough to be read as one" * 40)
+    with closing(sqlite3.connect(broken)) as db, pytest.raises(sqlite3.DatabaseError):
+        use_wal(db)
+
+
+@pytest.mark.parametrize("start", [lambda path: HarnessGuard(path).db.close(), lambda path: DecisionLog(path).close(), Storage])
+def test_first_starts_at_the_same_moment_do_not_fail(tmp_path: Path, start: Callable[[Path], object]):
+    """A hook that fails here refuses a call for no reason. Without ``use_wal`` about one start in three did."""
+    errors: list[BaseException] = []
+    for number in range(6):
+        path, together = tmp_path / f"{number}.db", threading.Barrier(8)
+
+        def first(path: Path = path, together: threading.Barrier = together) -> None:
+            together.wait()
+            try:
+                start(path)
+            except BaseException as exc:  # reported below
+                errors.append(exc)
+
+        workers = [threading.Thread(target=first) for _ in range(8)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+    assert errors == []
 
 
 # --- a database that a newer release wrote ---------------------------------------------------------------------------------

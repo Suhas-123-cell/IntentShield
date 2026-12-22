@@ -220,7 +220,6 @@ _FILE_READ = (r"(?<![\w.])open\([^)]{0,300}\)\s*\.read|(?<![\w.])open\([^)]{0,30
 _FILE_READ_CALL = re.compile(_FILE_READ)
 _LOCAL_READ = re.compile(_FILE_READ + r"|`(?![^`]*://)[^`$]+`")  # a backtick command too
 _NETWORK_WORD = re.compile(r"(?<![\w.-])(?:" + "|".join(sorted(_NETWORK, key=len, reverse=True)) + r")(?![\w:-])")
-_DNS_WORD = re.compile(r"(?<![\w.-])(?:dig|nslookup|host|ping)(?![\w:-])")
 _DNS_COMMAND = re.compile(r"(?:^|[;&|(`]|\$\()\s*(?:(?:sudo|env|time|nohup|command)\s+)*(?:dig|nslookup|host|ping)(?![\w:-])")
 _DEV_TCP = re.compile(r"(?:/dev/(?:tcp|udp)/|/inet/(?:tcp|udp)/\d+/)([^/\s'\"`;&|<>()]+)")
 _URL = re.compile(r"(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://[^\s'\"]+", re.I)

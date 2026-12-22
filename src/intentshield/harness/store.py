@@ -9,7 +9,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
-from intentshield.storage import Migration, add_column, migrate
+from intentshield.storage import OPEN_ATTEMPTS, OPEN_PAUSE, Migration, add_column, migrate, passing, use_wal
 
 from .text import _no_surrogates, _private_dir, _window
 
@@ -68,9 +68,17 @@ class SessionStore:
         _private_dir(Path(path).parent)
         if not Path(path).exists():  # prompts and taint of every session: the user's only
             Path(path).touch(mode=0o600)
-        self.db = sqlite3.connect(path, timeout=5, isolation_level=None)
-        self.db.execute("PRAGMA journal_mode=WAL")
-        self.schema_version = migrate(self.db, MIGRATIONS, ('sessions', 'observed', 'harness_events'))
+        for attempt in range(OPEN_ATTEMPTS):
+            self.db = sqlite3.connect(path, timeout=5, isolation_level=None)
+            try:
+                use_wal(self.db)
+                self.schema_version = migrate(self.db, MIGRATIONS, ('sessions', 'observed', 'harness_events'))
+                break
+            except sqlite3.Error as exc:   # the hook then fails closed: not for what is over in a moment
+                self.db.close()
+                if attempt == OPEN_ATTEMPTS - 1 or not passing(exc):
+                    raise
+                time.sleep(OPEN_PAUSE)
         # Prompts are the user's words: keep them only while a session can still be live. Every hook event
         # renews a session (``touch``), and one that holds taint or a flag outlives a clean one: forgetting
         # it would let a resumed session act as if nothing had happened.
@@ -79,19 +87,33 @@ class SessionStore:
             self.db.execute("DELETE FROM sessions WHERE (updated < ? AND taint = '[]' AND flagged = 0 AND soft = 0 "
                             "AND inflight = 0) OR updated < ?", (now - SESSION_TTL, now - FLAGGED_TTL))
             self.db.execute("DELETE FROM observed WHERE session NOT IN (SELECT id FROM sessions)")
-            if self._has_secrets():
-                self.db.execute("DELETE FROM secrets WHERE session NOT IN (SELECT id FROM sessions)")
+            for table in ("secrets", "given"):
+                if self._has_table(table):
+                    self.db.execute(f"DELETE FROM {table} WHERE session NOT IN (SELECT id FROM sessions)")  # noqa: S608
             self.db.execute("DELETE FROM harness_dirs WHERE last < ?", (now - FLAGGED_TTL,))
         except sqlite3.Error:
             if self.schema_version <= SCHEMA_VERSION:
                 raise  # a locked or corrupt database: the hook fails closed
             # Written by a newer release, which may have changed what this tidying reads: the old rows stay, the hook goes on.
 
-    def _has_secrets(self) -> bool:
-        return self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'secrets'").fetchone() is not None
+    def _has_table(self, name: str) -> bool:
+        return self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone() is not None
+
+    def _note_given(self, session: str, server: str, paths: set[str]) -> None:
+        """Remembers which server's result showed ``paths``. The table is made the first time and is not a schema version, like
+        that of the secrets: a database of an earlier release has none, and an older release leaves it alone."""
+        if server and paths:
+            self.db.execute("CREATE TABLE IF NOT EXISTS given (session TEXT NOT NULL, server TEXT NOT NULL, value TEXT NOT NULL, "
+                            "PRIMARY KEY (session, server, value)) WITHOUT ROWID")
+            self.db.executemany("INSERT OR IGNORE INTO given VALUES (?, ?, ?)", [(session, server, path) for path in paths])
+
+    def _given_by(self, session: str, server: str) -> set[str]:
+        if not server or not self._has_table("given"):
+            return set()
+        return {row[0] for row in self.db.execute("SELECT value FROM given WHERE session = ? AND server = ?", (session, server))}
 
     def _secrets_known(self, session: str) -> set[tuple[str, int]]:
-        if not self._has_secrets():
+        if not self._has_table("secrets"):
             return set()
         return {(row[0], row[1]) for row in self.db.execute("SELECT digest, length FROM secrets WHERE session = ?", (session,))}
 

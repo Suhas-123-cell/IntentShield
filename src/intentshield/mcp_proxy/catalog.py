@@ -388,9 +388,9 @@ class _Catalog(_State):
         if name in self._quarantined:
             return f"{name} is quarantined: its description matched poisoning rules"
         if name in self._changed_since_accepted:
-            # The command that accepts the change is in the proxy's log, not here: this text goes to the agent.
+            # The command that accepts the change is not given here, since this text goes to the agent: doctor prints it.
             return (f"{name} changed since it was accepted (possible rug pull) and is blocked until the user accepts the "
-                    "change; the proxy's log says how")
+                    "change; `intentshield doctor` shows the user how")
         if name in self._drifted_tools:
             return f"{name} changed after connect (possible rug pull) and is blocked"
         return None

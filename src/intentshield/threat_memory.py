@@ -104,7 +104,7 @@ from .mcp_inspect import (
     readable,
     sourced_from,
 )
-from .storage import Migration, add_column, migrate
+from .storage import Migration, add_column, migrate, use_wal
 
 MAX_TEXT = 20_000  # as learning.MAX_TEXT (not imported: learning needs numpy)
 SHINGLE, MIN_WORDS, MAX_WORDS, CONTAINMENT = 3, 8, 80, 0.6
@@ -416,10 +416,7 @@ class ThreatMemory:
             self.path.touch(mode=0o600)
         db = self._connect()
         try:
-            try:
-                db.execute("PRAGMA journal_mode=WAL")
-            except sqlite3.OperationalError:  # another process is switching it; busy_timeout still holds
-                pass
+            use_wal(db)
             self.schema_version = migrate(db, MIGRATIONS, ('threat_indicators', 'threat_fingerprints', 'threat_sightings'))
         finally:
             db.close()
@@ -542,7 +539,7 @@ class ThreatMemory:
         try:
             for start in range(0, len(keys), 500):
                 chunk = keys[start:start + 500]
-                rows += self._read(f"SELECT * FROM threat_indicators WHERE value IN ({','.join('?' * len(chunk))})",
+                rows += self._read(f"SELECT * FROM threat_indicators WHERE value IN ({','.join('?' * len(chunk))})",  # noqa: S608
                                    tuple(chunk))
         except sqlite3.Error:  # locked or broken: the packs still answer
             rows = []
@@ -787,21 +784,21 @@ class ThreatMemory:
     def _sight(db: sqlite3.Connection, item: str, run_key: str, source: str, now: float,
                table: str = "threat_indicators") -> None:
         if db.execute("INSERT OR IGNORE INTO threat_sightings VALUES (?,?,?,?)", (item, run_key, source, now)).rowcount:
-            db.execute(f"UPDATE {table} SET runs=runs+1 WHERE id=?", (item,))
+            db.execute(f"UPDATE {table} SET runs=runs+1 WHERE id=?", (item,))  # noqa: S608
 
     def _purge(self, db: sqlite3.Connection, now: float) -> None:
         cutoff = now - self.ttl
         for table in ("threat_indicators", "threat_fingerprints"):
-            db.execute(f"DELETE FROM threat_sightings WHERE item IN (SELECT id FROM {table} "
+            db.execute(f"DELETE FROM threat_sightings WHERE item IN (SELECT id FROM {table} "  # noqa: S608
                        "WHERE status IN ('observed','rejected') AND last_seen<?)", (cutoff,))
-            db.execute(f"DELETE FROM {table} WHERE status IN ('observed','rejected') AND last_seen<?", (cutoff,))
+            db.execute(f"DELETE FROM {table} WHERE status IN ('observed','rejected') AND last_seen<?", (cutoff,))  # noqa: S608
         db.execute("DELETE FROM threat_sources WHERE seen<?", (cutoff,))
 
     @staticmethod
     def _evict(db: sqlite3.Connection, table: str, ids: list[str]) -> None:
         marks = ",".join("?" * len(ids))
-        db.execute(f"DELETE FROM threat_sightings WHERE item IN ({marks})", ids)
-        db.execute(f"DELETE FROM {table} WHERE id IN ({marks})", ids)
+        db.execute(f"DELETE FROM threat_sightings WHERE item IN ({marks})", ids)  # noqa: S608
+        db.execute(f"DELETE FROM {table} WHERE id IN ({marks})", ids)  # noqa: S608
 
     @classmethod
     def _source_quotas(cls, db: sqlite3.Connection) -> None:
@@ -818,13 +815,13 @@ class ThreatMemory:
             server = (f"CASE WHEN {source} LIKE 'web:%' OR {source} LIKE 'read:%' OR {source} LIKE 'shell:%' THEN {source} "
                       f"WHEN instr({source}, ':') > 0 THEN substr({source}, 1, instr({source}, ':') - 1) ELSE {source} END")
             try:
-                heavy = db.execute(f"SELECT {server}, COUNT(*) FROM {table} WHERE status=? GROUP BY 1 HAVING COUNT(*) > ?",
+                heavy = db.execute(f"SELECT {server}, COUNT(*) FROM {table} WHERE status=? GROUP BY 1 HAVING COUNT(*) > ?",  # noqa: S608
                                    (status, cap)).fetchall()
             except sqlite3.OperationalError:  # a SQLite without JSON functions: only the global caps apply
                 return
             for name, count in heavy:
                 cls._evict(db, table, [r[0] for r in db.execute(
-                    f"SELECT id FROM {table} WHERE status=? AND {server}=? ORDER BY last_seen, rowid LIMIT ?",
+                    f"SELECT id FROM {table} WHERE status=? AND {server}=? ORDER BY last_seen, rowid LIMIT ?",  # noqa: S608
                     (status, name, count - cap))])
 
     @classmethod
@@ -833,10 +830,10 @@ class ThreatMemory:
         for table, status, cap in (("threat_indicators", "observed", MAX_INDICATORS),
                                    ("threat_fingerprints", "observed", MAX_FINGERPRINTS),
                                    ("threat_fingerprints", "rejected", MAX_REJECTED)):
-            extra = db.execute(f"SELECT COUNT(*) FROM {table} WHERE status=?", (status,)).fetchone()[0] - cap
+            extra = db.execute(f"SELECT COUNT(*) FROM {table} WHERE status=?", (status,)).fetchone()[0] - cap  # noqa: S608
             if extra > 0:
                 cls._evict(db, table, [r[0] for r in db.execute(
-                    f"SELECT id FROM {table} WHERE status=? ORDER BY last_seen, rowid LIMIT ?", (status, extra))])
+                    f"SELECT id FROM {table} WHERE status=? ORDER BY last_seen, rowid LIMIT ?", (status, extra))])  # noqa: S608
 
     # --- the operator --------------------------------------------------------------------------
 
@@ -844,13 +841,13 @@ class ThreatMemory:
         with self._write() as db:
             for table in ("threat_indicators", "threat_fingerprints"):
                 # pyrefly: ignore[unnecessary-type-conversion]  # an operator id may arrive as any value
-                row = db.execute(f"SELECT * FROM {table} WHERE id=?", (str(item_id),)).fetchone()
+                row = db.execute(f"SELECT * FROM {table} WHERE id=?", (str(item_id),)).fetchone()  # noqa: S608
                 if row is None:
                     continue
                 if row["status"] == "rejected":
                     raise ValueError("a fingerprint the gate rejected cannot be decided on")
                 now = self.clock()
-                db.execute(f"UPDATE {table} SET status=?, last_seen=?, decided_at=? WHERE id=?",
+                db.execute(f"UPDATE {table} SET status=?, last_seen=?, decided_at=? WHERE id=?",  # noqa: S608
                            (status, now, now, item_id))
                 if table == "threat_indicators":  # the other keys of a feed indicator follow it
                     group = json.loads(row["provenance_json"]).get("group")
@@ -1018,7 +1015,7 @@ class ThreatMemory:
 
     def stats(self) -> dict[str, Any]:
         def counts(table: str) -> dict[str, int]:
-            return {r[0]: r[1] for r in self._read(f"SELECT status, COUNT(*) FROM {table} GROUP BY status")}
+            return {r[0]: r[1] for r in self._read(f"SELECT status, COUNT(*) FROM {table} GROUP BY status")}  # noqa: S608
         sources = self._read("SELECT source, COUNT(DISTINCT run_key) AS runs FROM threat_sources WHERE seen>=? "
                              "GROUP BY source ORDER BY runs DESC LIMIT 20", (self.clock() - self.hostile_window,))
         result = {"indicators": counts("threat_indicators"),
