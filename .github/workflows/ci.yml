@@ -104,34 +104,6 @@ jobs:
       - run: uv sync --group dev --frozen --python 3.15 --python-preference only-managed
       - run: uv run pytest -q
 
-  windows:
-    # Windows is not supported yet. This job shows how far IntentShield gets there: a failure does not fail the workflow, and the
-    # number of tests that pass is on the run's summary page.
-    runs-on: windows-latest
-    continue-on-error: true
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.11.16"
-      - run: uv sync --group dev --frozen --python 3.12
-      - name: The demo
-        if: ${{ !cancelled() }}
-        run: uv run intentshield demo
-      - name: The tests
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          code=0
-          uv run pytest -q --continue-on-collection-errors > tests.log 2>&1 || code=$?
-          echo "::notice title=Tests on Windows::$(tail -1 tests.log)"
-          grep -E '^(FAILED|ERROR)' tests.log | sed -E 's/^[A-Z]+ ([^: ]*).*/\1/' | sort | uniq -c | sort -rn | head -8 |
-            sed 's/^/::warning::/'
-          exit "$code"
-
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 30
