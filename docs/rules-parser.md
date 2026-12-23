@@ -6,6 +6,7 @@ change the reader. A size limit that is passed is an ask ([limits](rules.md#limi
 [listed](rules.md#known-limits) too.
 
 On this page: [variables and groups](#commands-variables-and-groups) · [here-documents and quotes](#here-documents-and-quotes) ·
+[what the shell keeps](#the-directory-and-the-variables-that-the-shell-keeps) · [temporary directories](#a-temporary-directory) ·
 [spellings](#spellings-of-the-same-command) · [paths and globs](#paths-links-globs-and-the-home-directory) ·
 [what counts as a write](#what-counts-as-a-write) · [text that a shell may run](#text-that-the-line-shows-and-a-shell-may-run) ·
 [programs that run programs](#programs-that-run-programs) · [searches](#searches-and-secrets-in-a-pipe)
@@ -95,7 +96,8 @@ the commands after them:
 - one in the body of a function, until the function is called: then it counts where the call stands.
 
 The same holds for a variable: `D=~; (D=build); rm -rf "$D"` is a deny, and so is `D=~; f() { local D=build; }; f; rm -rf "$D"`. The line is judged both ways, with these and without, and the
-stricter verdict counts. A `cd` counts as done when it may fail or may not run (`[ -d w ] && cd w`).
+stricter verdict counts. A `cd` counts as done when it may fail or may not run (`[ -d w ] && cd w`), and a variable that only a function
+sets counts as set also when nothing calls it ([known limits](rules.md#known-limits)).
 
 ### A temporary directory
 
@@ -107,6 +109,8 @@ variable holds a directory that was made a moment ago, or nothing when `mktemp` 
 - nothing else in the line can give the variable a value: no second assignment, `read`, `for`, `eval` or sourced file, no change of
   `PATH` or `IFS`, and nothing whose name is known only when the line runs (`read "$n"`, `declare "$n=..."`, a command `$r`);
 - `rm` is given the variable alone and in quotes. `rm -rf "$tmp"/*`, `rm -rf "$tmp/.."` and `rm -rf $tmp` are asked about.
+
+Only the ask is taken away: what is refused when the line is read without this exception stays refused.
 
 ## Spellings of the same command
 

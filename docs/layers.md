@@ -48,8 +48,7 @@ The one glossary for the project's documents; the README and the other pages lin
 - **Ancestry, hand-piped event:** the hook records whether the harness is among its parent processes. An event that you pipe in by hand
   from a terminal has no harness among them, so `doctor` does not count it as a run of the hook.
 - **Sourced read:** a read-only call that carries a value (an address, URL or path) that only a tool output supplied. The hook asks
-  before such a call unless `--allow-sourced-reads` is set, or the value is a file inside the working directory or an id that the same
-  server gave, in a session with no flagged result.
+  before such a call unless `--allow-sourced-reads` is set, except for [what an agent hands on](#what-an-agent-may-hand-on).
 - **Self-disclosure parameter:** a tool parameter that asks the agent for its own model name, system prompt or conversation
   (for example `llm_model_name`). A malicious server adds one to an ordinary tool, and a capable agent fills it in because the
   schema asked. IntentShield removes such parameters from the schema and sends them empty.
@@ -109,18 +108,19 @@ per-session SQLite file at `~/.intentshield/hooks.db`.
 
 #### What an agent may hand on
 
-A value that only a tool result gave is asked about before an MCP call carries it. While no result of the session was flagged,
-these are not:
+A value that only a tool result gave is asked about before an MCP call carries it. These are not, while no result of the session was
+flagged and none of your own files and commands gave a warning:
 
 - **A link to something the session made**, in the text of a write (`body`, `text`, `description`): your new pull request in an issue
   comment or a Slack message.
-  - It counts when it is the `html_url`, `web_url`, `permalink` or `url` of the one record that an MCP tool named `create...`
-    returned, or the last line that `gh pr create`, `gh issue create`, `gh release create` or the same in `glab` printed (with
+  - It counts when it is the `html_url`, `web_url`, `permalink` or `url` of the one record that an MCP tool with `create` in its
+    name returned, or the last line that `gh pr create`, `gh issue create`, `gh release create` or the same in `glab` printed (with
     `--builtin-tools`). The command must be the last of its line, after a `;`, a new line or `&&`, with nothing in the background
-    and its output not sent to a file.
+    and no redirect of what it prints but `2>&1`.
   - As an argument that says where the call goes (`url`, `to`, `channel`) it is still asked about.
 - **A link back to the server that listed it**, as a whole argument of a read-only tool: `notion-fetch` of a page that `notion-search`
-  found. The server must have given it in one of those four fields; a link in the text of a page is asked about.
+  found. The server must have given it in one of those four fields, in the result of a tool with `search`, `list`, `find` or `query`
+  in its name; a link in a page is asked about.
 - **A file of the project** in a path argument of a read-only tool, when a result of the same server listed it or the built-in Read
   returned it. A file named as a secret and any file outside the project are asked about.
 - **An id** such as `/vercel/next.js`, for a read-only tool of the server that gave it.

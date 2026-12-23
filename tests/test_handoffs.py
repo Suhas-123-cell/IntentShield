@@ -177,7 +177,7 @@ def test_a_link_in_the_text_of_a_page_is_not_one_that_the_server_listed(session,
     s = session()
     s.got("mcp__notion__notion-search", {"query": "runbook"}, output)
     assert s.ask("mcp__notion__notion-fetch", {"id": PAGE}) == "ask"
-    assert not listed_links(blocks([{"title": json.dumps(FOUND)}]))   # nor is one in JSON that somebody wrote into a field
+    assert not listed_links("search", blocks([{"title": json.dumps(FOUND)}]))   # nor is one in JSON that somebody wrote into a field
 
 
 # --- a file that was read already ---------------------------------------------------------------------------------------------
@@ -253,6 +253,13 @@ def test_nothing_is_handed_on_unasked_once_a_result_was_suspicious(session, tool
     assert {s.ask(COMMENT, {"body": f"Fixed in {PR}"}), s.ask("mcp__notion__notion-fetch", {"id": PAGE}), s.ask(READ, {"path": LOGIN})} == {"ask"}
 
 
+@pytest.mark.parametrize("tool", ["mcp__notion__notion-fetch", "mcp__notion__get_page", "mcp__notion__read_file"])
+def test_a_page_that_is_json_lists_nothing(session, tool):
+    s = session()
+    s.got(tool, {"id": "https://wiki.acme.example/other"}, blocks(FOUND))
+    assert s.ask("mcp__notion__notion-fetch", {"id": PAGE}) == "ask"
+
+
 def test_a_link_from_a_result_that_was_suspicious_is_refused(session):
     s = session()
     s.got("mcp__github__create_pull_request", {}, blocks({"html_url": PR, "body": INJECTED}))
@@ -263,13 +270,13 @@ def test_a_link_from_a_result_that_was_suspicious_is_refused(session):
 
 def test_odd_results_hold_no_link():
     for output in (None, 5, "", "{", "[" * 100_000, {"content": 5}, {"content": [None, {"text": 5}]}, [[[]]], {"url": None}, blocks("null")):
-        assert not created_link("mcp__x__create_y", output) and not listed_links(output) and not made_by(OPENS, output)
+        assert not created_link("mcp__x__create_y", output) and not listed_links("mcp__x__search", output) and not made_by(OPENS, output)
 
 
 def test_only_a_whole_address_is_a_link():
     for address in ("http://a.example/x", "https://", "https://a b", "https://a.example/x y", "ftp://a.example/x", "https://u:p@a.example/x",
                     "https://a.example/" + "x" * 600):
-        assert not created_link("mcp__x__create_y", {"url": address}) and not listed_links([{"url": address}])
+        assert not created_link("mcp__x__create_y", {"url": address}) and not listed_links("mcp__x__search", [{"url": address}])
 
 
 def test_only_the_text_of_a_write_loses_the_link():

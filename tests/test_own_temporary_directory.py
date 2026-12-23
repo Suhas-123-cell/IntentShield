@@ -3,6 +3,7 @@ that may have put something else in it. Every command is a string; the few that 
 # ruff: noqa: E501
 from __future__ import annotations
 
+import shlex
 import shutil
 import subprocess
 
@@ -69,7 +70,9 @@ def test_any_other_variable_is_still_asked_about(command):
     assert verdict(command) == "ask"
 
 
-@pytest.mark.parametrize("command", ['tmp=$(mktemp -d); rm -rf "$tmp" ~', 'tmp=$(mktemp -d); tmp=~; rm -rf "$tmp"', 'tmp=$(mktemp -d); tmp+=/..; rm -rf "$tmp"',
+@pytest.mark.parametrize("command", [*(f'tmp=$(mktemp -d); {sets}; rm -rf "$tmp"' for sets in (
+                                         'read -r t"mp" <<< ~', 'export t"mp"=~', 'declare t\\mp=~', "typeset t'm'p=/", 'readonly "t"mp=/etc')),
+                                     'tmp=$(mktemp -d); rm -rf "$tmp" ~', 'tmp=$(mktemp -d); tmp=~; rm -rf "$tmp"', 'tmp=$(mktemp -d); tmp+=/..; rm -rf "$tmp"',
                                      'tmp=$(mktemp -d); trap \'rm -rf "$tmp" /\' EXIT'])
 def test_a_protected_folder_beside_it_is_still_refused(command):
     assert verdict(command) == "deny"
@@ -84,3 +87,38 @@ def test_bash_holds_a_new_directory_or_nothing_in_the_variable(tmp_path):
         done = subprocess.run(["bash", "-c", 'tmp=$(mktemp -d "$1/a.XXXXXX"); printf "@%s" "$tmp"', "x", str(folder)], capture_output=True, text=True,
                               timeout=20, stdin=subprocess.DEVNULL, encoding="utf-8")
         assert done.stdout.startswith(f"@{folder}/a.") is expected and (expected or done.stdout == "@")
+
+
+@pytest.mark.parametrize("sets", ["tmp=~", "D=/etc; tmp=$D", "(cd x; tmp=/); tmp=/"])
+def test_only_the_ask_is_taken_away_and_never_a_refusal(monkeypatch, sets):
+    """Even where the conditions above miss something."""
+    monkeypatch.setattr("intentshield.dangerous.temporary._only", lambda *_: True)
+    assert verdict('tmp=$(mktemp -d); tmp=$(pwd); rm -rf "$tmp"') == "allow"   # so they are switched off
+    assert verdict(f'tmp=$(mktemp -d); {sets}; rm -rf "$tmp"') == "deny"
+
+
+SETS = ("NAME=/etc", "read -r NAME <<< /etc", "read NAME < given", "export NAME=/etc", "declare NAME=/etc", "typeset NAME=/etc",
+        "printf -v NAME %s /etc", "printf '%s' /etc > NAME", "unset NAME", "for NAME in /etc; do :; done", ": ${NAME:=/etc}", "read -raNAME <<< /etc",
+        "printf -vNAME %s /etc", "f() { NAME=/etc; }; f", "(NAME=/etc)", "NAME=/etc :", "echo NAME", "let NAME=5", "getopts a NAME -a",
+        "f() { local NAME=/etc; }; f", "NAME+=/etc", "read -r x NAME <<< '/a /etc'", "eval NAME=/etc", ": $((NAME=5))", "((NAME=5))",
+        "{ read -r NAME; } <<< /etc", "read -r NAME <<< /etc || true", "r=read; $r NAME <<< /etc", "r{ead,} NAME <<< /etc", "cat <<< NAME")
+NAMES = ("tmp", 't"mp"', "'t'mp", "t\\mp", '"tmp"', "t{mp,x}", "{tmp,x}", "$n", '"${n}"', "$(echo tmp)", "`echo tmp`", "t$m", "t?p", "[t]mp", "tm$'p'", "tmp[0]")
+
+
+@posix_only
+@pytest.mark.skipif(not shutil.which("bash"), reason="bash gives the values to compare with")
+def test_what_is_not_asked_about_holds_that_directory_in_bash_too(tmp_path):
+    """Each way to set a variable with each way to write its name: where the guard allows ``rm -rf "$tmp"``, bash must hold the
+    directory or nothing. ``mktemp`` is a stub that prints one name, and nothing is deleted."""
+    for name, text in {"mktemp": "#!/bin/sh\necho /made\n", "given": "/etc\n", "tmp": ""}.items():   # the file ``tmp`` is there for ``t?p``
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    (tmp_path / "mktemp").chmod(0o755)
+    lines = [f"tmp=$(mktemp -d); {sets.replace('NAME', name)}" for sets in SETS for name in NAMES]
+    script = "\n".join(f"(eval {shlex.quote(line)}; printf '\\n@%s=%s\\n' {k} \"$tmp\") 2>/dev/null" for k, line in enumerate(lines))
+    done = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=60, check=False, stdin=subprocess.DEVNULL,
+                          encoding="utf-8", env={"PATH": f"{tmp_path}:/usr/bin:/bin", "HOME": "/h", "n": "tmp", "m": "mp"})
+    holds = dict(row[1:].split("=", 1) for row in done.stdout.splitlines() if row.startswith("@"))
+    changed = {k for k, value in holds.items() if value not in ("/made", "", "5")}   # ``((tmp=5))`` is read: a folder of the project
+    allowed = {str(k) for k, line in enumerate(lines) if verdict(f'{line}; rm -rf "$tmp"') == "allow"}
+    assert len(changed) > 100 and len(allowed) > 20, (len(changed), len(allowed))   # there was something to compare
+    assert not changed & allowed, [(lines[int(k)], holds[k]) for k in sorted(changed & allowed)][:8]

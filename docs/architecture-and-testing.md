@@ -416,20 +416,20 @@ give; CI uses `uv sync --group dev --frozen` and has none of those variables set
 Expect every test to pass. Measured on 2026-12-23 on the tree of release 0.5.1, on macOS with Python 3.14.8, in runs
 detached from the terminal, five parts at a time.
 
-`pytest --collect-only` lists 26581 test cases in that tree, which on macOS is the 26572 that passed and the 9
-that skipped. The cases come from 3442 test functions: a parametrised function is collected once for each set of arguments, so the
+`pytest --collect-only` lists 26593 test cases in that tree, which on macOS is the 26584 that passed and the 9
+that skipped. The cases come from 3445 test functions: a parametrised function is collected once for each set of arguments, so the
 larger figure counts cases. Count the functions with `pytest --collect-only -q | grep '::' | sed 's/\[.*//' | sort -u | wc -l`.
 
 | platform | result |
 |---|---|
-| macOS, Python 3.14.8 (2026-12-23) | 26572 passed, 9 skipped |
-| Linux container (Debian bookworm), Python 3.14 (2026-12-23) | 26551 passed, 30 skipped |
+| macOS, Python 3.14.8 (2026-12-23) | 26584 passed, 9 skipped |
+| Linux container (Debian bookworm), Python 3.14 (2026-12-23) | 26563 passed, 30 skipped |
 | Linux container, Python 3.11, with `--cov` (93.3% covered; the floor is 85%) (the 0.4.6 tree, 2026-11-19) | 19102 passed, 11 skipped |
 
 The Python 3.11 row is from the run of 2026-11-19 on the tree of release 0.4.6, which had 19113 test cases.
 
 The `lowest` job of CI (the lowest allowed version of every direct dependency) was run on this tree in the same container
-with Python 3.11 on 2026-12-23: 26550 passed, 31 skipped.
+with Python 3.11 on 2026-12-23: 26562 passed, 31 skipped.
 
 Measured on 2026-11-12 on the working tree released as 0.4.4, which had fewer tests:
 

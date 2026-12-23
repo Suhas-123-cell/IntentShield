@@ -15,6 +15,7 @@ _CALLS_MKTEMP = re.compile(r"(?:\$\([ \t]*|`)" + _MAKES + r"[ \t]*[)`]")
 # What may give a variable another value, or make ``mktemp`` another program, with no word here that says so. Read without
 # quotes and backslashes: ``\\. ./env.sh`` sources the file too.
 _MAY_CHANGE = re.compile(r"(?:^|[\s;&|(){}])(?:eval|source)\s|\b(?:IFS|PATH)\+?=|\$\{!|\(\([^)]{0,200}\$[\w{]"
+                         r"|\bprintf\s+-v\S|\bwait\s+-\w*p\w"   # the name stands against the option
                          # a dot is that command where one begins, and a folder in ``cp -r . "$tmp"``
                          r"|(?:^|[\n;&|(){}]|\b(?:do|then|else|elif|if|while|until|time|builtin|command)[ \t]|![ \t]"
                          r"|=[^\s;&|=]*[ \t])"
@@ -22,16 +23,18 @@ _MAY_CHANGE = re.compile(r"(?:^|[\s;&|(){}])(?:eval|source)\s|\b(?:IFS|PATH)\+?=
 _REDIRECT = re.compile(r"[<>]+&?[ \t]*[^\s<>]*")
 _SETS = re.compile(r"\b(?:(?:read|mapfile|readarray|getopts|let|unset|export|readonly|declare|typeset|local)\b"
                    r"|printf\s+-v|wait\s+-\w*p)")
-# after such a word: a name that the shell fills in (``read "$n"``, not ``export X="$n"``), one written against its option, or
-# ``-n``, which makes the name stand for another variable
-_ANY_NAME = re.compile(r"\s[^\s=]*[$`]|\s-\w*(?:[apv]\w|n)")
-_UNKNOWN = re.compile(r"\$\w+$|\$\{[^}]*\}$|\$\(|`|\.$")   # known only when it runs (``"$tmp/run"`` is a program), or a dot
+# after such a word: a name that the shell fills in (``read "$n"``, ``read t{mp,}``, not ``export X="$n"``), one written against
+# its option, or ``-n``, which makes the name stand for another variable
+_ANY_NAME = re.compile(r"[\s,][^\s=]*[$`{*?\[]|\s-\w*(?:[apv]\w|n)")
+# known only when it runs (``"$tmp/run"`` is a program), written with a list or a pattern (``r{ead,}``), or a dot
+_UNKNOWN = re.compile(r"\$\w+$|\$\{[^}]*\}$|\$\(|`|\.$|[\w.-]*(?:\{[^}]*,|[*?])")
+_QUOTES = re.compile(r"[\\'\"]")
 _PLACE = "/tmp/tmp.made-by-this-line"   # what the rules read for it
 
 
 def _sets_any(text: str) -> bool:
     """Something in ``text`` may set a variable whose name does not stand there."""
-    bare = re.sub(r"[\\'\"]", "", text)
+    bare = _QUOTES.sub("", text)
     if _MAY_CHANGE.search(bare):
         return True
     parts = [_REDIRECT.sub("", part) for part in re.split(r"[\n;&|]", bare)]
@@ -39,9 +42,11 @@ def _sets_any(text: str) -> bool:
 
 
 def _only(text: str, name: str, named: int) -> bool:
-    """``text`` names the variable ``name`` ``named`` times without a ``$`` (each may set it), gives it no value in a ``${ }``,
-    and never writes ``$name`` as a word without quotes, which the shell may split."""
-    return (len(re.findall(rf"(?<![\w$./{{-]){name}(?![\w./-])|(?<!\$)\{{{name}\b", text)) == named
+    """``text`` names the variable ``name`` ``named`` times without a ``$`` (each may set it), also when its quotes are taken away
+    (``read t"mp"``), gives it no value in a ``${ }``, and never writes ``$name`` as a word without quotes, which the shell may
+    split."""
+    names = re.compile(rf"(?<![\w$./{{-]){name}(?![\w./-])|(?<!\$)\{{{name}\b")
+    return (len(names.findall(text)) == len(names.findall(_QUOTES.sub("", text))) == named
             and not re.search(rf"\$\{{{name}:?=", text)
             and not re.search(rf"(?:^|[\s=])\$(?:{name}\b|\{{{name}\}})(?=[\s;&|()]|$)", text))
 

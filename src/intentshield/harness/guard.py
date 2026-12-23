@@ -315,7 +315,7 @@ class HarnessGuard(SessionStore):
         elif kind:
             given = {MADE: {made_by(target, output)} - {""}} if kind == "shell" else {}
         else:
-            given = {MADE: {created_link(tool, output)} - {""}, server: listed_links(output)}
+            given = {MADE: {created_link(tool, output)} - {""}, server: listed_links(tool, output)}
         if any(given.values()):
             with self._tx():
                 for by, values in given.items():

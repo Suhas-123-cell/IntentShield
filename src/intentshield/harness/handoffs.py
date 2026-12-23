@@ -52,6 +52,9 @@ def _address(record: dict[Any, Any]) -> str:
     return next((v for v in map(record.get, _ADDRESS) if isinstance(v, str) and _LINK.fullmatch(v)), "")
 
 
+_LISTS = {"search", "list", "find", "query"}
+
+
 def created_link(tool: str, output: Any) -> str:
     """The address of what ``tool`` has made, when its name says that it creates something and its result is one record with an
     address of its own (not that of an author in it, and none in a text)."""
@@ -63,8 +66,11 @@ def created_link(tool: str, output: Any) -> str:
     return _address(found[0]) if len(found) == 1 and isinstance(found[0], dict) else ""
 
 
-def listed_links(output: Any) -> set[str]:
-    """The addresses of the records in a result: ``{"title": ..., "url": ...}``, at any depth. A link in a text is not one."""
+def listed_links(tool: str, output: Any) -> set[str]:
+    """The addresses of the records in the result of a search or a list: ``{"title": ..., "url": ...}``, at any depth. A link in a
+    text is not one, and neither is one that a page holds, which may be JSON as well."""
+    if _LISTS.isdisjoint(_words(tool)):
+        return set()
     links, waiting, seen = set[str](), list(_records(output)), 0
     while waiting and len(links) < _MOST_LINKS and seen < _MOST_PARTS:
         item, seen = waiting.pop(), seen + 1

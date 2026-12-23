@@ -1147,12 +1147,17 @@ def _walk_stages(stages: list[_Stage], line: _Line) -> list[Hit]:
         else:
             sources = makers
         read = line.temporary.written_out(st)
+        if read is not st:
+            _keep_refusals(st, makers, env, copies, local, again, hits)
         _read_stage(read, makers, env, copies, local, line, hits)
         if kept:
             kept.enter(st)
             if kept.differs(st, env, where["cwd"]):
+                there = {**local, "cwd": kept.where["cwd"]}
+                if read is not st:
+                    _keep_refusals(st, makers, kept.env, kept.copies, there, again, hits)
                 with links.apart():
-                    _read_stage(read, makers, kept.env, kept.copies, {**local, "cwd": kept.where["cwd"]}, again, hits)
+                    _read_stage(read, makers, kept.env, kept.copies, there, again, hits)
             kept.after(st, line.cut, _read_feed(stages, k))
         line.temporary.after(st)
         _track_copies(st, env, copies, line.cut)
@@ -1162,6 +1167,16 @@ def _walk_stages(stages: list[_Stage], line: _Line) -> list[Hit]:
         if local.get("secret") and not line.state.get("secret"):
             state_pipe_secret = True
     return hits
+
+
+def _keep_refusals(st: _Stage, makers: list[_Stage], env: dict[str, list[str]], copies: dict[str, list[str]],
+                   local: dict[str, Any], line: _Line, hits: list[Hit]) -> None:
+    """Adds what is refused of a command that ``Temporary`` writes out: it may take away the ask about a directory that is known
+    only when the line runs, and nothing more."""
+    found: list[Hit] = []
+    with links.apart():
+        _read_stage(st, makers, env, copies, dict(local), line, found)
+    hits.extend(hit for hit in found if hit.decision == DENY)
 
 
 def _read_stage(st: _Stage, makers: list[_Stage], env: dict[str, list[str]], copies: dict[str, list[str]], local: dict[str, Any],
