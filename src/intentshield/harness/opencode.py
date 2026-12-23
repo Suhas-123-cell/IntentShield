@@ -7,13 +7,18 @@ OpenCode 1.19.6 itself, run with a stub model (2026-12-23).
 """
 from __future__ import annotations
 
-import os
+import json
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from intentshield import winpaths
+from intentshield.install.opencode import config_files
 
 from . import copilot
+
+if TYPE_CHECKING:
+    from .guard import HarnessGuard
 
 _TOOLS = {"bash": "Bash", "read": "Read", "write": "Write", "edit": "Edit", "grep": "Grep", "webfetch": "WebFetch",
           "websearch": "WebSearch", "apply_patch": "apply_patch",
@@ -24,28 +29,15 @@ _RESOURCES = {"read_mcp_resource": "ReadMcpResourceTool", "list_mcp_resources": 
               "list_mcp_resource_templates": "ListMcpResourcesTool"}
 # Its other tools with a "_" in the name: a tool of an MCP server only when a server's name fits.
 _OWN_TOOLS = frozenset({"plan_exit", "task_status", "repo_clone", "repo_overview"})
-_CONFIG_NAMES = ("opencode.json", "opencode.jsonc")
+# Built-in names with a "_" that the hook reads as its own tools; a server can be named so that its tool has the same name.
+_BOTH = frozenset({"apply_patch", *_RESOURCES})
+MAX_READ_CHARS = 1_000_000   # arguments times the ways to read the tool's name: more would outlast the hook's deadline
 MAX_LISTED = 200   # server names taken from one event
 
 
 def _config_files(cwd: str) -> tuple[list[Path], list[Path]]:
-    """Where OpenCode reads MCP servers: (the user's files, those of the project from ``cwd`` up to the repository's top)."""
-    base = os.environ.get("XDG_CONFIG_HOME", "").strip()
-    config = Path(base) if base else Path.home() / ".config"
-    folders = [config / "opencode", Path.home() / ".opencode"]
-    if extra := os.environ.get("OPENCODE_CONFIG_DIR", "").strip():
-        folders.append(Path(os.path.expanduser(extra)))
-    user = [folder / name for folder in folders for name in ("config.json", *_CONFIG_NAMES)]
-    if named := os.environ.get("OPENCODE_CONFIG", "").strip():
-        user.append(Path(os.path.expanduser(named)))
-    project: list[Path] = []
-    if (cwd := winpaths.posix(cwd)).startswith("/"):
-        here = Path(winpaths.on_disk(cwd))
-        for directory in (here, *here.parents)[:40]:
-            project += [folder / name for folder in (directory, directory / ".opencode") for name in _CONFIG_NAMES]
-            if (directory / ".git").exists():
-                break
-    return user, project
+    cwd = winpaths.posix(cwd)
+    return config_files(Path.home(), winpaths.on_disk(cwd) if cwd.startswith("/") else "")
 
 
 def readings(name: str, cwd: str, listed: list[str], guess: bool = True
@@ -62,14 +54,36 @@ def readings(name: str, cwd: str, listed: list[str], guess: bool = True
     return list(dict.fromkeys([*mine, *theirs, *first])), next(iter(mine or first), None)
 
 
-def as_claude(event: dict[str, Any]) -> dict[str, Any]:
+class _Converted(copilot._Converted):
+    twin: _Converted | None = None   # the same call read as one of an MCP server, when a built-in tool has its name too
+
+
+def _as_mcp(out: _Converted, event: dict[str, Any], name: str) -> _Converted | None:
+    """``out`` as a call of an MCP tool, or None when no server's name fits. When the plugin could not list the servers, a name
+    that no config file explains can still be a tool of one, so it ends at its first ``_``; a built-in name of the hook or of
+    OpenCode is read so only then."""
+    sent = event.get("mcp_servers")
+    unlisted = not isinstance(sent, list)
+    listed = [server for server in sent[:MAX_LISTED] if isinstance(server, str)] if isinstance(sent, list) else []
+    found, judged = readings(name, str(event.get("cwd") or ""), listed, guess=unlisted or name not in _OWN_TOOLS | _BOTH)
+    if not found:
+        return None
+    out.judge_as = ":".join(judged or ())
+    out["tool_name"] = "mcp__{}__{}".format(*found[0])
+    out.also = tuple(f"{server}:{tool}" for server, tool in found if "__" in server or (server, tool) != found[0])
+    return out
+
+
+def as_claude(event: dict[str, Any]) -> _Converted:
     """``event`` with the names Claude Code gives the same things. What cannot be read stays as it is, and is refused later."""
-    if isinstance(event, copilot._Converted):
+    if isinstance(event, _Converted):
         return event
-    out = copilot._Converted(event)
+    out = _Converted(event)
     name, given = event.get("tool_name"), event.get("tool_input")
     if not isinstance(name, str):
         return out
+    if name in _BOTH:
+        out.twin = _as_mcp(_Converted(event), event, name)
     if name in _TOOLS:
         out["tool_name"] = _TOOLS[name]
         if isinstance(given, dict):
@@ -79,11 +93,37 @@ def as_claude(event: dict[str, Any]) -> dict[str, Any]:
     elif name == "task" and isinstance(given, dict):   # its ``command`` is the name of a slash command, not a shell's
         out["tool_input"] = {key: value for key, value in given.items() if key != "command"}
     elif "_" in name and not name.startswith("mcp__"):
-        sent = event.get("mcp_servers")
-        listed = [server for server in sent[:MAX_LISTED] if isinstance(server, str)] if isinstance(sent, list) else []
-        found, judged = readings(name, str(event.get("cwd") or ""), listed, guess=name not in _OWN_TOOLS)
-        if found:
-            out.judge_as = ":".join(judged or ())
-            out["tool_name"] = "mcp__{}__{}".format(*found[0])
-            out.also = tuple(f"{server}:{tool}" for server, tool in found if "__" in server or (server, tool) != found[0])
+        _as_mcp(out, event, name)
     return out
+
+
+def too_long(event: dict[str, Any], readings_of_name: int) -> str:
+    """Why a call whose name can be read in several ways is refused for its size, or "": each way reads all of the arguments."""
+    size = len(json.dumps(event.get("tool_input"), ensure_ascii=False, default=str))
+    if readings_of_name < 2 or readings_of_name * size <= MAX_READ_CHARS:
+        return ""
+    return (f"IntentShield: the server names allow {readings_of_name} ways to read this tool's name and its arguments have "
+            f"{size:,} characters, too much to check in time, so the call is refused. Send less at once.")
+
+
+def _strength(reply: dict[str, Any] | None) -> int:
+    said = (reply or {}).get("hookSpecificOutput") or {}
+    if reply and (reply.get("decision") == "block" or said.get("permissionDecision") == "deny"):
+        return 2
+    return 1 if reply else 0
+
+
+def judged(event: dict[str, Any], read: Callable[[dict[str, Any]], dict[str, Any] | None],
+           guard: HarnessGuard) -> dict[str, Any] | None:
+    """The reply to one event. A call that a built-in tool and an MCP server's tool can both be is read as each, and the
+    stricter reply counts, with what the decision log takes from the guard."""
+    first = as_claude(event)
+    reply = read(first)
+    if first.twin is None:
+        return reply
+    kept = guard.last_rule, guard.last_ask_refused
+    other = read(first.twin)
+    if _strength(other) > _strength(reply):
+        return other
+    guard.last_rule, guard.last_ask_refused = kept
+    return reply

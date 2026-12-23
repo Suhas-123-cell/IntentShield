@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from . import install, translation
-from .install import opencode
+from .install import opencode, plugin
 from .install.settings import installs_elsewhere
 
 # The events whose hooks a guarded harness needs: the prompt (intent), the call and its result.
@@ -413,10 +413,10 @@ def _options_on(commands: Iterable[str], harness: str = "<harness>") -> str:
 
 
 def _check_runs(report: Report, subject: str, harness: str, path: Path, home: Path, runs: Runs | None, project: Path | None,
-                problems_before: int, options: str = "") -> None:
-    """Whether the harness has run the hooks since install changed them."""
+                problems_before: int, options: str = "", since: float | None = None) -> None:
+    """Whether the harness has run the hooks since install changed them (``since``: when it did, for a plugin)."""
     # When install last changed the hooks (not the file's modification time, which every unrelated edit moves).
-    installed = install.installed_at(path, home) or path.stat().st_mtime
+    installed = since or install.installed_at(path, home) or path.stat().st_mtime
     last = runs.last(harness, project) if runs is not None else None
     program = translation._PROCESS.get(harness, harness)  # what to start: Cursor's command line program is `cursor-agent`
     if runs is None:
@@ -538,6 +538,66 @@ def _check_harness(report: Report, harness: str, path: Path, runs: Runs | None, 
                                              f"{what}; run `intentshield install {harness}` again")
     _check_runs(report, subject, harness, path, home, runs, project, problems_before, _options_on(commands, harness))
     return True
+
+
+def _check_plugin(report: Report, found: plugin.Plugin, runs: Runs | None, home: Path, cwd: Path) -> bool:
+    """Checks IntentShield installed as a plugin of Claude Code, as an install is checked; False when Claude Code has no copy of
+    the plugin that is enabled, so no hook of it runs."""
+    subject = f"claude (plugin {found.key})"
+    update = f"run `claude plugin update {found.key}`"
+    try:
+        hooks = _hooks("claude", found.hooks) if found.hooks else {}
+    except (OSError, ValueError) as exc:
+        report.line("FAIL", subject, f"cannot read the plugin's hooks: {exc}; {update}")
+        return True
+    if found.hooks is None or not hooks:
+        report.line("FAIL", subject, f"enabled in {found.settings}, but Claude Code has no copy of it with IntentShield's hooks, "
+                                     f"so it guards nothing; run `claude plugin install {found.key}`")
+        return False
+    problems_before = report.problems
+    version = _harness_version("claude", home)
+    if missing := [event for event in REQUIRED["claude"] if event not in hooks]:
+        report.line("FAIL", subject, f"no IntentShield hook for {', '.join(missing)}; {update}")
+    commands = {h["command"] for handlers in hooks.values() for h in handlers}
+    for program in sorted({argv[0] for command in commands if (argv := _argv_of(command))}):
+        where = program if os.path.isabs(program) else shutil.which(program)
+        if not where or not os.path.isfile(where):
+            report.line("FAIL", subject, f"{program} is not on PATH, so every guarded call is refused; install it with "
+                                         "`pipx install intentshield-mcp` (the plugin does not carry it)")
+        elif dead := _dead_interpreter(where):
+            level, effect = _dead_effect("claude", version, hooks)
+            report.line(level, subject, f"{where} starts with #!{dead}, which does not exist: it exits 126, so {effect}; "
+                                        "install intentshield-mcp again")
+    if why := _disabled("claude", found.hooks, home, cwd):
+        report.line("FAIL", subject, f"the plugin is enabled but its hooks are switched off: {why}")
+    for note in _loosening_settings("claude", found.hooks, home, cwd):
+        report.line("warn", subject, note)
+    if os.name != "nt" and any(not translation.launched(h["command"])
+                               for event in translation.CALL_EVENTS for h in hooks.get(event, [])):
+        report.line("warn", subject, f"the hook that checks calls has no launcher, so a hook that cannot start lets the call "
+                                     f"run; {update}")
+    for level, message in translation.findings("claude", version):
+        report.line(level, subject, message)
+    for event, what in (("PreToolUse", "call is checked"), ("PostToolUse", "result is scanned or tainted")):
+        for handler in hooks.get(event, []):
+            if (matcher := handler.get("matcher")) is not None and not _covers_mcp("claude", matcher):
+                report.line("FAIL", subject, f"the {event} matcher {matcher!r} does not match MCP tools, so no MCP {what}; "
+                                             f"{update}")
+    _check_runs(report, subject, "claude", found.hooks, home, runs, found.project, problems_before,
+                _options_on(commands, "claude"), found.since)
+    return True
+
+
+def _check_plugins(report: Report, runs: Runs | None, home: Path, cwd: Path, installed: bool) -> bool:
+    """Checks each enabled IntentShield plugin; True when one runs. ``installed``: the settings files hold hooks of Claude Code
+    as well, so each call would be judged twice (Claude Code keeps a plugin's copy of a hook apart from the settings')."""
+    active = [found for found in plugin.enabled_plugins(home, cwd) if _check_plugin(report, found, runs, home, cwd)]
+    if active and (installed or len(active) > 1):
+        report.line("warn", "claude", "IntentShield is installed twice, so each call is judged twice: "
+                    + ("keep the plugin or `install claude`, and remove the other with `intentshield uninstall claude` or "
+                       if installed else "keep one plugin and remove the other with ")
+                    + f"`{plugin.how_to_remove(active[-1])}`")
+    return bool(active)
 
 
 def _check_gemini_ask(report: Report, subject: str, version: tuple[int, ...] | None = None) -> None:
@@ -746,12 +806,15 @@ def _check_database_versions(report: Report, db: Path) -> None:
 
 
 def installed_hook_argvs(home: Path, cwd: Path) -> list[tuple[str, list[str]]]:
-    """(harness, command line) of every installed IntentShield hook in the user's and the project's settings files, in the order
-    of ``install.HARNESSES``. A settings file that cannot be read is skipped: the check of that harness says why."""
+    """(harness, command line) of every installed IntentShield hook in the user's and the project's settings files and in an
+    enabled plugin of Claude Code, in the order of ``install.HARNESSES``. A file that cannot be read is skipped: the check of
+    that harness says why."""
     found: list[tuple[str, list[str]]] = []
     for harness in install.HARNESSES:
         scopes = ("user",) if harness == "codex" else ("user", "project")
         paths = [install.settings_path(harness, scope, home, cwd) for scope in scopes]
+        if harness == "claude":
+            paths += [p.hooks for p in plugin.enabled_plugins(home, cwd) if p.hooks]
         for path in dict.fromkeys(paths):
             try:
                 handlers = [h for hooks in _hooks(harness, path).values() for h in hooks] if path.exists() else []
@@ -880,6 +943,8 @@ def doctor(home: Path | None = None, cwd: Path | None = None, db: Path | None = 
             project = path.parents[2 if harness == "opencode" else 1] if path != paths[0] else None
             if path.exists() and _check_harness(report, harness, path, runs, home, project, cwd):
                 guarded.append(harness)
+    if _check_plugins(report, runs, home, cwd, "claude" in guarded):
+        guarded.append("claude")
     away = 0
     for harness in install.HARNESSES:
         if harness not in guarded:

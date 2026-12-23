@@ -1,0 +1,14 @@
+{
+  "name": "intentshield",
+  "owner": {
+    "name": "Suhas-123-cell"
+  },
+  "description": "IntentShield's hooks for coding agents",
+  "plugins": [
+    {
+      "name": "intentshield",
+      "source": "./plugins/claude-code",
+      "description": "Asks about or refuses dangerous tool calls. Install the program first: pipx install intentshield-mcp"
+    }
+  ]
+}

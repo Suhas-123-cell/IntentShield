@@ -1,0 +1,11 @@
+{
+  "name": "intentshield",
+  "version": "0.4.7",
+  "description": "Asks about or refuses dangerous tool calls. Install the program first: pipx install intentshield-mcp",
+  "author": {
+    "name": "Suhas-123-cell"
+  },
+  "homepage": "https://github.com/Suhas-123-cell/IntentShield",
+  "repository": "https://github.com/Suhas-123-cell/IntentShield",
+  "license": "Apache-2.0"
+}

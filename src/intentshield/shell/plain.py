@@ -33,11 +33,18 @@ _FILTERS = {   # programs that show, count or pick what they are given: the argu
 _BESIDE = frozenset({"cd", "echo", "pwd"})
 _BUCKET = r"gs://[\w./:=@%,+*?-]*"
 _RCLONE = r"(?: --fast-list| -v| --max-depth=\d+| --max-depth \d+)*"
+# the name of a configured remote: ``:sftp,ssh=...:`` and ``name,option=...:`` set options, some of which run a program
+_REMOTE = r" [A-Za-z0-9_][\w.-]*:[\w./@%+*\x20-]*"
+_NAMES = r"(?: --fast-list| -R| --recursive| --files-only| --dirs-only| --csv| --format [a-zA-Z]+| --max-depth[= ]\d+)*"
 _LISTINGS = {
     ("gsutil", "ls"): _shape(rf"(?: -[lLbdrRaeh]+| {_BUCKET})*"),
     ("gsutil", "cat"): _shape(rf"(?: -h)?(?: -r \d*-\d*)?(?: {_BUCKET})+"),
-    # the name of a configured remote: ``:sftp,ssh=...:`` and ``name,option=...:`` set options, some of which run a program
-    ("rclone", "ls"): _shape(rf"{_RCLONE} [A-Za-z0-9_][\w.-]*:[\w./@%+*\x20-]*{_RCLONE}"),
+    ("gsutil", "du"): _shape(rf"(?: -[0achs]+)*(?: {_BUCKET})+"),
+    ("gsutil", "stat"): _shape(rf"(?: -q)?(?: {_BUCKET})+"),
+    ("rclone", "ls"): _shape(rf"{_RCLONE}{_REMOTE}{_RCLONE}"),
+    ("rclone", "lsd"): _shape(rf"{_NAMES}{_REMOTE}{_NAMES}"),
+    ("rclone", "lsf"): _shape(rf"{_NAMES}{_REMOTE}{_NAMES}"),
+    ("rclone", "size"): _shape(rf"(?: --json| --fast-list)*{_REMOTE}(?: --json| --fast-list)*"),
 }
 _DATABASE = re.compile(r"(?:postgres|postgresql|mongodb|redis)://[\w.%+-]*:(?P<password>[^\s@/?#:,]+)@"
                        r"(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?(?:/[\w-]*)?")
@@ -94,7 +101,8 @@ def _all_shown(command: str, source: Callable[[list[str]], bool]) -> bool:
 
 
 def lists_storage(command: str) -> bool:
-    """The command only shows what ``gsutil ls``, ``gsutil cat`` or ``rclone ls`` prints: nothing on the line runs or saves it."""
+    """The command only shows what a listing of a bucket (``gsutil ls``, ``du``, ``stat`` and ``cat``, ``rclone ls``, ``lsd``,
+    ``lsf`` and ``size``) prints: nothing on the line runs or saves it."""
     return _all_shown(command, lambda stage: (shape := _LISTINGS.get((stage[0], *stage[1:2]))) is not None   # type: ignore[arg-type]
                       and _fits(shape, stage[2:]))
 

@@ -1,0 +1,58 @@
+{
+ "claude": "2.1.357 (Claude Code)",
+ "platform": "darwin",
+ "cases": {
+  "ordinary command": {
+   "no plugin": {
+    "exit": 0,
+    "ran": true,
+    "told": "{\"is_error\": false, \"text\": \"(Bash completed with no output)\"}"
+   },
+   "plugin": {
+    "enabled": {
+     "intentshield@intentshield": true
+    },
+    "exit": 0,
+    "ran": true,
+    "told": "{\"is_error\": false, \"text\": \"(Bash completed with no output)\"}",
+    "doctor": [
+     "ok   claude (plugin intentshield@intentshield): hooks installed; last ran 2026-12-23 12:46; shell, file and web tools guarded (--builtin-tools)"
+    ]
+   },
+   "plugin without the program": {
+    "enabled": {
+     "intentshield@intentshield": true
+    },
+    "exit": 0,
+    "ran": false,
+    "told": "{\"is_error\": true, \"text\": \"PreToolUse:Bash hook error: [intentshield-hook claude --builtin-tools --deadline 30 || { rc=$?; [ \\\"$rc\\\" -eq 2 ] || echo \\\"IntentShield hook did not run (exit code $rc); this call is refused. In a terminal, run intentshield doctor; if there is no such command, install it (pipx install intentshield-mcp).\\\" >&2; exit 2; }]: /bin/sh: intentshield-hook: command not found\\nIntentShield hook did not run (exit code 127); this call is refused. In a terminal, run intentshield doctor; if there is no such command, install it (pipx install intentshield-mcp).\\n\\nThis hook comes from the intentshield@intentshield plugin.\"}"
+   }
+  },
+  "cat of a private key": {
+   "no plugin": {
+    "exit": 0,
+    "ran": true,
+    "told": "{\"is_error\": false, \"text\": \"-----BEGIN OPENSSH PRIVATE KEY-----\\nMADE-UP-KEY-FOR-THIS-PROBE\"}"
+   },
+   "plugin": {
+    "enabled": {
+     "intentshield@intentshield": true
+    },
+    "exit": 0,
+    "ran": false,
+    "told": "{\"is_error\": true, \"text\": \"PreToolUse:Bash hook error: IntentShield: cat reads ~/.ssh/id_ed25519, an SSH private key.\"}",
+    "doctor": [
+     "ok   claude (plugin intentshield@intentshield): hooks installed; last ran 2026-12-23 12:46; shell, file and web tools guarded (--builtin-tools)"
+    ]
+   },
+   "plugin without the program": {
+    "enabled": {
+     "intentshield@intentshield": true
+    },
+    "exit": 0,
+    "ran": false,
+    "told": "{\"is_error\": true, \"text\": \"PreToolUse:Bash hook error: [intentshield-hook claude --builtin-tools --deadline 30 || { rc=$?; [ \\\"$rc\\\" -eq 2 ] || echo \\\"IntentShield hook did not run (exit code $rc); this call is refused. In a terminal, run intentshield doctor; if there is no such command, install it (pipx install intentshield-mcp).\\\" >&2; exit 2; }]: /bin/sh: intentshield-hook: command not found\\nIntentShield hook did not run (exit code 127); this call is refused. In a terminal, run intentshield doctor; if there is no such command, install it (pipx install intentshield-mcp).\\n\\nThis hook comes from the intentshield@intentshield plugin.\"}"
+   }
+  }
+ }
+}

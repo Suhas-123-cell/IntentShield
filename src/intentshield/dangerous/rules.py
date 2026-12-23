@@ -30,6 +30,27 @@ from .writes import written_paths
 # --- the rules ---------------------------------------------------------------------------------------------------
 
 _FORK_BOMB = re.compile(r"([\w:.-]{1,40})\s{0,3}\(\s{0,3}\)\s{0,3}\{[^}]{0,120}?\|\s{0,3}[\w:.-]{1,40}\s{0,3}&?[^}]{0,60}\}")
+_LINE_FUNCTION = re.compile(r"([\w:.-]{1,40})\s{0,3}\(\s{0,3}\)|\bfunction\s{1,5}([\w:.-]{1,40})")
+_PLAIN_BODY = re.compile(r"[\w\s./:=,@%+|;&<>-]*")
+# What may start a function again though its body does not name it: a loop around it, or text that is run.
+_RUN_AGAIN = re.compile(r"\b(?:while|until|for|select|repeat|watch|xargs|parallel|alias|eval|exec|source|trap|(?:ba|z|da|k)?sh)\b"
+                        r"|\./")
+
+
+def starts_itself(data: str, text: str) -> bool:
+    """A function that ``_FORK_BOMB`` finds in ``data`` can start itself: its body names a function of the line, or holds what
+    may do so unseen (a variable, a quote, a script), or something on the line runs it over and over. ``f() { a | b & }`` puts
+    one pipe in the background and ends. ``text`` is ``data`` with its quoted parts."""
+    if len(data) != len(text) or _RUN_AGAIN.search(text):
+        return bool(_FORK_BOMB.search(data))
+    names = {name for found in _LINE_FUNCTION.findall(text) for name in found if name}
+    for found in _FORK_BOMB.finditer(data):
+        body = text[text.index("{", found.start()) + 1:found.end() - 1]
+        if not _PLAIN_BODY.fullmatch(body) or names.intersection(re.findall(r"[\w:.-]+", body)):
+            return True
+    return False
+
+
 # ``:() ( :|:& )`` and ``function f { f|f& }``: a function, in any of its spellings, that starts itself twice
 _FORK_SELF = re.compile(r"(?:^|[\s;&|(])(?:function\s{1,5})?([\w:.-]{1,40})\s{0,3}(?:\(\s{0,3}\)\s{0,3})?[{(]\s{0,5}\1\s{0,3}\|"
                         r"\s{0,3}\1\s{0,3}&")

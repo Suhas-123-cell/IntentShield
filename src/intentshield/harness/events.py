@@ -203,6 +203,8 @@ def _call_dir(event: dict[str, Any]) -> str:
 def handle(harness: str, event: dict[str, Any], guard: HarnessGuard) -> dict[str, Any] | None:
     """One hook event in, the harness's JSON reply out (None: no opinion)."""
     with dangerous.state_dir(guard.state_dir):
+        if harness == "opencode":
+            return opencode.judged(event, lambda one: _handle("opencode", one, guard), guard)
         return _handle(harness, event, guard)
 
 
@@ -405,6 +407,8 @@ def _claude_call(harness: str, session: str, tool: str, event: dict[str, Any],
         many = (f"IntentShield: the config files name so many servers that begin alike that {_show(tool, 80)} can be a tool of "
                 f"{len(also) + 1} of them, so the call is refused.")
         return _claude_reply(harness, session, tool, event, guard, Verdict("deny", many))
+    if harness == "opencode" and (long := opencode.too_long(event, len(also) + 1)):
+        return _claude_reply(harness, session, tool, event, guard, Verdict("deny", long))
     v = guard.call(session, tool, _as_dict(event.get("tool_input")), also, judge_as)
     if v.arguments is not None:   # what the reply does with rewritten arguments depends on whether the tool changes something
         tool = next((name for name in (tool, *also) if guard.mutates(name)), tool)

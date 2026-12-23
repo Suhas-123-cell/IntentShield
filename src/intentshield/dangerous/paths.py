@@ -733,6 +733,8 @@ def _named_secret(argv: list[str]) -> tuple[str, str, str] | None:
     if name in _NAMES_ONLY:
         return None
     args = without_selectors(argv)[1:]
+    if name == "az" and [_bin(a) for a in args[:2]] in (["identity", "list"], ["identity", "show"], ["identity", "create"]):
+        args = args[2:]   # the identities of Azure: the name of a command, not of a key file
     for k, a in enumerate(args):
         if (k and args[k - 1] in _IDENTITY_OPTIONS) or a in _IDENTITY_OPTIONS or a.lower().startswith("identityfile"):
             continue

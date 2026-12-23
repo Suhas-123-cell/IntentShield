@@ -57,6 +57,11 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
 
 ### Added
 
+- **A Claude Code plugin:** `claude plugin marketplace add Suhas-123-cell/IntentShield`, then `claude plugin install
+  intentshield@intentshield`. It holds the hooks of `install claude --builtin-tools`; install the package first. `doctor`, `check`
+  and `uninstall` know it, and the guard asks before it is disabled or removed ([guide](docs/guide.md#guard-an-agent-harness)).
+- The refusal of a hook that did not run now names `pipx install intentshield-mcp`. Run `install` again to get it (Codex then asks
+  you to trust the hooks again).
 - **Your own rules:** `intentshield rule deny|ask command|tool|read|write PATTERN` refuses or asks about a call because you said so.
   Nothing relaxes one, and `/etc/intentshield/rules.json` holds rules for a whole machine ([rules](docs/rules.md#your-own-rules)).
   A rule that cannot hold anything with the installed hooks is said when it is added and by `doctor`.
@@ -105,11 +110,14 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
   a hidden file, one named as a secret or a key, or a link that leaves the project), an id such as `/vercel/next.js` that goes back to
   a read-only tool of the server that gave it, and a database client given a password for this machine (`psql
   postgres://dev:PASSWORD@localhost/app`). In any session: the digits of a UUID, a number in the name of the project's folder, and
-  `gsutil ls`, `gsutil cat` and `rclone ls` whose output is only shown. An undetected injection can now steer such a read without an
-  ask.
+  `gsutil ls`, `cat`, `du` and `stat` and `rclone ls`, `lsd`, `lsf` and `size` whose output is only shown. An undetected injection can now
+  steer such a read without an ask.
+- **Not stopped any more**, since they do no harm: `az identity list`, `show` and `create` (read as an SSH key), `docker config create` and
+  `ls` (said to print credentials), `rm -rf "$DEST"` when the line spells the path (`OUT=build; DEST=$OUT/web`), `f() { a | b & }` (refused as
+  a fork bomb), `bash -n -c '...'` (it only checks the syntax), and `chmod 644` of a file that `curl -o` saved.
 - The proxy no longer redacts a sentence that starts with `Basic`, `Bearer` or `Token` in a variable that is no `Authorization` header.
 - `intentshield` alone prints its help. It started the dashboard of the gateway, which is `intentshield serve`.
-- Published how often the infrastructure rules ask: 73 of 1,873 command lines from 24 public projects (`docs/benchmarks.md`).
+- Published how often the infrastructure rules ask: 74 of 1,873 command lines from 24 public projects (`docs/benchmarks.md`).
 - For contributors: `scan.py`, `dangerous/parsing.py` and `dangerous/infra.py` are split into smaller modules with no change of
   behaviour, `scripts/mutation_check.py` breaks the security code on purpose and checks that a test notices (weekly in CI), and
   CodeQL and ruff's security rules run.

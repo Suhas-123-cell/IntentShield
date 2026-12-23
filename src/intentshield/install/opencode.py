@@ -24,6 +24,26 @@ def config_dir(home: Path) -> Path:
     return (Path(base).expanduser() if base else home / ".config") / "opencode"
 
 
+def config_files(home: Path, cwd: str) -> tuple[list[Path], list[Path]]:
+    """Where OpenCode reads MCP servers: (the user's files, those of the project from ``cwd`` up to the repository's top). The
+    hook, ``scan`` and ``doctor`` all read this list. ``cwd`` is a path of this machine, or "" for no project."""
+    folders = [config_dir(home), home / ".opencode"]
+    if extra := os.environ.get("OPENCODE_CONFIG_DIR", "").strip():
+        folders.append(Path(os.path.expanduser(extra)))
+    user = [folder / name for folder in folders for name in ("config.json", "opencode.json", "opencode.jsonc")]
+    if named := os.environ.get("OPENCODE_CONFIG", "").strip():
+        user.append(Path(os.path.expanduser(named)))
+    project: list[Path] = []
+    if cwd:
+        here = Path(cwd)
+        for directory in (here, *here.parents)[:40]:
+            project += [folder / name for folder in (directory, directory / ".opencode")
+                        for name in ("opencode.json", "opencode.jsonc")]
+            if (directory / ".git").exists():
+                break
+    return user, project
+
+
 def plugin_text(command: str, builtin_tools: bool, log_only: bool, timeout_ms: int = TIMEOUT_MS) -> str:
     """The plugin that runs ``command`` (as ``hooks.hook_command`` writes it) for each event, without a shell."""
     settings = {"command": shlex.split(command), "builtinTools": builtin_tools, "logOnly": log_only, "timeoutMs": timeout_ms}

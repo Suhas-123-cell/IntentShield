@@ -220,16 +220,38 @@ def _moved_opencode() -> tuple[str, ...]:
     return tuple(dict.fromkeys(d.lower() for d in found if d.startswith("/") and d.strip("/")))
 
 
+_OPENCODE_WORD = re.compile(r"^\$(?:\{(XDG_CONFIG_HOME|OPENCODE_CONFIG_DIR)(?::?[-?][^}]*)?\}|"
+                            r"(XDG_CONFIG_HOME|OPENCODE_CONFIG_DIR)(?![A-Za-z0-9_]))")
+
+
+def _takes_opencode(spelled: str, last: str, d: str, whole: bool) -> bool:
+    """Removing or moving ``spelled`` (absolute, in lower case) takes plugins or the config file of the moved folder ``d``."""
+    parent = spelled.rpartition("/")[0]
+    if any(c in last for c in "*?["):
+        if parent == d:
+            return _ends_in_glob(spelled) or any(fnmatch.fnmatchcase(name, last) for name in _OPENCODE_NAMES)
+        if parent in (f"{d}/plugin", f"{d}/plugins"):
+            return _ends_in_glob(spelled)
+        return posixpath.dirname(d) == parent and fnmatch.fnmatchcase(posixpath.basename(d), last)
+    if spelled in (d, f"{d}/plugin", f"{d}/plugins"):
+        return whole
+    # ``$XDG_CONFIG_HOME`` itself, when OpenCode's folder is in it
+    holds = spelled == posixpath.dirname(d) and posixpath.basename(d) == "opencode"
+    return whole and holds and os.path.isdir(winpaths.on_disk(d))
+
+
 def _relocated_opencode(path: str, directory: bool = False, whole: bool = True) -> bool:
     """``path`` is OpenCode's plugin or config file in a folder that was moved, or (``directory``) removing or moving it takes
-    the plugins with it."""
+    them with it. ``$XDG_CONFIG_HOME`` or ``$OPENCODE_CONFIG_DIR`` at its start is read as the directory it names."""
     moved = _moved_opencode()
+    if moved and (named := _OPENCODE_WORD.match(path)) and (value := os.environ.get(named[1] or named[2], "").strip()):
+        path = winpaths.posix(os.path.expanduser(value)).replace("\\", "/") + path[named.end():]
     for spelled in _relocated_spellings(path) if moved else ():
         for d in moved:
-            below = spelled[len(d) + 1:] if spelled.startswith(d + "/") else None
-            if directory and (spelled == d and (whole or _ends_in_glob(path)) or below in ("plugin", "plugins") and whole):
-                return True
-            if not directory and below is not None and _OPENCODE_FILE.match(below):
+            if directory:
+                if _takes_opencode(spelled, spelled.rpartition("/")[2], d, whole or _ends_in_glob(path)):
+                    return True
+            elif spelled.startswith(d + "/") and _OPENCODE_FILE.match(spelled[len(d) + 1:]):
                 return True
     return False
 
@@ -239,6 +261,90 @@ def _relocated_settings(path: str) -> bool:
     moved = _relocated_dirs()
     return bool(moved) and any(spelled.startswith(d + "/") and _RELOCATED_FILE.fullmatch(spelled[len(d) + 1:])
                                for spelled in _relocated_spellings(path) for d in moved)
+
+
+# --- IntentShield installed as a plugin of Claude Code -----------------------------------------------------------
+# Below ``.claude/plugins``: Claude Code's records of what is installed, its clone of the marketplace and its copy of the
+# plugin. Other plugins and marketplaces are not the guard's.
+_PLUGIN_TREE = (r"(?:(?:installed_plugins|known_marketplaces)\.json$|marketplaces/intentshield(?:/|$)|"
+                r"cache/(?:[^/]+/)?intentshield(?:/|$))")
+_PLUGIN_BELOW = re.compile(_PLUGIN_TREE, re.I)
+_PLUGIN_FILE = re.compile(r"(?:^|/)\.claude/plugins/" + _PLUGIN_TREE, re.I)
+_PLUGIN_NAMES = ("plugins", "cache", "marketplaces", "intentshield", "installed_plugins.json", "known_marketplaces.json")
+_PLUGIN_HOLDER = re.compile(r"(?:^|/)\.claude/plugins(?:/(?:cache|marketplaces))?$", re.I)
+_WHY_PLUGIN = "the installed IntentShield plugin of Claude Code or the record of it, which is how the guard is switched off"
+
+
+def _plugin_spellings(path: str) -> list[tuple[str, str]]:
+    """(``path`` as one below ``.claude``, where it is on the disk or ""), for the path as written, as an absolute one and, when
+    it lies in the directory ``CLAUDE_CONFIG_DIR`` names, rewritten as one below ``.claude``."""
+    n = _norm(path) if path.startswith(("~", "$", "/")) else posixpath.normpath(path)
+    absolute = _absolute(path)
+    found = [(n, absolute), (absolute, absolute)]
+    value = os.environ.get("CLAUDE_CONFIG_DIR", "").strip()
+    if value and "\n" not in value:
+        written = posixpath.normpath(winpaths.posix(os.path.expanduser(value)).replace("\\", "/"))
+        for d in dict.fromkeys((written.lower(), _real(written).lower())):
+            found += [("~/.claude" + spelled[len(d):], spelled) for spelled in _relocated_spellings(path)
+                      if d.strip("/") and (spelled == d or spelled.startswith(d + "/"))]
+    return [pair for pair in dict.fromkeys(found) if pair[0]]
+
+
+def _plugin_file(path: str) -> bool:
+    """``path`` is a file of the installed plugin, or Claude Code's record of the installed plugins and marketplaces."""
+    return any(_PLUGIN_FILE.search(spelled) for spelled, _ in _plugin_spellings(path))
+
+
+def _holds_plugin(directory: str) -> bool:
+    """IntentShield's plugin lies on the disk below ``directory``. Without it, clearing Claude Code's plugin cache is ordinary."""
+    below = ("intentshield", "*/intentshield", "cache/*/intentshield", "plugins/cache/*/intentshield",
+             "plugins/marketplaces/intentshield", "marketplaces/intentshield")
+    try:
+        return bool(directory) and any(next(Path(winpaths.on_disk(directory)).glob(tail), None) is not None for tail in below)
+    except (OSError, ValueError):
+        return False
+
+
+def _plugin_dir(path: str, whole: bool) -> bool:
+    """Removing or moving ``path`` takes the installed plugin with it: a directory that holds it, or a pattern that reaches it."""
+    for spelled, disk in _plugin_spellings(path):
+        parent, _, last = spelled.rpartition("/")
+        if any(c in last for c in "*?["):
+            reaches = _PLUGIN_HOLDER.search(parent) and (
+                _ends_in_glob(spelled) or any(fnmatch.fnmatchcase(name, last.lower()) for name in _PLUGIN_NAMES))
+            # ``~/.claude/plug*`` is the directory itself
+            reaches = reaches or (posixpath.basename(parent).lower() == ".claude" and last.lower() != "*"
+                                  and fnmatch.fnmatchcase("plugins", last.lower()))
+            if reaches and _holds_plugin(posixpath.dirname(disk)):
+                return True
+        elif _PLUGIN_HOLDER.search(spelled) and (whole or _ends_in_glob(path)) and _holds_plugin(disk):
+            return True
+    return False
+
+
+def _plugin_command(argv: list[str]) -> Hit | None:
+    """``claude plugin`` told to disable or remove IntentShield's plugin, or to remove its marketplace. Listing, installing,
+    updating and every other plugin pass."""
+    start = next((k for k, word in enumerate(argv) if _bin(word) in ("claude", "claude-code")), None)
+    if start is None or "--help" in argv or "-h" in argv:
+        return None
+    rest = argv[start + 1:]
+    first = next((k for k, word in enumerate(rest) if word in ("plugin", "plugins")), None)
+    if first is None:
+        return None
+    words = [word for word in rest[first + 1:] if not word.startswith("-")]
+    action = words[0] if words else ""
+    market = action == "marketplace"
+    if market:
+        words = words[1:]
+        action = words[0] if words else ""
+    named = [word for word in words[1:] if word == "intentshield" or word.startswith("intentshield@") or re.search(r"[$`]", word)]
+    if market and action in ("remove", "rm") and named:
+        return Hit(ASK, "claude plugin marketplace remove uninstalls IntentShield's plugin, which removes the guard.")
+    if not market and action in ("disable", "uninstall", "remove") and (
+            named or action == "disable" and ("--all" in rest or "-a" in rest)):
+        return Hit(ASK, f"claude plugin {action} switches IntentShield's plugin off, which removes the guard.")
+    return None
 
 
 def _state_places() -> tuple[tuple[str, ...], bool]:
@@ -296,6 +402,8 @@ def guard_surface(path: str) -> tuple[str, str] | None:
         return ASK, _WHY_PROGRAM
     if _relocated_settings(p) or _relocated_opencode(p) or _state_file(p):
         return ASK, "the hook settings of a harness or IntentShield's own state, which is how the guard is switched off"
+    if _plugin_file(p):
+        return ASK, _WHY_PLUGIN
     absolute = _absolute(p)
     if absolute and (absolute == _PACKAGE_DIR or absolute.startswith(_PACKAGE_DIR + "/")):
         return ASK, _WHY_PROGRAM
@@ -389,6 +497,8 @@ def guard_dir(path: str, whole: bool = True) -> tuple[str, str] | None:
     p = _clean_path(path.strip().strip("\"'").replace("\\", "/"))
     if not p or len(p) > _PATH_CAP:
         return None
+    if _plugin_dir(p, whole):
+        return ASK, _WHY_DIR
     moved = _relocated_dirs()
     for spelled in _relocated_spellings(p) if moved else ():
         parent, _, last = spelled.rpartition("/")
@@ -518,6 +628,8 @@ def _guard_hit(name: str, argv: list[str], stage: _Stage) -> Hit | None:
     ``_persist_hit``."""
     if (own := _own_command(argv)) is not None:
         return own
+    if (plugin := _plugin_command(argv)) is not None:
+        return plugin
     if name in _PACKAGE_MANAGERS and any(a in ("uninstall", "remove") for a in argv[1:4]) and any(
             a.lower().startswith("intentshield") for a in argv[1:]):
         return Hit(ASK, f"{name} uninstalls the IntentShield package, which removes the guard.")

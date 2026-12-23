@@ -95,8 +95,24 @@ def _interpolated(server: dict[str, Any]) -> str:
     return "args" if isinstance(args, list) and any(_INTERPOLATION.search(str(a)) for a in args) else ""
 
 
+_PLACEHOLDER = re.compile(r"\{(?:env|file):")
+
+
+def _placeholder(server: dict[str, Any]) -> str:
+    """Why a local server of OpenCode's file cannot be wrapped: OpenCode fills ``{env:X}`` and ``{file:...}`` in when it reads
+    its own config, and the proxy's file, where the command line would go, is not one."""
+    args = server.get("args")
+    words = [server.get("command"), *(args if isinstance(args, list) else [])]
+    if server.get("type") != "local" or not any(_PLACEHOLDER.search(str(word)) for word in words):
+        return ""
+    return ("its command uses {env:...} or {file:...}, which OpenCode fills in only in its own config; write the value there "
+            "(or move it to 'environment', which stays in the file) and wrap again")
+
+
 def _wrap_obstacle(server: dict[str, Any]) -> str:
     """Why ``wrap`` will skip this stdio server as it is written, in a phrase, or "": the checks that need no other package."""
+    if placeholder := _placeholder(server):
+        return placeholder
     if interpolated := _interpolated(server):
         return f"its command line ({interpolated}) has ${{...}}, $VAR or %VAR% interpolation"
     return _entry_problem(server)
@@ -260,6 +276,10 @@ def _plan_wrap(path: Path, groups: list[tuple[str, dict[str, Any]]], servers: li
                     skipped = skipped or to_fix
                     continue
             elif _is_wrapped(server):
+                continue
+            elif placeholder := _placeholder(server):
+                print(f"skipped {_label(name, scope)}: {placeholder}")
+                skipped = True
                 continue
             elif interpolated := _interpolated(server):
                 # The client expands ${VAR} and ${workspaceFolder} only in the entry it launches, which after

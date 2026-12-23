@@ -1,0 +1,48 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "intentshield-hook claude --builtin-tools --deadline 30"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "mcp__.*|ReadMcpResource(Dir)?(Tool)?|ListMcpResources(Tool)?|Bash|PowerShell|Monitor|WebFetch|Read|Grep|Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "intentshield-hook claude --builtin-tools --deadline 30 || { rc=$?; [ \"$rc\" -eq 2 ] || echo \"IntentShield hook did not run (exit code $rc); this call is refused. In a terminal, run intentshield doctor; if there is no such command, install it (pipx install intentshield-mcp).\" >&2; exit 2; }",
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "mcp__.*|ReadMcpResource(Dir)?(Tool)?|ListMcpResources(Tool)?|Bash|PowerShell|WebFetch|WebSearch|Read|Grep",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "intentshield-hook claude --builtin-tools --deadline 30"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "mcp__.*|ReadMcpResource(Dir)?(Tool)?|ListMcpResources(Tool)?|Bash|PowerShell|WebFetch|WebSearch|Read|Grep",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "intentshield-hook claude --builtin-tools --deadline 30"
+          }
+        ]
+      }
+    ]
+  }
+}

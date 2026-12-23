@@ -34,7 +34,9 @@ class ChangedMeanwhile(OSError):
 def _has_comments(path: Path) -> bool:
     """Gemini CLI, VS Code, OpenCode and Copilot CLI (in ``.github/mcp.json``) read their files with comments allowed; every
     other client's file is strict JSON."""
-    return path.name in ("opencode.json", "opencode.jsonc") or path.parent.name in (".gemini", ".vscode", ".github") or (
+    if path.name in ("opencode.json", "opencode.jsonc") or (path.name == "config.json" and path.parent.name == "opencode"):
+        return True
+    return path.parent.name in (".gemini", ".vscode", ".github") or (
         path.parent.name == "User" and path.parent.parent.name in ("Code", "Code - Insiders"))
 
 

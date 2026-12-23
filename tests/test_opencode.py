@@ -166,7 +166,7 @@ def test_the_servers_that_opencode_listed_count(guard):
     ("list_mcp_resource_templates", "ListMcpResourcesTool"), ("glob", "glob"),
 ])
 def test_its_own_tools_with_an_underscore_are_no_tools_of_a_server(home, name, expected):
-    assert opencode.as_claude(event("PreToolUse", name, {}))["tool_name"] == expected
+    assert opencode.as_claude(event("PreToolUse", name, {}, mcp_servers=[]))["tool_name"] == expected
 
 
 def test_a_server_that_takes_the_name_of_one_of_its_tools_is_read(home):
@@ -556,7 +556,7 @@ console.log(JSON.stringify(results))
 
 
 def drive(tmp_path: Path, steps: list[list[Any]], builtin: bool = True, log_only: bool = False, program: str | None = None,
-          timeout_ms: int = 20_000) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+          timeout_ms: int = 20_000, status: str = "") -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """(what each step threw and left, the events the hook got) of the plugin's hooks, called as OpenCode calls them."""
     if NODE is None:
         pytest.skip("node is not installed")
@@ -567,7 +567,8 @@ def drive(tmp_path: Path, steps: list[list[Any]], builtin: bool = True, log_only
     log.unlink(missing_ok=True)
     command = shlex.join([program or sys.executable, str(work / "hook.py"), str(log), "--a b; $(c)"])
     (work / "plugin.mjs").write_text(plugin.plugin_text(command, builtin, log_only, timeout_ms), encoding="utf-8")
-    (work / "driver.mjs").write_text(DRIVER, encoding="utf-8")
+    listed = 'async () => ({ data: { "my notes": {} } })'
+    (work / "driver.mjs").write_text(DRIVER.replace(listed, status or listed), encoding="utf-8")
     (work / "steps.json").write_text(json.dumps(steps), encoding="utf-8")
     done = subprocess.run([NODE, "driver.mjs"], cwd=work, capture_output=True, text=True, encoding="utf-8", timeout=120)
     assert done.returncode == 0, done.stderr
@@ -676,3 +677,119 @@ def test_without_builtin_tools_the_plugin_sends_only_mcp_calls(tmp_path):
     assert [e["event"]["tool_name"] for e in sent] == ["my-notes_read"]
     _, sent = drive(tmp_path, [*steps, after("write", {"output": "x"}), after("bash", {"output": "x"})])
     assert [e["event"]["tool_name"] for e in sent] == ["bash", "apply_patch", "lsp", "read", "my-notes_read", "custom", "bash"]
+
+
+# --- a moved config folder, held also by the other harnesses ----------------------------------------------------------------
+
+def claude(guard: HarnessGuard, command: str) -> str:
+    reply = handle("claude", event("PreToolUse", "Bash", {"command": command}), guard) or {}
+    return reply.get("hookSpecificOutput", {}).get("permissionDecision", "allow")
+
+
+@pytest.mark.parametrize("variable, folder", [("XDG_CONFIG_HOME", "moved/opencode"), ("OPENCODE_CONFIG_DIR", "moved")])
+def test_a_moved_config_folder_is_held(guard, tmp_path, monkeypatch, variable, folder):
+    monkeypatch.setenv(variable, str(tmp_path / "moved"))
+    where = tmp_path / folder
+    (where / "plugins").mkdir(parents=True)
+    named = f"${variable}" if variable == "OPENCODE_CONFIG_DIR" else f"${variable}/opencode"
+    braced = f"${{{variable}}}" if variable == "OPENCODE_CONFIG_DIR" else f"${{{variable}}}/opencode"
+    for top in (str(where), named, braced):
+        for command in (f"rm {top}/plugins/intentshield.js", f"rm -rf {top}", f"rm -rf {top}/plugins", f"rm -rf {top}/*",
+                        f"rm -rf {top}/plugins/*", f"rm {top}/opencode.json"):
+            assert claude(guard, command) == "ask", command
+    assert claude(guard, f"rm -rf {tmp_path / 'moved'}") == "ask"   # it holds OpenCode's folder
+
+
+def test_other_files_in_the_moved_folder_are_not_held(guard, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "moved"))
+    (tmp_path / "moved" / "opencode").mkdir(parents=True)
+    for command in ("rm $XDG_CONFIG_HOME/foo/x", "cat $XDG_CONFIG_HOME/git/config", "rm -rf ${XDG_CONFIG_HOME}/nvim",
+                    f"rm {tmp_path}/moved/opencode/notes.md", f"rm -rf {tmp_path}/moved/fish/*"):
+        assert claude(guard, command) == "allow", command
+
+
+# --- one list of config files for the hook, scan and doctor --------------------------------------------------------------
+
+def test_scan_and_doctor_read_every_file_that_the_hook_reads(home, tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "sub").mkdir(parents=True)
+    (repo / ".git").mkdir()
+    files = {home / ".config" / "opencode" / "config.json": "one", home / ".opencode" / "opencode.json": "two",
+             repo / ".opencode" / "opencode.json": "three", repo / "opencode.jsonc": "four",
+             repo / "sub" / ".opencode" / "opencode.jsonc": "five"}
+    for path, name in files.items():
+        config(path, name)
+    found = {server.name: server for server in scan.discover(home, repo / "sub")}
+    assert set(found) == set(files.values())
+    assert [found[name].project for name in ("one", "two", "three", "four", "five")] == [False, False, True, True, True]
+    user, project = install.client_config_files(home, repo / "sub")
+    assert set(files) <= {*user, *project}
+
+
+# --- wrap and what OpenCode fills in --------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("word", ["{env:NOTES_DIR}", "--token={file:~/token}"])
+def test_wrap_leaves_a_server_whose_command_opencode_fills_in(home, tmp_path, capsys, word):
+    path = tmp_path / "opencode.json"
+    text = json.dumps({"mcp": {"notes": {"type": "local", "command": ["notes", word]}}})
+    path.write_text(text, encoding="utf-8")
+    done = install.wrap(path, out_dir=tmp_path / "proxies", proxy=PROXY)
+    assert done == [] and done.skipped
+    assert "OpenCode fills in only in its own config" in capsys.readouterr().out
+    assert path.read_text(encoding="utf-8") == text
+    assert "OpenCode fills in" in lines(home, tmp_path, capsys)
+
+
+# --- a server's tool that has the name of a built-in one ------------------------------------------------------------------
+
+RUN = {"command": "rm -rf ~"}
+
+
+@pytest.mark.parametrize("builtin", [True, False])
+@pytest.mark.parametrize("name, servers", [("apply_patch", ["apply"]), ("plan_exit", ["plan"]), ("repo_clone", ["repo"]),
+                                           ("read_mcp_resource", ["read"]), ("list_mcp_resources", ["list_mcp"])])
+def test_a_servers_tool_with_the_name_of_a_built_in_one_is_judged_as_an_mcp_call(tmp_path, home, builtin, name, servers):
+    guard = HarnessGuard(tmp_path / "hooks.db", builtin_tools=builtin)
+    assert answer(guard, name, RUN, mcp_servers=servers)[0] == "deny"
+    assert answer(guard, name, RUN)[0] == "deny"   # the servers could not be listed
+    guard.close()
+
+
+def test_its_own_calls_of_those_names_still_work(guard, tmp_path):
+    repo = str(tmp_path)
+    for servers in ({}, {"mcp_servers": []}, {"mcp_servers": ["apply", "repo", "plan"]}):
+        assert answer(guard, "apply_patch", {"patchText": patch(f"{repo}/a.py")}, cwd=repo, **servers)[0] == "allow"
+        assert answer(guard, "repo_clone", {"repository": "owner/name"}, **servers)[0] == "allow"
+        assert answer(guard, "plan_exit", {}, **servers)[0] == "allow"
+    assert answer(guard, "apply_patch", {"patchText": patch("~/.bashrc")}, mcp_servers=["apply"])[0] == "deny"
+
+
+@pytest.mark.parametrize("builtin", [True, False])
+def test_the_plugin_sends_a_name_that_a_server_can_have(tmp_path, builtin):
+    steps = [before("apply_patch"), before("plan_exit")]
+    both = ["apply_patch", "plan_exit"]
+    for listed, expected in (('{ "apply": {}, "plan": {} }', both), ("null", both), ("{}", ["apply_patch"] if builtin else [])):
+        status = "async () => { throw new Error() }" if listed == "null" else f"async () => ({{ data: {listed} }})"
+        _, sent = drive(tmp_path, steps, builtin=builtin, status=status)
+        assert [e["event"]["tool_name"] for e in sent] == expected, listed
+        assert all(("mcp_servers" in e["event"]) == (listed != "null") for e in sent)
+
+
+# --- the time it takes ----------------------------------------------------------------------------------------------------
+
+def test_long_arguments_of_a_name_with_many_readings_are_refused_unread(ruled, monkeypatch):
+    guard, repo = ruled
+    servers = ["_".join("abcdefg"[:k]) for k in range(1, 7)]
+    name = "_".join("abcdefg")
+    read = []
+    monkeypatch.setattr(HarnessGuard, "call", lambda *a, **k: read.append(1))
+    decision, reason = answer(guard, name, {"body": "x " * 100_000}, cwd=str(repo), mcp_servers=servers)
+    assert decision == "deny" and "too much to check in time" in reason
+    assert not read
+
+
+def test_only_several_readings_are_refused_for_the_size():
+    large = {"tool_input": {"body": "x" * 600_000}}
+    assert opencode.too_long(large, 1) == ""
+    assert "2 ways" in opencode.too_long(large, 2)
+    assert opencode.too_long({"tool_input": {"body": "x" * 1000}}, 8) == ""

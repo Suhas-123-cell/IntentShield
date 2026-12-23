@@ -102,6 +102,8 @@ per-session SQLite file at `~/.intentshield/hooks.db`.
   `onFailure: block` and Cursor `failClosed`; Copilot CLI and OpenCode's plugin refuse such a call. The launcher is for POSIX shells: it is left out on Windows and by
   `install --no-translate`. A hook that runs and prints nothing is still an allow
   ([Troubleshooting](troubleshooting.md) lists what each harness does with that).
+- Claude Code can also take the same hooks as a plugin (`plugins/claude-code`, [guide](guide.md#guard-an-agent-harness)); `doctor` and
+  `check` find it, and with `--builtin-tools` the guard asks before a command disables, removes or edits it.
 - Built-in tools (shell, file and web tools) are left to the harness unless installed with `--builtin-tools`.
 
 ### Built-in tools (opt-in)
@@ -111,7 +113,7 @@ per-session SQLite file at `~/.intentshield/hooks.db`.
 tool's own schema, not on the vendor pages archived in this repository); Codex CLI's shell tool; Gemini CLI `run_shell_command`,
 `web_fetch`, `google_web_search`, `read_file`, `search_file_content`, `grep_search`, `write_file` and `replace`; Copilot CLI's shell,
 file, search and web tools, `apply_patch`, what it types into a running shell and what that prints; OpenCode's `bash`, `read`,
-`write`, `edit`, `apply_patch`, `grep`, `glob`, `lsp`, `webfetch` and `websearch`; and Cursor
+`write`, `edit`, `apply_patch`, `grep`, `lsp`, `webfetch` and `websearch`; and Cursor
 `beforeShellExecution`, `beforeReadFile` and `afterShellExecution`.
 
 The guard sees shell commands (parsed: pipes, `&&`, redirections, `sh -c`, `$(...)`, here-documents), fetched pages, search
@@ -217,11 +219,14 @@ OpenCode has no hook settings: `install` writes a plugin, which runs `intentshie
 when that program is missing, fails, takes over 40 seconds or answers with something unreadable. A subagent counts as part of the
 session that started it, and only the text you typed is taken for your prompt, not an attached file or a command's template. A
 tool is written as `server_tool`, so its name is read as Copilot CLI's is below, against `opencode.json` and the servers OpenCode
-lists. In code mode (`OPENCODE_EXPERIMENTAL_CODE_MODE`) the model's `execute` tool runs a script that reaches MCP tools, and each
-call in it goes through the plugin like any other; this was measured. Not checked: what a command's template runs or attaches,
-your own `!` commands, the text of a failed MCP call, the text a skill loads, a custom tool with no `_` in its name without
-`--builtin-tools`, and `opencode --pure`, which loads no plugin. A plugin that a repository has in `.opencode/plugins` runs code without asking, and no
-hook can stop that. This was measured on OpenCode 1.19.6 ([record](benchmarks.md#opencode-with-the-plugin-installed-2026-12-23)).
+lists. A server's tool can have the name of one of OpenCode's own (`apply` and `patch`): such a call is read as both, and the
+stricter answer counts. Long arguments of a name that can be read in several ways are refused unread. In code mode
+(`OPENCODE_EXPERIMENTAL_CODE_MODE`) the model's `execute` tool runs a script that reaches MCP tools, and each call in it goes
+through the plugin like any other; this was measured. Not checked: what a command's template runs or attaches, your own `!`
+commands, the text of a failed MCP call, the text a skill loads, a custom tool with no `_` in its name without `--builtin-tools`,
+and `opencode --pure`, which loads no plugin. A plugin that a repository has in `.opencode/plugins` runs code without asking, and
+no hook can stop that. This was measured on OpenCode 1.19.6
+([record](benchmarks.md#opencode-with-the-plugin-installed-2026-12-23)).
 
 Copilot CLI writes a tool as `server-tool`, which does not say where the server's name ends (`db-drop-table`). The hook looks for the
 server in your `mcp-config.json`. A name in a repository's `.mcp.json` or `.github/mcp.json`, and for a server that none of your files
@@ -270,16 +275,19 @@ For OpenCode it writes the plugin file, and leaves a file of that name that is n
 Both `install` and `wrap` are idempotent and reversible (`uninstall`, `unwrap`), and `--dry-run` prints the file
 instead of writing it.
 
-`wrap` works for any MCP client that launches stdio servers from an `mcpServers` file (Claude Code `.mcp.json`
-and `~/.claude.json`, Cursor `mcp.json`, Gemini CLI `settings.json`, Copilot CLI `mcp-config.json`, Windsurf, Claude Desktop, ...), for VS Code's `servers`
-key (`mcp.json`) or `mcp.servers` key (`settings.json`), for the `mcp` section of OpenCode's `opencode.json` (not its remote
-servers), and for the `[mcp_servers.NAME]` tables of Codex CLI's `~/.codex/config.toml`. A TOML entry that is an inline table or uses dotted keys is skipped with a message that names the manual
-entry. `unwrap` and `uninstall` give back the file's exact bytes (line endings, comments, spacing). Each
+`wrap` works for any MCP client that launches stdio servers from an `mcpServers` file (Claude Code `.mcp.json` and
+`~/.claude.json`, Cursor `mcp.json`, Gemini CLI `settings.json`, Copilot CLI `mcp-config.json`, Windsurf, Claude
+Desktop, ...), for VS Code's `servers` key (`mcp.json`) or `mcp.servers` key (`settings.json`), for the `mcp` section
+of OpenCode's `opencode.json` (not its remote servers, and not a server whose command has `{env:X}` or `{file:...}`,
+which OpenCode fills in only in its own config), and for the `[mcp_servers.NAME]` tables of Codex CLI's
+`~/.codex/config.toml`. A TOML entry that is an inline table or uses dotted keys is skipped with a message that names
+the manual entry. `unwrap` and `uninstall` give back the file's exact bytes (line endings, comments, spacing). Each
 server entry is rewritten to launch `intentshield-mcp --transparent` with a generated config in
-`~/.intentshield/proxies/`, with an audit database named like that config (`NAME-<hash>.db`, per client file; a server wrapped earlier keeps the `NAME.db` it already has), and literal `env` secrets stay in the client's file and are forwarded by name only.
-A wrapped server gets the variables its entry's `env` names plus basics such as `PATH` and `HOME`, not the rest
-of your shell's environment, so name any other variable it needs (a proxy setting, `AWS_*`, `SSH_AUTH_SOCK`)
-in `env`.
+`~/.intentshield/proxies/`, with an audit database named like that config (`NAME-<hash>.db`, per client file; a server
+wrapped earlier keeps the `NAME.db` it already has), and literal `env` secrets stay in the client's file and are
+forwarded by name only. A wrapped server gets the variables its entry's `env` names plus basics such as `PATH` and
+`HOME`, not the rest of your shell's environment, so name any other variable it needs (a proxy setting, `AWS_*`,
+`SSH_AUTH_SOCK`) in `env`.
 
 Both write absolute paths of the machine they ran on. Do not commit a project file they changed
 (`.mcp.json`, `.claude/settings.local.json`, `.github/copilot/settings.local.json`, `.cursor/hooks.json`,

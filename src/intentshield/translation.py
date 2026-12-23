@@ -708,8 +708,8 @@ def ask_refusal(reason: str, why: str) -> str:
 
 # ---------------------------------------------------------------------------------------------------- fail-closed hook
 _LAUNCHER_STARTS = '|| { rc=$?; [ "$rc" -eq 2 ] || echo "IntentShield hook did not run (exit code $rc); this call is refused.'
-LAUNCHER = (_LAUNCHER_STARTS + ' In a terminal, run intentshield doctor; if there is no such command, install it again." >&2; '
-            "exit 2; }")
+LAUNCHER = (_LAUNCHER_STARTS + ' In a terminal, run intentshield doctor; if there is no such command, install it '
+            '(pipx install intentshield-mcp)." >&2; exit 2; }')
 
 
 def launched(command: str) -> bool:

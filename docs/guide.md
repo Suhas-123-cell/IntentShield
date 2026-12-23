@@ -87,6 +87,10 @@ file (`--scope project` for the current directory, which for Claude Code is `.cl
 cannot ask; `--gemini-ask` (with `--builtin-tools`) for interactive Gemini CLI 0.66 or later, see [layers.md](layers.md#what-each-harness-lets-the-guard-do)); `intentshield uninstall <harness>` removes them. For a manual install the same entries are in
 `configs/harness/` of a repository clone (`install --dry-run` prints them); they call `intentshield-hook` by name, so put the install's `bin` on the harness's `PATH`.
 
+**As a Claude Code plugin.** Install the package first; the plugin holds only the hooks of `install claude --builtin-tools`.
+Then run `claude plugin marketplace add Suhas-123-cell/IntentShield` and `claude plugin install intentshield@intentshield`. Use it
+or `install`, not both; `claude plugin uninstall intentshield@intentshield` removes it. Not tried on Windows.
+
 The per-harness table (hook config, argument rewriting, asking the user) is in
 [layers.md](layers.md#what-each-harness-lets-the-guard-do).
 
@@ -130,9 +134,9 @@ your allow list is `allow.json`. [SECURITY.md](../SECURITY.md#what-is-stored-loc
 ### Built-in tools and the dangerous-command rules
 
 By default the hooks check MCP calls only. `intentshield install <harness> --builtin-tools` also sends the harness's own shell,
-file and web tools to the hook, which then denies or asks about dangerous commands. It is opt-in and best effort, not a sandbox: [use one behind it](layers.md#behind-the-hooks-a-sandbox-of-the-operating-system). It also asks about commands that delete infrastructure or data or publish a package (`terraform destroy`, `kubectl delete`, `DROP TABLE` in `psql`, `npm publish`; [rules](rules.md#the-infrastructure-and-database-rules)); `--no-infra-rules` turns those off.
+file and web tools to the hook, which then denies or asks about dangerous commands. It is best effort, not a sandbox: [use one behind it](layers.md#behind-the-hooks-a-sandbox-of-the-operating-system). It also asks about commands that delete infrastructure or data or publish a package (`terraform destroy`, `kubectl delete`, `DROP TABLE` in `psql`, `npm publish`; [rules](rules.md#the-infrastructure-and-database-rules)); `--no-infra-rules` turns those off.
 `INTENTSHIELD_HOOK_BUILTIN_TOOLS=1` sets the same switch on the hook command, but the harness sends these tools only to a hook entry whose
-matcher selects them, which `install --builtin-tools` writes. Every rule, the limits on what is read and what is not read are on one page: [rules.md](rules.md).
+matcher selects them, which `install --builtin-tools` writes. Every rule and limit is in [rules.md](rules.md).
 
 ### Log-only mode and the decision log
 
@@ -409,7 +413,7 @@ launcher below, so set that key on a Cursor entry as well (`--print-entry --harn
 A hook entry that ran `pnpm dlx block-no-verify` becomes
 
 ```text
-intentshield wrap-hook --harness claude --hook-timeout 5 -- pnpm dlx block-no-verify || { rc=$?; [ "$rc" -eq 2 ] || echo "IntentShield hook did not run (exit code $rc); this call is refused. In a terminal, run intentshield doctor; if there is no such command, install it again." >&2; exit 2; }
+intentshield wrap-hook --harness claude --hook-timeout 5 -- pnpm dlx block-no-verify || { rc=$?; [ "$rc" -eq 2 ] || echo "IntentShield hook did not run (exit code $rc); this call is refused. In a terminal, run intentshield doctor; if there is no such command, install it (pipx install intentshield-mcp)." >&2; exit 2; }
 ```
 
 The trailing `|| { ... }` is the launcher, which refuses the call when the shim itself cannot start;
@@ -498,7 +502,7 @@ lists its tools without calling any, and checks them offline: poisoned descripti
 parameters, shadowed names, credentials written into a config, and tools that changed since the last scan. It exits 0 when no
 error-level finding remains (also when no MCP config is found), 1 when one does, and 2 when a named file is missing or unreadable
 or no server could be started or read. An entry that is not an object, or has no `command` or `url`, is listed as
-`not scanned: malformed entry` with the reason. The full description, what each finding means and what to do about it, and the exit codes are in
+`not scanned: malformed entry` with the reason. What each finding means, what to do about it and the exit codes are in
 [layers.md](layers.md#what-a-scan-finding-means).
 
 ## Upgrading and removing IntentShield
@@ -511,8 +515,8 @@ intentshield install claude           # repeat for each harness, with the option
 intentshield doctor                   # after you have started the harness and sent a prompt
 ```
 
-A reinstall prints which options it dropped, if any: run `install` again without `--builtin-tools` and the rules for shell, file
-and web tools are off again, so repeat the options you want to keep. Wrapped servers keep working and need no new `wrap`. What changes for you in a
+A reinstall prints the options it dropped: without `--builtin-tools` the shell, file
+and web rules are off again. Wrapped servers keep working and need no new `wrap`. What changes for you in a
 release is in [CHANGELOG.md](../CHANGELOG.md), under "Upgrading from" the version you had.
 
 The databases in `~/.intentshield` (`hooks.db`, `threats.db`, the gateway's and each proxy's) carry a schema version, which a new release
@@ -534,11 +538,11 @@ rm -r ~/.intentshield                 # last: the databases, a judge key, the pr
 `uninstall` and `unwrap` remove the entries that `install` and `wrap` added and keep every other change you made since. For a settings
 file with comments, the saved original is put back byte for byte if you have not changed the file. `uninstall` also removes a
 directory that `install` created for its file (a project's `.cursor`, for example) when nothing else is left in it. They leave
-`~/.intentshield` in place, which is why it is removed last. [SECURITY.md](../SECURITY.md#what-is-stored-locally) lists what is in it.
+`~/.intentshield` in place.
 
 ## Troubleshooting
 
-`intentshield doctor` names most problems and the command that fixes each. The messages of `install`, `wrap`, `scan` and `doctor`,
+`intentshield doctor` names most problems and their fixes. The messages of `install`, `wrap`, `scan` and `doctor`,
 and longer notes (Codex hooks not yet trusted, a tool that has gone from the client's list, a server that lacks a variable, the
 judge offline), are in [troubleshooting.md](troubleshooting.md).
 

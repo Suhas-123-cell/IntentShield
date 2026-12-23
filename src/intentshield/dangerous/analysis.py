@@ -15,6 +15,7 @@ from intentshield.shell import decoding
 from intentshield.shell.heredocs import find_heredocs
 from intentshield.shell.lexical import _STDIN_FILES, env_glob_name
 from intentshield.shell.plain import lists_storage
+from intentshield.shell.spelled import spelled_values
 
 from . import calls, infra, infra_words, links, oneliners, shown
 from .core import (
@@ -86,7 +87,6 @@ from .reach import find_reader_hit, link_hit, search_hit
 from .rules import (
     _EXEC_SOCKET,
     _FETCH_LONG,
-    _FORK_BOMB,
     _FORK_CODE,
     _FORK_LOOP,
     _FORK_SELF,
@@ -106,6 +106,7 @@ from .rules import (
     _wipe_hit,
     git_commands,
     shlex_args,
+    starts_itself,
     storage_read,
 )
 from .runners import _ADDED_WRAPPERS, _WRAPPERS, AS_IN_0_4_4, _stdin_of, _unwrap
@@ -241,6 +242,8 @@ def _shell_text_hits(name: str, argv: list[str], intent: str, depth: int, state:
         words = [a for a in argv[1:] if a == "-" or not a.startswith("-")]
         code = payload(words[0]) if len(words) > 1 and words[0] != "-" else None
     else:
+        if name == "bash" and (argv[1:3] == ["-n", "-c"] or argv[1:2] == ["-nc"]):
+            return []   # only checks the syntax; ``bash -n +n -c`` runs the code, so no other spelling is taken for this one
         # bash -c 'CODE', and with options after -c or a word that may be nothing before the code: every word that may be it
         # (each with its newlines: a here-document's body in it is data, as it is bare)
         return [h for j in shell_code_indexes(argv) for h in _text_as_code(payload(argv[j]), intent, depth, state, sudo)]
@@ -431,6 +434,11 @@ def _credential_read_hits(name: str, argv: list[str], state: dict[str, Any]) -> 
         if _bin(argv[0]) == needle[0] and _in_order([_bin(argv[0]), *argv[1:]], needle):
             if needle == ("aws", "configure", "get") and not _AWS_SECRET_SETTING.search(" ".join(argv[1:])):
                 continue   # ``aws configure get region`` prints a setting, not a key
+            if needle == ("docker", "config") and argv[1] == "config" and _bin("".join(argv[2:3])) in ("create", "ls"):
+                # stores a file in the cluster, or lists names; ``inspect`` and ``docker compose config`` print values
+                if named := next(((a, level) for a in argv[3:] if (level := _cred_level(a))), None):
+                    out.append(Hit(ASK, f"docker config create stores {named[0]}, {named[1][1]}, unencrypted in the cluster."))
+                break
             out.append(Hit(decision, f"{' '.join(needle)} prints credentials."))
             state["secret"] = state.get("secret") or decision == DENY
             break
@@ -750,6 +758,8 @@ def _download_run(stages: list[_Stage]) -> Hit | None:
                 mode = next((a for a in bare.argv[1:] if not a.startswith("-")), "")
                 if re.fullmatch(r"[0-7]{0,2}[0246]{3}|[^xX\d]*", mode) and run and posixpath.basename(run) not in saved:
                     run = None   # 644: a file that no one can run by its name
+                elif re.fullmatch(r"0?[0246]{3}", bare.argv[1]) and not any(a.startswith("-") for a in bare.argv):
+                    run = None   # the same for the file of ``curl -o``; ``--reference`` would copy another file's mode
             elif name.startswith("./") or bare.argv[0].startswith(("./", "/")):
                 run = bare.argv[0]
             if run and posixpath.basename(run) in saved | written:
@@ -869,7 +879,7 @@ def _text_hits(data: str, text: str, depth: int, sudo: bool) -> list[Hit]:
     """What the command line's text shows before it is split into stages: fork bombs, code run from a download, reverse shells
     and raw sockets, a deleted home, and an attack on the guard itself. ``data`` is ``text`` with single-quoted data masked."""
     hits: list[Hit] = []
-    if _FORK_BOMB.search(data) and re.search(r"\|\s{0,3}[\w:.-]{1,40}\s{0,3}&", data) or _FORK_LOOP.search(data) or (
+    if starts_itself(data, text) and re.search(r"\|\s{0,3}[\w:.-]{1,40}\s{0,3}&", data) or _FORK_LOOP.search(data) or (
             _FORK_SELF.search(data) and _FORK_SELF.search(_outside_heredocs(data, text))):
         hits.append(Hit(DENY, "a fork bomb: a function or loop that starts copies of itself until the machine stops."))
     if _FORK_CODE.search(data) and ("while" in data.lower()
@@ -1041,11 +1051,20 @@ def _copied_hits(st: _Stage, env: dict[str, list[str]], copies: dict[str, list[s
     return hits
 
 
+def _deletes(stage: _Stage) -> bool:
+    """The command is an ``rm``. ``OUT=build; DEST=$OUT/web; rm -rf "$DEST"`` is judged as ``rm -rf build/web`` and nothing else;
+    any other command that names such a variable is judged with it unknown as well (see ``_copied_hits``)."""
+    bare, _ = _unwrap(stage)
+    return bool(bare.argv) and _bin(bare.argv[0]) == "rm"
+
+
 def _walk_stages(stages: list[_Stage], intent: str, depth: int, state: dict[str, Any], sudo: bool,
                  runners: dict[str, int] | None = None, cut: frozenset[str] = frozenset()) -> list[Hit]:
     """The hits of each stage, in order, with the variables and the working directory the stages before it set. ``runners``:
     see ``_argument_runners``; ``cut``: see ``_expand_vars``."""
-    state = {key: value for key, value in state.items() if key != "filled"}   # said of this text, not of code in it
+    spelled: dict[str, str] = state.get("spelled", {})
+    # said of this text, not of code in it
+    state = {key: value for key, value in state.items() if key not in ("filled", "spelled")}
     hits: list[Hit] = []
     sources: list[_Stage] = []   # the stages whose output a run of ``cat`` and ``tee`` before this one passes on
     state_pipe_secret = False
@@ -1082,7 +1101,8 @@ def _walk_stages(stages: list[_Stage], intent: str, depth: int, state: dict[str,
                 hits.extend(h for h in _piped_sql(maker, _with_hook_variables(reading, env)) if h not in hits)
                 hits.extend(_piped_find(maker, reading, intent, depth, {**state, "cwd": where["cwd"]}))
             loop_notes: list[str] = []
-            variants = _expand_vars(reading, env, loop_notes, room, cut)
+            sure = {name: [value] for name, value in spelled.items() if copies.get(name) == [value]} if _deletes(reading) else {}
+            variants = _expand_vars(reading, {**env, **sure} if sure else env, loop_notes, room, cut)
             for note in dict.fromkeys(loop_notes):
                 hits.append(_limit_hit(f"the command uses {note}, too many to follow; check what it does."))
             for variant in variants:
@@ -1285,6 +1305,7 @@ def _analyse(command: str, intent: str, depth: int, state: dict[str, Any], sudo:
     read = _READ_CODE.get()
     if read is None or not depth:
         return _analyse_text(command, intent, depth, state, sudo)
+    state = {name: value for name, value in state.items() if name != "spelled"}   # said of the line, not of code in it
     # what a second reading found, with limits of its own, does not stand for what the first one finds
     key = (command, depth, sudo, infra_words.setting(), _TIMES.get(), links.is_apart(), *sorted(state.items()))
     if key not in read:
@@ -1523,7 +1544,7 @@ def _assess_shell(command: str, intent: str, powershell: bool, cwd: str, homes: 
     caps_token, payloads_token, own_token = _CAPS.set(caps), PAYLOADS.set({}), _OWN.set(own)
     read_token, calls_token = _READ_CODE.set({}), calls.allowance()
     try:
-        hits = _analyse(command, intent, 0, {"only_shown": lists_storage(command)})
+        hits = _analyse(command, intent, 0, {"only_shown": lists_storage(command), "spelled": spelled_values(command)})
         if powershell:
             hits.extend(_ps_hits(command, intent, 0, {}, False))
         if links.over_budget():

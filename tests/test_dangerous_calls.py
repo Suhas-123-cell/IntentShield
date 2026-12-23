@@ -72,7 +72,8 @@ def test_ordinary_functions_arrays_and_copies_stay_allowed(command):
 def test_a_path_that_is_not_known_is_still_asked_about():
     """The value of ``$e`` comes from a command; that ``$d`` can be followed must not make the ask go away."""
     assert verdict('d=$(cat dir); e=$d; rm -rf "$e"') == "ask"
-    assert verdict('d=build; e=$d; rm -rf "$e"') == verdict('d=$(cat x); rm -rf "$d"') == "ask"
+    assert verdict('d=$(cat x); rm -rf "$d"') == "ask"
+    assert verdict('d=build; e=$d; rm -rf "$e"') == "allow"   # the line spells the path
 
 
 @pytest.mark.parametrize("command", ["{v} p=$v; $p ~", "{v} p=$v; q=$p; $q ~", "{v} for d in $v; do e=$d; $e -rf ~; done"])

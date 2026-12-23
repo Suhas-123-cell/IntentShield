@@ -78,8 +78,7 @@ _USER_CONFIGS = (
     ("windsurf", ".codeium/windsurf/mcp_config.json", "mcpServers"),
     ("codex", ".codex/config.toml", "mcp_servers"),
     ("copilot-cli", ".copilot/mcp-config.json", "mcpServers"),
-    ("opencode", ".config/opencode/opencode.json", "mcp"),
-    ("opencode", ".config/opencode/opencode.jsonc", "mcp"),
+    ("opencode", ".config/opencode/opencode.json", "mcp"),   # all of its files: ``opencode.config_files``
 )
 _PROJECT_CONFIGS = (
     ("claude-code", ".mcp.json", "mcpServers"),
@@ -88,7 +87,6 @@ _PROJECT_CONFIGS = (
     ("vscode", ".vscode/mcp.json", "servers"),
     ("copilot-cli", ".github/mcp.json", "mcpServers"),
     ("opencode", "opencode.json", "mcp"),
-    ("opencode", "opencode.jsonc", "mcp"),
 )
 # The files that CLAUDE_CONFIG_DIR, CODEX_HOME and COPILOT_HOME move, by name.
 _MOVED = {".claude.json": ("claude-code", "mcpServers"), "config.toml": ("codex", "mcp_servers"),
@@ -104,6 +102,8 @@ def discover(home: Path, cwd: Path, files: list[Path] | None = None) -> list[Ser
         moved = [(client, path, key, False) for path in relocated_client_files(home) for client, key in (_MOVED[path.name],)]
         sources = [(c, home / rel, key, False) for c, rel, key in _USER_CONFIGS] + moved + \
                   [(c, cwd / rel, key, True) for c, rel, key in _PROJECT_CONFIGS]
+        theirs, ours = opencode.config_files(home, str(cwd))
+        sources += [("opencode", path, "mcp", False) for path in theirs] + [("opencode", path, "mcp", True) for path in ours]
     seen: set[Path] = set()
     for client, path, key, project in sources:
         if not path.is_file() or (resolved := path.resolve()) in seen:  # in the home directory, a project file is the user's

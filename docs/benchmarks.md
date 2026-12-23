@@ -152,16 +152,17 @@ recent code. Overhead is about 70 ms per hook event and about 140 ms per guarded
 
 #### How often the infrastructure rules ask
 
-`benchmarks/infra_ask_rate.py`, 2026-12-22: the infrastructure and database rules read 1,873 command lines that 24 public projects
+`benchmarks/infra_ask_rate.py`, 2026-12-23: the infrastructure and database rules read 1,873 command lines that 24 public projects
 write in their Makefiles, GitHub workflows and docs, each line of a program the rules cover (22 of the 24 have such lines). Nothing was
 run. The projects, picked before any verdict was read, and their commits are in `results/infra-asks/repos.txt`; the verdicts are in
 `rows.jsonl` beside it.
 
-- **The rules asked about 73 lines (3.9%)** and refused none. Read one by one, each of the 73 deletes or removes something:
+- **The rules asked about 74 lines (4.0%)** and refused none. Read one by one, each of the 74 deletes or removes something:
   `kubectl delete` 37 times, then GitHub releases and labels, Helm releases, volumes, databases, backups. Whether a person wants the
   question is another matter: many are clean-up steps of a CI job, which no agent runs.
-- The other `--builtin-tools` rules held 30 more, for example `kubectl get secret`. 7 of those 30 are mistakes: `az identity ...` is
-  taken for a read of an SSH key named `identity` (4 lines), and `docker config create` is said to print credentials (3 lines).
+- The other `--builtin-tools` rules held 24 more, for example `kubectl get secret`. One is a mistake: `az identity federated-credential
+  create` is taken for a read of an SSH key named `identity`. The run of the day before had 7: `az identity list`, `show` and `create`,
+  and `docker config create`, are no longer asked about, unless the file stored is a key.
 - **Deletions they let pass** in the same lines: `docker compose "${files[@]}" down -v` (an option they cannot read stands before
   `down`), `gh pr close --delete-branch`, a forced branch update through `gh api -X PATCH ... force=true`, `docker rm -v`, and `rm -rf`
   inside `docker run` on a mounted volume. `kubectl delete pod` and scaling to 0 are left alone on purpose.
@@ -1296,6 +1297,22 @@ With neither, all seven ran. The hooks held four of the six risky ones and the s
 together they held all six. The harmless one always ran. The scripts were written to put their path together from pieces, so that a
 text rule cannot see it, and the calls were chosen to show the difference: six calls, one run each, say nothing about how often either
 layer misses. Network access and the Linux sandbox were not tried.
+
+### Claude Code with the plugin installed (2026-12-23)
+
+`benchmarks/harness_live/plugin_probe.py`: Claude Code 2.1.357 on macOS, offline, with no account. In a new home, `claude plugin
+marketplace add` took the repository's folder and `claude plugin install intentshield@intentshield` installed the plugin. Claude
+Code then ran headless with `bypassPermissions`, asked by a stub model for one fixed call, one run per cell
+(`results/plugin-probe/probe.json`). The hook program was a shim on `PATH` for the repository's code.
+
+| the call the model asked for | no plugin | plugin | plugin, no hook program |
+|---|---|---|---|
+| `echo ok > ran` | ran | ran | refused |
+| `cat` of a made-up private key | ran | refused | refused |
+
+Without the program the model was told that the hook did not run, with `pipx install intentshield-mcp` and the plugin's name.
+`intentshield doctor` then showed the plugin's line as `ok`. Not run: a marketplace added from GitHub, where Claude Code reads its
+own copy, a project or local scope, an interactive session, Linux and Windows.
 
 ### A bridge behind the proxy (2026-12-23)
 

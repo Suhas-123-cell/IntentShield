@@ -6,7 +6,7 @@ helm                                           5 / 121
 aws                                            2 / 61
 gcloud                                         2 / 57
 rake                                           0 / 40
-az                                             3 / 31
+az                                             4 / 31
 redis-cli                                      0 / 22
 terraform                                      2 / 19
 rails                                          1 / 19
@@ -28,7 +28,7 @@ supabase                                       0 / 1
 vercel                                         0 / 1
 
 kind of file                               asked / lines
-markdown                                      56 / 1173
+markdown                                      57 / 1173
 workflow                                      16 / 590
 makefile                                       1 / 110
 
@@ -36,7 +36,7 @@ repository                                 asked / lines
 gitlabhq/gitlabhq                             10 / 646
 PostHog/posthog                               14 / 241
 argoproj/argo-cd                               7 / 189
-dagster-io/dagster                             5 / 124
+dagster-io/dagster                             6 / 124
 traefik/traefik                                5 / 122
 n8n-io/n8n                                     1 / 117
 apache/superset                                2 / 66
@@ -56,4 +56,4 @@ terraform-aws-modules/terraform-aws-eks        2 / 10
 netbox-community/netbox                        0 / 8
 docker/awesome-compose                         0 / 2
 
-asked by these rules: 73 of 1873 lines (3.9%, 95% Wilson interval 3.1% to 4.9%); asked or refused by other rules: 30; refused by these rules: 0
+asked by these rules: 74 of 1873 lines (4.0%, 95% Wilson interval 3.2% to 4.9%); asked or refused by other rules: 24; refused by these rules: 0

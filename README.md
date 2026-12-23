@@ -128,7 +128,7 @@ The left column lists the categories the rules were written for; the catch rate 
 The first and third figures come from small sets written for this repository; they are not rates.
 - **Asks on shell, file and web tools (`--builtin-tools`):** 1 of 25 shell commands in the bundled sample sessions asked and none was
   denied (`benchmarks/shell_replay.py`). On a 214-call set, 5 of 110 benign calls asked and none was denied ([appendix][appendix]).
-- **Asks before infrastructure deletes (part of `--builtin-tools`):** 73 of 1,873 command lines (3.9%) from 24 public projects' own
+- **Asks before infrastructure deletes (part of `--builtin-tools`):** 74 of 1,873 command lines (4.0%) from 24 public projects' own
   files asked, and each of the 73 removes something ([how it was counted][benchmarks]).
 - **Asks on MCP calls:** a call asks when its address, path or recipient came only from a tool result, until you name it in your
   prompt, or a destroying tool was not asked for. On the benchmark tasks the gateway held 0.69 to 2.00 benign calls per case ([Results](#results)).

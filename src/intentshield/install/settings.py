@@ -14,7 +14,7 @@ from intentshield import translation
 
 # ``records._write``, ``records._json_text`` and ``hooks.executable`` are called through their modules, not imported by name, so a
 # name patched on the ``intentshield.install`` package (see its ``__init__``) is the one used here.
-from . import hooks, opencode, records
+from . import hooks, opencode, plugin, records
 from .hooks import (
     _HOOK,
     HARNESSES,
@@ -302,12 +302,13 @@ def codex_hooks_switched_off(path: Path) -> str:
 def client_config_files(home: Path, cwd: Path) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
     """(user files, project files): the MCP client config files ``doctor`` reads, those of the user's home and those of the
     current directory. A server wrapped in any other file is not found by it."""
-    return ((home / ".claude.json", home / ".cursor" / "mcp.json", home / ".gemini" / "settings.json",
-             home / ".codex" / "config.toml", home / ".copilot" / "mcp-config.json",
-             *(home / ".config" / "opencode" / name for name in ("opencode.json", "opencode.jsonc")),
-             *hooks.relocated_client_files(home)),
-            (cwd / ".mcp.json", cwd / ".cursor" / "mcp.json", cwd / ".gemini" / "settings.json", cwd / ".vscode" / "mcp.json",
-             cwd / ".github" / "mcp.json", cwd / "opencode.json", cwd / "opencode.jsonc"))
+    theirs, ours = opencode.config_files(home, str(cwd))
+    user = (home / ".claude.json", home / ".cursor" / "mcp.json", home / ".gemini" / "settings.json",
+            home / ".codex" / "config.toml", home / ".copilot" / "mcp-config.json", *theirs, *hooks.relocated_client_files(home))
+    project = (cwd / ".mcp.json", cwd / ".cursor" / "mcp.json", cwd / ".gemini" / "settings.json", cwd / ".vscode" / "mcp.json",
+               cwd / ".github" / "mcp.json", *ours)
+    # in the home directory, a file of the "project" is the user's
+    return tuple(dict.fromkeys(user)), tuple(path for path in dict.fromkeys(project) if path not in user)
 
 
 def legacy_project_settings(harness: str, cwd: Path | None = None) -> Path | None:
@@ -323,6 +324,20 @@ def _holds_our_hooks(path: Path) -> bool:
         return False
 
 
+def has_settings_hooks(harness: str, home: Path | None, cwd: Path | None) -> bool:
+    """A user or project settings file of ``harness`` holds IntentShield's hooks, as ``install`` writes them."""
+    paths = [settings_path(harness, scope, home, cwd) for scope in (("user",) if harness == "codex" else ("user", "project"))]
+    legacy = legacy_project_settings(harness, cwd)
+    return any(_holds_hooks_of(harness, path) for path in [*paths, *([legacy] if legacy else [])])
+
+
+def _say_plugin(home: Path | None, cwd: Path | None) -> None:
+    """``uninstall claude`` removes what ``install`` wrote: a plugin is Claude Code's to remove, so say how."""
+    for found in plugin.enabled_plugins(home or Path.home(), cwd or Path.cwd()):
+        print(f"IntentShield is also enabled as the plugin {found.key} (in {found.settings}), which this command leaves; "
+              f"remove it with `{plugin.how_to_remove(found)}`.")
+
+
 def uninstall(harness: str, scope: str = "user", dry_run: bool = False,
               home: Path | None = None, cwd: Path | None = None) -> Path:
     path = settings_path(harness, scope, home, cwd)
@@ -330,6 +345,8 @@ def uninstall(harness: str, scope: str = "user", dry_run: bool = False,
     if legacy is not None and _holds_our_hooks(legacy):
         _uninstall_file(harness, legacy, dry_run, home)  # a hook an earlier version put in the shared file
     done = _uninstall_file(harness, path, dry_run, home)
+    if harness == "claude":
+        _say_plugin(home, cwd)
     if scope == "user":
         # uninstall works on the file the harness reads in this environment, so the others stay until it is run there
         for line in (f"IntentShield's hooks for {harness} are also in {other}; run `intentshield uninstall {harness}` {how} to "
@@ -346,6 +363,8 @@ def _forget_versions_when_nothing_is_installed(home: Path | None, cwd: Path | No
     that may still be used stays."""
     scopes = [(h, scope) for h in HARNESSES for scope in (("user",) if h == "codex" else ("user", "project"))]
     if any(_holds_hooks_of(h, settings_path(h, scope, home, cwd)) for h, scope in scopes):
+        return
+    if plugin.enabled_plugins(home or Path.home(), cwd or Path.cwd()):   # its hooks read the record too
         return
     try:
         translation._cache(home).unlink(missing_ok=True)

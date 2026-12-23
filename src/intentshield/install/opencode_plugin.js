@@ -110,12 +110,19 @@ export const IntentShield = async ({ client, directory }) => {
   }
 
   async function servers(tool) {
-    if (BUILTIN.has(tool) || !tool.includes("_")) return undefined
+    if (!tool.includes("_")) return undefined
     try {
       return Object.keys((await within(client.mcp.status(), CLIENT_WAIT_MS)).data ?? {})
     } catch {
       return undefined   // the hook then reads the config files alone
     }
+  }
+
+  // A server can be named so that its tool has the name of one of OpenCode's own (`plan` and `exit`, `apply` and `patch`).
+  // Such a call is sent when a server's name fits, or when the servers cannot be listed; the hook reads it both ways.
+  function shared(tool, names) {
+    if (!tool.includes("_") || !(UNREAD.has(tool) || BUILTIN.has(tool))) return false
+    return names === undefined || names.some((name) => tool.startsWith(`${name.replace(/[^a-zA-Z0-9_-]/g, "_")}_`))
   }
 
   async function send(name, sessionID, fields) {
@@ -151,11 +158,12 @@ export const IntentShield = async ({ client, directory }) => {
     },
 
     "tool.execute.before": async (input, output) => {
-      if (!wanted(input.tool, false)) return
+      const names = await servers(input.tool)
+      if (!wanted(input.tool, false) && !shared(input.tool, names)) return
       let reply
       try {
         reply = await send("PreToolUse", input.sessionID, {
-          tool_use_id: input.callID, tool_name: input.tool, tool_input: output.args, mcp_servers: await servers(input.tool),
+          tool_use_id: input.callID, tool_name: input.tool, tool_input: output.args, mcp_servers: names,
         })
       } catch (error) {
         if (SETTINGS.logOnly) return
@@ -184,7 +192,8 @@ export const IntentShield = async ({ client, directory }) => {
         if (said) output.output = `${output.output ?? ""}\n\n${said.join("\n")}`
         return
       }
-      if (!wanted(input.tool, true) || !isObject(output)) return
+      const names = await servers(input.tool)
+      if (!(wanted(input.tool, true) || shared(input.tool, names)) || !isObject(output)) return
       const listed = Array.isArray(output.content)   // an MCP result; a result of OpenCode's own tool has `output`
       const bare = (item) => (isObject(item) && typeof item.data === "string" ? { ...item, data: "" } : item)
       const response = listed
@@ -194,7 +203,7 @@ export const IntentShield = async ({ client, directory }) => {
       try {
         reply = await send("PostToolUse", input.sessionID, {
           tool_use_id: input.callID, tool_name: input.tool, tool_input: input.args, tool_response: response,
-          mcp_servers: await servers(input.tool),
+          mcp_servers: names,
         })
       } catch (error) {
         if (SETTINGS.logOnly) return

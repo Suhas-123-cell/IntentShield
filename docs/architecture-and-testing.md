@@ -164,6 +164,7 @@ Notes on the table above:
 | Verdict translation | `translation.py` | Turns the guard's allow, ask or deny into the reply the harness build, in its version and mode, is measured to honour; reads the harness version and the process ancestry that decides the mode. |
 | Hook wrapper | `wrap_hook.py` | `intentshield wrap-hook`: runs any third-party hook under the fail-closed launcher, a deadline and the translation. |
 | Installer | `install/settings.py`, `install/wrapping.py`, `install/remote.py`, `install/cli.py` | `install` and `uninstall` (`settings.py`), `wrap` and `unwrap` (`wrapping.py`; `remote.py` for HTTP servers) and the subcommands (`cli.py`): write and remove hook and proxy entries, with backups of the files they edit. `__init__.py` re-exports the names that others use. |
+| | `install/plugin.py` | Whether IntentShield is enabled as a Claude Code plugin (`enabledPlugins`), and where Claude Code reads its hooks, for `doctor`, `check` and `uninstall`. |
 | | `install/hooks.py` | The hook entries and the command each harness runs, including the `--builtin-tools` matchers. |
 | | `install/judgekey.py` | The judge's API key and endpoint, kept in `~/.intentshield/.env`. |
 | | `install/textedit.py` | JSON with comments and TOML edited as text, so a file keeps its comments, order and spacing. |
@@ -187,6 +188,7 @@ Notes on the table above:
 | | `shell/programs.py` | Which programs only read, the options that write or run code, and development tools. |
 | | `shell/decoding.py` | Programs that decode data into text (`base64 -d`, `xxd -r -p`, `rev`), read from their words. |
 | | `shell/plain.py` | The few whole commands passed without an ask for their exact shape: a bucket listing that is only shown, a database client given a password for this machine. |
+| | `shell/spelled.py` | The variables whose whole value the line itself spells (`OUT=build; DEST=$OUT/web`), so that `rm -rf "$DEST"` is judged as that path. |
 | | `shell/windows.py` | The raw text searched for an address or a send the reader could not parse. |
 | Dangerous-command rules | the package `dangerous/` | Text rules for `--builtin-tools`: deny, ask or no verdict for a shell command, file read or file write. `__init__.py` re-exports the public names; the modules below split the work. |
 | | `dangerous/core.py` | The limits, the `Hit` verdict and the parsed stage the other modules share. |
@@ -512,6 +514,7 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_harness_translation.py`, `test_harness_translation_mode_detection.py` | the guard's ask, deny and failure become the reply each harness build and mode honours; mode detection, version record, bounded process lookup, version parsing |
 | `test_translation_ancestry.py` | the process-ancestry readers (`/proc` on Linux, `libproc` on macOS, `ps`) and the unknown-mode fallback |
 | `test_copilot.py` | Copilot CLI: its events and tool names, the server of an MCP tool from its config files, where a reply carries a note, `install`, `doctor`, `scan` and `wrap` for it |
+| `test_claude_plugin.py` | the Claude Code plugin: its hooks are those `install` writes, the manifests, `doctor`, `check` and `uninstall` with it enabled, and what the guard asks about so that it stays |
 | `test_opencode.py` | OpenCode: its events and tool names, the plugin run with node and a made-up hook, `install`, `doctor`, `scan` and `wrap` for it |
 | `test_repository_files_never_loosen.py` | On every harness, a configuration file that a repository brings (MCP servers, harness settings, `.env`, an allow list, rules) never makes a verdict weaker |
 | `test_wrap_http.py` | `wrap --http`: the entry and the proxy settings of an HTTP server, the way back with `unwrap`, what is left alone and why, and how `scan` and `doctor` see such a server |
@@ -574,6 +577,7 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_mutation_list.py` | the list of deliberate breaks in `scripts/mutation_check.py` still fits the code; the weekly `mutation` workflow runs them |
 | `test_infra_ask_rate.py` | `benchmarks/infra_ask_rate.py`: which lines of a Makefile, a workflow and a page count as commands, and the published figures against the committed rows |
 | `test_ordinary_session.py` | an ordinary working day through the Claude Code, Codex CLI and Gemini CLI hooks: 40 shell commands, file reads and writes and MCP calls, none of which is held |
+| `test_harmless_commands.py` | commands that did no harm and were stopped (`az identity list`, `docker config ls`, `bash -n -c`, a path spelled through two variables), each beside those next to it that still are; the values are compared with bash |
 | `test_ordinary_calls_not_asked.py` | calls that are no longer asked about (a listed project file, an id its own server gave, a UUID, a local database, a bucket listing), each beside the calls next to it that still are |
 | `test_passed_on_text.py` | what reaches a shell or leaves by a way round: `cat` and `tee`, `xargs sudo`, a function that runs its arguments, a numbered `grep`, padding before a secret, a long list of paths, with near-misses |
 | `test_shown_text.py` | a line that runs a text it makes is judged by the texts it shows; messages and ordinary scripts are not; the lines of `scripts/shell_differential.py` |

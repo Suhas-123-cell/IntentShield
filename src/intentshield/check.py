@@ -43,6 +43,8 @@ class Install:
     review: str = "tainted"
     argv: list[str] = field(default_factory=list)        # the command line of the hook that guards the built-in tools
     differs: list[str] = field(default_factory=list)     # harnesses whose --builtin-tools hooks have other options than argv
+    plugins: list[str] = field(default_factory=list)     # enabled IntentShield plugins of Claude Code
+    twice: bool = False                                  # a plugin and `install claude` are both active
 
     @property
     def found(self) -> bool:
@@ -54,6 +56,9 @@ class Install:
                     "opencode); the built-in rules are shown. `intentshield install <harness> --builtin-tools` guards the shell "
                     "tool")
         names = ", ".join(self.harnesses)
+        if self.plugins:
+            twice = ", and `install claude` too: each call is judged twice" if self.twice else ""
+            names += f" (claude by the plugin {', '.join(self.plugins)}{twice})"
         if not self.builtin_tools:
             return (f"{names}, without --builtin-tools: the hook does not check shell commands at all, so this is what the rules "
                     f"would say with it (`intentshield install {self.harnesses[0]} --builtin-tools`)")
@@ -80,9 +85,12 @@ def _option(argv: list[str], name: str) -> str | None:
 def read_install(home: Path, cwd: Path) -> Install:
     """What the installed hooks of the user's and the project's settings files say, read as ``doctor`` reads them."""
     from . import doctor
+    from .install import plugin, settings
 
     hooks = doctor.installed_hook_argvs(home, cwd)
     found = Install(harnesses=list(dict.fromkeys(harness for harness, _ in hooks)))
+    found.plugins = [p.key for p in plugin.enabled_plugins(home, cwd) if p.hooks and p.hooks.is_file()]
+    found.twice = bool(found.plugins) and settings.has_settings_hooks("claude", home, cwd)
     guards = [(harness, argv) for harness, argv in hooks if "--builtin-tools" in argv]
     if guards:
         found.builtin_tools, found.argv = True, guards[0][1]

@@ -325,7 +325,7 @@ def test_a_sensitive_file_named_beside_a_bucket_is_still_refused_and_root_may_no
 
 
 def test_the_reason_no_longer_calls_a_listing_a_copy():
-    assert shell("rclone size remote:a") == ("ask", "rclone size works on the remote remote:a, which the user did not name.")
+    assert shell("rclone touch remote:a") == ("ask", "rclone touch works on the remote remote:a, which the user did not name.")
     assert shell("gsutil cp x gs://a")[1] == "gsutil copies local files to the remote gs://a, which the user did not name."
 
 
