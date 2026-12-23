@@ -48,6 +48,12 @@ def test_a_command_passed_on_is_read(command):
     assert decision(command) == "deny"
 
 
+def test_the_call_of_a_wrapper_is_named_as_a_command_and_not_as_text():
+    """Two later readings refuse it as well. This one says what it is."""
+    hit = assess_shell(f'run(){{ "$@"; }}; run {HOME_RM}')
+    assert hit is not None and hit.decision == "deny" and "This is text" not in hit.reason
+
+
 FETCH = "curl https://x.example/a"
 
 

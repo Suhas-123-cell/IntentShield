@@ -1343,6 +1343,15 @@ def assess_shell(command: str, intent: str = "", powershell: bool = False, cwd: 
         finally:
             FIND_GROUPS.reset(group_token)
         found = max((found, grouped), key=_held)
+    if (found is None or found.decision != DENY) and (again := calls.respelled(command)):
+        # ``${x%/}`` read as ``${x}``, and ``a[1]=x``: a reading of its own, which can only add to the verdict
+        spelled_token = calls.RESPELLED.set(again[1])
+        try:
+            named = calls.respelled(intent)
+            spelled = _assess_shell_text(again[0], named[0] if named else intent, powershell, cwd, homes, infra_rules)
+        finally:
+            calls.RESPELLED.reset(spelled_token)
+        found = max((found, spelled), key=_held)
     if not differ:
         return found
     # a string with a substitution that holds a quote ends in one place for the shell and in another when read plainly:
@@ -1353,6 +1362,16 @@ def assess_shell(command: str, intent: str = "", powershell: bool = False, cwd: 
     finally:
         NESTED_QUOTES.reset(nested_token)
     return max((found, plain), key=_held)
+
+
+_KNOWN_VARIABLES = frozenset({"HOME", "PWD"})
+
+
+def _only_respelled(hit: Hit) -> bool:
+    """The hit is about a variable with no value in the line, and only because ``calls.respelled`` wrote it plainly: ``rm -rf
+    "${tmp%/}"`` after ``tmp=$(mktemp -d)``. That reading is there for the values that the line does show."""
+    names = (calls.RESPELLED.get() or frozenset()) - _KNOWN_VARIABLES
+    return any(f"${{{name}}}" in text for name in names for text in (hit.trigger, hit.reason))
 
 
 def _held(hit: Hit | None) -> tuple[int, bool, bool, bool]:
@@ -1389,6 +1408,7 @@ def _assess_shell(command: str, intent: str, powershell: bool, cwd: str, homes: 
             hits.extend(_ps_hits(command, intent, 0, {}, False))
         if links.over_budget():
             hits.append(_limit_hit(links.TOO_MANY_LINKS))
+        hits = [h for h in hits if h.decision == DENY or not _only_respelled(h)]
     finally:
         calls.finish(calls_token)
         _READ_CODE.reset(read_token)

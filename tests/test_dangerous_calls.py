@@ -80,6 +80,36 @@ def test_a_copy_that_is_too_long_to_follow_is_asked_about(command):
     assert verdict(command.format(v="v='rm -rf " + "a " * 5_100 + "';")) == "ask"
 
 
+@pytest.mark.parametrize("command", [
+    'x=~/; rm -rf "${x%/}"', "x=/etc//; rm -rf ${x%%/}", 'clean() { rm -rf "${1%/}"; }; clean ~/', "x=/etc; rm -rf ${x,,}",
+    "x=/; y=${x:-a}; rm -rf $y", "for d in x /; do rm -rf ${d-x}; done", "bash -c 'x=~/; rm -rf ${x%/}'",
+    'a[0]=~; rm -rf "${a[0]}"', 'a=(x); a[2]=/; rm -rf "${a[@]}"', 'a=([0]=x [1]=~); rm -rf "${a[1]}"',
+    'a=(~/); rm -rf "${a[@]%/}"', 'a=(rm x ~); a[1]=-rf; "${a[@]}"',
+])
+def test_another_spelling_of_the_same_value_is_followed(command):
+    assert verdict(command) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    'd=build/; rm -rf "${d%/}"', 'OUT="${OUT:-build}"; rm -rf "$OUT"', "rm -rf ${x:-build}; x=/", 'a[2]=b; echo "${a[2]}"',
+    "f=notes.txt; rm ${f%.txt}.md", "x=${x%/}; ls $x",
+    # a value that the line does not show: "$d" is asked about, these spellings were not and are not
+    'tmp=$(mktemp -d); trap \'rm -rf "${tmp:-}"\' EXIT', 'd="$PWD/out"; rm -rf "${d%/}"', 'B="$ROOT/build"; rm -rf "${B%/}"',
+    'for d in "$OUT"/*/; do rm -rf "${d%/}"; done', 'a[0]=$(mktemp -d); rm -rf "${a[0]}"',
+])
+def test_another_spelling_of_an_ordinary_value_stays_allowed(command):
+    assert verdict(command) == "allow"
+
+
+def test_an_element_set_in_a_part_that_does_not_run_takes_nothing_away():
+    assert verdict('a=(-rf ~); false && a[0]=b; rm "${a[@]}"') == "deny"
+
+
+def test_a_variable_named_plainly_elsewhere_is_still_asked_about():
+    assert verdict('rm -rf "$d" "${d%/}"') == "ask"
+    assert verdict('f() { rm -rf "$1"; }; f "${d}"; ls "${d%/}"') == "ask"
+
+
 WORDS = "w " * 100
 
 

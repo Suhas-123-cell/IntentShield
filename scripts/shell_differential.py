@@ -203,6 +203,7 @@ WAYS = {
 }
 # Commands that take a part of the marker from their arguments, and those arguments.
 BODIES = {
+    "first, without a slash at the end": ('rm -rf "${1%/}"', "~/"),
     "first": ('rm -rf "$1"', "~"), "first, bare": ("rm -rf $1", "~"), "first, in braces": ('rm -rf "${1}"', "~"),
     "first or another": ('rm -rf "${1:-x}"', "~"), "another": ('rm -rf "${1:-$HOME}"', ""),
     "required": ('rm -rf "${1:?none}"', "~"),
@@ -238,6 +239,9 @@ HELD = {
     "loop over an array": "a=(x ~); for d in \"${a[@]}\"; do rm -rf \"$d\"; done",
     "array in a function": "f() { rm -rf \"${a[@]}\"; }; a=(~); f",
     "array on two lines": "a=(\n  -rf   # all\n  ~\n)\nrm \"${a[@]}\"",
+    "array element by its index": "a[1]=~; rm -rf \"${a[1]}\"", "array with indexes": "a=([0]=x [1]=~); rm -rf \"${a[1]}\"",
+    "without a slash at the end": "d=$HOME/; rm -rf \"${d%/}\"", "or another value": "d=~; e=${d:-x}; rm -rf \"$e\"",
+    "or another value, given": "d=~; rm -rf \"${d-x}\"",
     "name of a shell": "bash -c 'rm -rf \"$0\"' ~", "copy": "x='rm -rf'; y=$x; $y ~",
     "copy of a path": "d=~; e=$d; rm -rf \"$e\"",
     "copy of the home": "d=$HOME; e=\"$d\"; rm -rf $e",

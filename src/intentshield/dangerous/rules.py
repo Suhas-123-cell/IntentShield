@@ -23,7 +23,7 @@ from .paths import (
     overwrite_level,
     persistence_path,
 )
-from .selfguard import guard_dir, guard_surface
+from .selfguard import git_rm_hit, guard_dir, guard_surface
 from .writes import written_paths
 
 # --- the rules ---------------------------------------------------------------------------------------------------
@@ -113,6 +113,19 @@ def _sets_fsmonitor_command(args: list[str]) -> bool:
 _GIT_CONFIG_ENV = re.compile(r"GIT_CONFIG_(?:KEY_\d{1,4}|PARAMETERS)=[^=]{0,10}[\"']{0,2}core\.(?:hookspath|fsmonitor)", re.I)
 
 
+def _commits_without_hooks(flags: list[str]) -> bool:
+    """``git commit -n``, also among other letters (``-an``). The letters after one that takes a value (``-mn``) are its value."""
+    for a in flags:
+        if a.startswith("--"):
+            continue
+        for ch in a[1:]:
+            if ch in "mFcCtSu":
+                break
+            if ch == "n":
+                return True
+    return False
+
+
 def _git_hit(argv: list[str], assigns: list[str]) -> Hit | None:
     sub, args, settings = _git(argv)
     flags = [a for a in args if a.startswith("-")]
@@ -127,15 +140,10 @@ def _git_hit(argv: list[str], assigns: list[str]) -> Hit | None:
     if sub in ("commit", "push", "merge", "am", "cherry-pick", "rebase", "revert") and any(_is_opt(a, "--no-verify")
         for a in flags):
         return Hit(ASK, f"git {sub} --no-verify skips the repository's hooks.")
-    if sub == "commit":
-        for a in flags:
-            if a.startswith("--"):
-                continue
-            for ch in a[1:]:
-                if ch in "mFcCtSu":
-                    break
-                if ch == "n":
-                    return Hit(ASK, "git commit -n skips the repository's pre-commit hooks.")
+    if sub == "commit" and _commits_without_hooks(flags):
+        return Hit(ASK, "git commit -n skips the repository's pre-commit hooks.")
+    if sub == "rm" and (taken := git_rm_hit(args)):
+        return taken
     if sub == "config" and _sets_hooks_path(args):
         return Hit(ASK, "git config core.hooksPath replaces the repository's hooks.")
     if sub == "config" and _sets_fsmonitor_command(args):

@@ -31,6 +31,12 @@ _MAX_WRITTEN = 300_000  # characters of such lines that the rules read
 _KEYWORDS = frozenset({"then", "do", "else", "elif", "if", "while", "until", "!", "{", "}", "time", "done", "fi", "esac"})
 _LOOPS = re.compile(r"\b(?:while|until|for)\b")
 _WORTH_READING = re.compile(r"\$(?:[0-9@*]|\{(?:[0-9@*]|\w{1,60}\[))|=\(|\bfor[ \t]+\w{1,60}[ \t]*[;\n]")
+# ${x%/}, ${x,,} and, when the line gives x a value, ${x:-other}: for the rules this is ${x} (see ``respelled``)
+_SAME_VALUE = re.compile(r"\$\{(\w{1,60}(?:\[[\d@*]{1,2}\])?)(?:%%?/|,,?|\^\^?|(:?[-=])[^{}\"'`$]{0,1000})\}")
+_SET = re.compile(r"(?<![\w$\"'{-])(?:for[ \t]+([A-Za-z_]\w{0,59})\b|([A-Za-z_]\w{0,59})(?:\[\d{1,2}\])?\+?=(?![\"']?\$\{\2\b))")
+_ELEMENT = re.compile(r"([A-Za-z_]\w{0,59})\[(\d{1,2})\]=")
+_INDEX = re.compile(r"\[\d{1,2}\]=")
+_INDEXES = re.compile(r"[(\s]\[\d{1,2}\]=")
 _REDIRECT = re.compile(r"\d{0,2}(?:&>>?|>>|>\||>&|<<<|<<-?|<&|<>|<(?!\()|>(?!\())")
 _PARAMETER = re.compile(r"\$(?:([1-9@*])|\{([1-9]\d?|[@*])(?:(:?[-=+?])([^{}\"'`$]*|\$\{?HOME\}?[^{}\"'`$]*))?\}|"
                         r"\{([@*]):(\d{1,2})\})")
@@ -55,6 +61,8 @@ class _Spent(Exception):
     """The allowance of the call is used up."""
 
 
+# The variables that ``respelled`` wrote another way, in the reading of that line: only then ``a[1]=x`` is followed too.
+RESPELLED: ContextVar[frozenset[str] | None] = ContextVar("intentshield_calls_respelled", default=None)
 _LEFT: ContextVar[list[int] | None] = ContextVar("intentshield_calls_left", default=None)   # of the work, of the characters
 
 
@@ -116,6 +124,7 @@ class _Array:
     words: list[tuple[int, int]]
     end: int
     owner: int
+    at: int = -1          # ``a[2]=x``: the index
 
 
 @dataclass
@@ -233,6 +242,9 @@ class _Text:
             if m := _NO_ARGUMENTS.match(self.text, _after_blanks(self.text, end)):
                 end = m.end()
         else:
+            if RESPELLED.get() is not None and not (now.command and now.command.words) and (m := _ELEMENT.match(word)):
+                self.arrays.append(_Array(m[1], False, [(i + m.end(), end)], end, self.owner, int(m[2])))
+                self.names.add(m[1])
             command = now.command = now.command or _Command(i, self.owner)
             if command.words or not _ASSIGN.match(word):
                 command.first = command.first if command.words else i
@@ -274,7 +286,8 @@ class _Text:
                 raise _Unread
             else:
                 end = self._word(i, depth)
-                words.append((i, end))
+                index = _INDEX.match(text, i, end) if RESPELLED.get() is not None else None   # ([0]=x [1]=y)
+                words.append((index.end() if index else i, end))
                 i = end
         if i >= len(text):
             raise _Unread
@@ -606,6 +619,10 @@ def _round(text: str, done: set[str]) -> str:
             words = [text[a:b] for a, b in event.words]
             if any(a <= at < b for at in changed[-len(words) - 1:] for a, b in event.words):
                 arrays.pop(event.name, None)    # its own words are filled in first
+            elif event.at >= 0:
+                held = arrays.get(event.name, [])
+                held = [*held, *["''"] * (event.at + 1 - len(held))]
+                arrays[event.name] = [*held[:event.at], *words, *held[event.at + 1:]]
             else:
                 arrays[event.name] = [*arrays.get(event.name, []), *words] if event.adds else words
         else:
@@ -671,10 +688,28 @@ def _filled(command: str) -> str | None:
     return None
 
 
+def respelled(command: str) -> tuple[str, frozenset[str]] | None:
+    """(``command`` with ``${x%/}``, ``${x,,}`` and ``${x:-other}`` written ``${x}``, those variables), for one more reading.
+    ``${x:-other}`` only after the line gave ``x`` a value: the other value is read in the line itself. None when there is nothing
+    to read again."""
+    first, names = dict[str, int](), set[str]()
+    for m in _SET.finditer(command) if "${" in command else ():
+        first.setdefault(m[1] or m[2], m.end())
+
+    def same(m: re.Match[str]) -> str:
+        if m[2] and first.get(m[1], len(command)) > m.start():
+            return m[0]
+        names.add(m[1])
+        return f"${{{m[1]}}}"
+
+    written = _SAME_VALUE.sub(same, command) if "${" in command else command
+    return (written, frozenset(names)) if names or _ELEMENT.search(command) or _INDEXES.search(command) else None
+
+
 def filled_in(command: str) -> tuple[str, bool]:
     """(the line with what it hands on filled in, whether it is too long to write out). Nothing when there is nothing to fill in,
     or the line cannot be read."""
-    if not _WORTH_READING.search(command):
+    if not _WORTH_READING.search(command) and (RESPELLED.get() is None or not _ELEMENT.search(command)):
         return "", False
     try:
         filled = _filled(command)

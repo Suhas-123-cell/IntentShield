@@ -340,6 +340,16 @@ def _takes_dir(name: str, argv: list[str]) -> list[tuple[str, bool]]:
     return []
 
 
+def git_rm_hit(args: list[str]) -> Hit | None:
+    """``git rm`` of the settings or of the directory that holds them. ``--cached`` and ``-n`` leave the files."""
+    if any(_is_opt(a, "--cached", "--dry-run") or re.fullmatch(r"-[a-z]*n[a-z]*", a) for a in args):
+        return None
+    for a, whole in _takes_dir("rm", ["rm", *args]):
+        if (hit := guard_surface(a) or guard_dir(a, whole)):
+            return Hit(hit[0], f"git rm takes {a}, {hit[1]}.", a)
+    return None
+
+
 def _find_deletes(args: list[str]) -> bool:
     """The ``find`` deletes what it matches (``-delete``, or ``-exec rm``)."""
     return "-delete" in args or ("-exec" in args and any(_bin(a) in ("rm", "shred", "unlink") for a in args))
