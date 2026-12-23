@@ -1,8 +1,12 @@
 # Other tools and when to pick them
 
-This page is as read on the projects' public pages on 2026-12-16 to 2026-12-23. Those projects change, so their
-own pages are the authority; this is not a survey. The table marks IntentShield ahead, level or behind on
+This page is as read on the projects' public pages on 2026-12-16 to 2026-12-23. Projects change, so their
+own pages are the authority. The table marks IntentShield ahead, level or behind on
 what the pages describe; it is not a measurement, and "ahead" can mean only that a page does not name it.
+
+One guard here was run on the same calls as ours (we wrote them): of 85 harmful calls in cc-safety-net's scope it refused 41;
+our hook (`--builtin-tools`) refused 24 and asked about 36
+([study](hook-fidelity-report.md#5-how-intentshields-hook-compares-with-other-guards)).
 
 ## Shell and git guards
 
@@ -26,7 +30,7 @@ what the pages describe; it is not a measurement, and "ahead" can mean only that
 - **[Cursor Auto-review](https://docs.grok.com/build/agents-window/agent/security/run-modes)**. A classifier
   reads shell, MCP and fetch calls not allowlisted or sandboxed; the page says it is no security boundary. Ours adds rules on where a value came from.
 - **[Gemini CLI policy engine](https://geminicli.com/docs/reference/policy-engine/).** Your own allow, deny and ask rules over tools,
-  MCP servers and arguments, with admin tiers. Ours ships rules for injected text and value provenance, which that page does not name.
+  MCP servers and arguments, with admin tiers. Ours adds rules for injected text and value provenance.
 
 ## Guards for coding agents that also cover MCP calls
 
@@ -37,15 +41,15 @@ what the pages describe; it is not a measurement, and "ahead" can mean only that
   descriptions for hidden instructions and mid-session rug pulls, scans responses and secrets, and signs receipts. Apache-2.0 core,
   paid tier. Ours adds hooks that compare values with your prompt.
 - **[Cisco DefenseClaw](https://github.com/cisco-ai-defense/defenseclaw).** Hooks for 10 named agents that check prompts and tool
-  calls with rules, an optional LLM judge, skill and MCP server scans, Windows included. It does more agents; the pages read
+  calls with rules, an optional LLM judge, skill and MCP server scans, Windows included. The pages read
   name no rug-pull check or argument provenance.
 - **[Doberman](https://github.com/DobermanCore/Doberman-Core).** Fail-closed hooks on Claude Code (Codex CLI and Cursor adapters
   experimental) and an MCP proxy, with a taint ledger, decision log and policy file. Its proxy pins each tool's name, description
   and schema; [`doberman tools approve`](https://github.com/DobermanCore/Doberman-Core/blob/main/docs/RECOVERY.md) accepts a change.
   Apache-2.0.
 - **[Belay](https://github.com/SECBLOK/belay).** Hooks for Claude Code, Codex, Cursor and Hermes, a fail-closed MCP proxy that
-  scans responses, a log-only mode, a hash-chained audit log and a static `scan`. AGPL-3.0-or-later (check before work use), with a
-  commercial edition.
+  scans responses, a log-only mode, a hash-chained audit log and a static `scan`. AGPL-3.0-or-later (check before work use), or
+  commercial.
 - **[ai-guardian](https://pypi.org/project/ai-guardian/).** From Red Hat Product Security: hooks for many harnesses, MCP servers
   blocked by default, secret and personal-data scanning, ML injection detection. Scanner errors let calls continue by default.
   Apache-2.0.
@@ -58,21 +62,20 @@ what the pages describe; it is not a measurement, and "ahead" can mean only that
   malware; needs a Snyk token and sends tool names, descriptions and config to Snyk. It also lists a `guard` command that installs, uninstalls or shows the status of an Agent Guard hook. Apache-2.0.
 - **[Cisco mcp-scanner](https://github.com/cisco-ai-defense/mcp-scanner).** Scans MCP tools, prompts and resources with YARA rules
   (no key), LLM and API analysers and source analysis. For server code.
-- **[Credenzo](https://pypi.org/project/mcp-audit-scanner/)** (was mcp-audit). An offline scanner of MCP configs with a lock file of
-  the approved servers to commit, and an MCP server that vets others. Apache-2.0.
+- **[Credenzo](https://pypi.org/project/mcp-audit-scanner/)** (was mcp-audit). An offline scanner of MCP configs with a lock file to
+  commit, and an MCP server that vets others. Apache-2.0.
 - **[Lasso mcp-gateway](https://github.com/lasso-security/mcp-gateway).** A gateway with secret masking, PII checks and server
   reputation scores; injection checks go through Lasso's API. MIT. Last push 2026-01.
 - **[Invariant Gateway](https://github.com/invariantlabs-ai/invariant-gateway).** A tracing proxy with per-project guardrails in
   Invariant Explorer. Apache-2.0. Last push 2025-11.
-- **[IBM ContextForge](https://github.com/IBM/mcp-context-forge).** A gateway and registry for MCP, A2A and REST for an
-  organisation. Apache-2.0.
+- **[IBM ContextForge](https://github.com/IBM/mcp-context-forge).** A gateway and registry for MCP, A2A and REST. Apache-2.0.
 
 ## Where IntentShield stands
 
 **Pick IntentShield when** you do not trust your MCP servers' descriptions and results and want local checks with no key, plus an
 opt-in layer for shell commands (`--builtin-tools`). **Pick another
 tool when** you need wider infrastructure and database rules than our pack of asks, Windows, shared rule packs,
-a model's judgement of each action, or hooks beyond its five harnesses (Claude Code, Codex CLI, Copilot CLI, Cursor, Gemini CLI).
+a model's judgement of each action, or hooks beyond its five harnesses.
 
 | Capability | Compared with | IntentShield |
 |---|---|---|
