@@ -39,3 +39,20 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: uv run python .github/scripts/windows_tests.py ${{ matrix.part }} 3
+
+  # The real Claude Code against a stub model on the runner itself: no account, no key and no model.
+  claude-code:
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.16"
+      - run: uv sync --group dev --frozen --python 3.12
+      - run: npm install -g @anthropic-ai/claude-code@2.1.357
+      - name: The hooks in Claude Code
+        run: uv run python benchmarks/harness_live/windows_probe.py probe.json
