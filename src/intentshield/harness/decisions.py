@@ -425,7 +425,7 @@ def _damaged(exc: sqlite3.Error) -> bool:
 
 
 MAX_ASIDE = 10  # damaged copies kept: decisions.db.corrupt, then .corrupt.1 to .corrupt.9 (after that the last is replaced)
-_ASIDE_WAIT = 1.0  # seconds a hook waits for another hook that is moving a damaged log, before it gives the row up
+_ASIDE_WAIT = 1.0  # seconds a hook waits for the others that have a damaged log open, before it gives the row up
 
 try:
     import fcntl
@@ -434,34 +434,36 @@ except ImportError:  # Windows: no lock file; the file's identity is still check
 
 
 @contextmanager
-def _aside_lock(path: Path) -> Generator[None, None, None]:
-    """One hook at a time moves a damaged log: hooks of parallel tool calls start together, and a second one that saw the damage
-    must find the first one's new file healthy instead of moving it. One that waited for ``_ASIDE_WAIT`` gives its row up: two at
-    once could replace the damaged copy by the new log. Where there is no lock (no ``fcntl``, a directory that cannot be written)
-    the check of the file's identity (``_set_aside``) is the only guard. The lock file is opened without blocking and without
-    following a link, and used only when it is a plain file: a named pipe there would otherwise hold the hook until something
-    reads it."""
+def _log_lock(path: Path, moving: bool = False) -> Generator[None, None, None]:
+    """Hooks that write to the log share this lock, and one that is ``moving`` a damaged log has it alone. Hooks of parallel tool
+    calls start together, so without it a second one that saw the damage could move the first one's new file. And a hook that had
+    opened the damaged file before the move would find the new log's journal under the old name: SQLite then writes that journal
+    into the file it has open, the damaged copy, and deletes it. A hook that waited too long gives its row up. Where there is no
+    lock (no ``fcntl``, a directory that cannot be written) the check of the file's identity (``_set_aside``) is the only guard.
+    The lock file is opened without blocking and without following a link, and used only when it is a plain file: a named pipe
+    there would otherwise hold the hook until something reads it."""
     handle: int | None = None
     if fcntl is not None:
         try:
             handle = os.open(path.with_name(path.name + ".lock"),
                              os.O_RDWR | os.O_CREAT | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0), 0o600)
             if not stat.S_ISREG(os.fstat(handle).st_mode):
-                os.close(handle)
-                handle = None
                 raise OSError("the lock is not a plain file")
-            deadline = time.monotonic() + _ASIDE_WAIT
+            deadline = time.monotonic() + (_ASIDE_WAIT if moving else _WRITE_TIMEOUT)
             while True:
                 try:
-                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    fcntl.flock(handle, (fcntl.LOCK_EX if moving else fcntl.LOCK_SH) | fcntl.LOCK_NB)
                     break
-                except OSError:
+                except BlockingIOError:   # any other error, such as a file system without locks: there is none then
                     if time.monotonic() >= deadline:
                         os.close(handle)
-                        raise sqlite3.OperationalError("database is locked: another hook is moving the damaged log") from None
+                        others = "other hooks have the damaged log open" if moving else "another hook is moving the damaged log"
+                        raise sqlite3.OperationalError(f"database is locked: {others}") from None
                     time.sleep(0.005)
         except OSError:
-            pass
+            if handle is not None:
+                os.close(handle)
+                handle = None
     try:
         yield
     finally:
@@ -488,8 +490,8 @@ def _identity(path: Path) -> tuple[int, int] | None:
 def _set_aside(path: Path) -> bool:
     """Moves a damaged log to ``decisions.db.corrupt`` (or the next free numbered name: a copy set aside earlier is kept) so the
     next write starts a new one, and says so on stderr. False when the file reads fine after all, or is not the file that was
-    probed any more (another hook has already replaced it). Only one hook does this at a time (``_aside_lock``)."""
-    with _aside_lock(path):
+    probed any more (another hook has already replaced it). No other hook has the log open meanwhile (``_log_lock``)."""
+    with _log_lock(path, moving=True):
         probed = _identity(path)
         try:
             with closing(sqlite3.connect(path, timeout=_WRITE_TIMEOUT)) as db:
@@ -520,11 +522,12 @@ def _write(path: Path, row: dict[str, Any]) -> None:
     may_set_aside = True
     for attempt in range(OPEN_ATTEMPTS):
         try:
-            log = DecisionLog(path)
-            try:
-                log.add(**row)
-            finally:
-                log.close()
+            with _log_lock(path):
+                log = DecisionLog(path)
+                try:
+                    log.add(**row)
+                finally:
+                    log.close()
             return
         except sqlite3.DatabaseError as exc:
             if attempt == OPEN_ATTEMPTS - 1:

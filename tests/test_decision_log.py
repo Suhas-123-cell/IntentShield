@@ -1015,6 +1015,53 @@ def test_a_damaged_log_that_another_hook_is_moving_is_left_to_it(tmp_path, monke
     assert decisions._set_aside(path) is True
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="no lock file there")
+def test_a_damaged_log_is_not_moved_while_another_hook_has_it_open(tmp_path, monkeypatch):
+    """SQLite would write the journal of the new log into the file that the other hook has open, which is the damaged copy."""
+    path = tmp_path / "decisions.db"
+    path.write_bytes(b"garbage " * 500)
+    monkeypatch.setattr(decisions, "_ASIDE_WAIT", 0.02)
+    real, said = decisions.use_wal, []
+
+    def opened_while_another_hook_moves_it(db):
+        if not said:
+            with pytest.raises(sqlite3.OperationalError) as held:
+                decisions._set_aside(path)
+            said.append(str(held.value))
+        real(db)
+
+    monkeypatch.setattr(decisions, "use_wal", opened_while_another_hook_moves_it)
+    call = {"hook_event_name": "PreToolUse", "session_id": "mine", "tool_name": "Bash", "tool_input": {"command": "x"}}
+    decisions.record(path, "claude", call, failure="no")
+    assert said == ["database is locked: other hooks have the damaged log open"]
+    assert (tmp_path / "decisions.db.corrupt").read_bytes() == b"garbage " * 500 and len(rows(tmp_path)) == 1
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no lock file there")
+def test_a_file_system_without_locks_costs_no_row_and_no_time(tmp_path, monkeypatch):
+    import errno
+
+    def refuse(handle, how):
+        raise OSError(errno.ENOLCK, "No locks available")
+
+    monkeypatch.setattr(decisions.fcntl, "flock", refuse)
+    path = tmp_path / "decisions.db"
+    path.write_bytes(b"garbage " * 500)
+    started, open_files = time.monotonic(), len(os.listdir("/dev/fd"))
+    call = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "x"}}
+    decisions.record(path, "claude", call, failure="no")
+    assert time.monotonic() - started < limit(1) and len(os.listdir("/dev/fd")) == open_files
+    assert (tmp_path / "decisions.db.corrupt").exists() and len(rows(tmp_path)) == 1
+
+
+def test_hooks_that_write_at_the_same_time_do_not_wait_for_each_other(tmp_path):
+    path = tmp_path / "decisions.db"
+    with decisions._log_lock(path), decisions._log_lock(path):
+        decisions.record(path, "claude", {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "x"}},
+                         failure="no")
+    assert len(rows(tmp_path)) == 1
+
+
 def test_the_new_log_of_another_hook_keeps_its_side_files_when_a_damaged_one_is_moved(tmp_path, monkeypatch):
     """Another hook can start the new log as soon as the damaged file has its new name. Its ``-wal`` and ``-shm`` have the names
     of the old file's, and must not be deleted under it: its row would be lost, and SQLite can damage a file that loses them."""
