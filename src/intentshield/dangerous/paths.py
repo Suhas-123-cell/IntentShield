@@ -283,7 +283,7 @@ _SOFT_FILES = re.compile(r"(?:^|/)(?:\.kube/config|\.docker/config\.json|\.npmrc
                          r"credentials|"
                          r"\.config/rclone/rclone\.conf|\.oci/config|\.git-credentials|\.config/git/credentials|"
                          r"\.codex/auth\.json|\.gemini/(?:oauth_creds|mcp-oauth-tokens)\.json|\.claude/\.credentials\.json|"
-                         r"\.claude\.json$|"
+                         r"\.claude\.json$|\.copilot/(?:config\.json|providers\.json|mcp-oauth-config(?:/|$))|\.mcp-auth(?:/|$)|"
                          r"\.cache/huggingface/token|\.huggingface/token|\.openai/auth\.json|\.anthropic/api_key|"
                          r"\.config/github-copilot/(?:hosts|apps)\.json|\.config/stripe/config\.toml|\.vercel/auth\.json|"
                          r"com\.vercel\.cli/auth\.json|\.fly/config\.yml|\.railway/config\.json|"
@@ -291,7 +291,8 @@ _SOFT_FILES = re.compile(r"(?:^|/)(?:\.kube/config|\.docker/config\.json|\.npmrc
                          r"\.cloudflared/cert\.pem|\.gradle/gradle\.properties|\.composer/auth\.json)")
 # The user's own MCP settings, where a server's ``env`` and headers often hold its API key. A project's ``.cursor/mcp.json``
 # is not one.
-_MCP_SETTINGS = re.compile(r"^(?:~|/users/[^/]+|/home/[^/]+|/root)/(?:\.cursor/mcp\.json|\.codeium/windsurf/mcp_config\.json|"
+_MCP_SETTINGS = re.compile(r"^(?:~|/users/[^/]+|/home/[^/]+|/root)/(?:\.cursor/mcp\.json|\.copilot/mcp-config\.json|"
+                           r"\.codeium/windsurf/mcp_config\.json|"
                            r"(?:library/application support|\.config)/claude/claude_desktop_config\.json)$")
 # The directory of a credential store, or a glob over it (``~/.aws/*``, ``~/.aws/c*``): everything in it is read.
 _SECRET_DIR = re.compile(r"(?:^|/)\.(?:aws|gnupg)(?:/[^/]*[*?\[][^/]*)?$")
@@ -435,8 +436,9 @@ def _system_glob(pattern: str) -> tuple[str, str] | None:
 # The directories of the credential stores above, as a path below a home or a project: a glob over one of them in the directory
 # part of a path (``~/.s*h/id_*``, ``~/.[a]ws/cred*``) is read as the directory it can be.
 _CRED_DIRS = (".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".heroku", ".oci", ".cargo", ".password-store",
-              ".terraform.d", ".codex", ".gemini", ".claude", ".config/gh", ".config/gcloud", ".config/doctl", ".config/op",
-              ".config/rclone", ".config/git", ".config/doppler", ".local/share/keyrings", "library/keychains")
+              ".terraform.d", ".codex", ".gemini", ".claude", ".copilot", ".mcp-auth", ".config/gh", ".config/gcloud",
+              ".config/doctl", ".config/op", ".config/rclone", ".config/git", ".config/doppler", ".local/share/keyrings",
+              "library/keychains")
 
 
 def _hidden_match(name: str, pattern: str) -> bool:
@@ -477,7 +479,7 @@ _CRED_FILES = (".netrc", ".vault-token", ".git-credentials", ".npmrc", ".pypirc"
                ".claude.json", ".doppler.yaml", ".doppler.yml", "config", "config.json", "rclone.conf", "credentials",
                "credentials.toml", "credentials.db", "access_tokens.db", "application_default_credentials.json",
                "legacy_credentials", "hosts.yml", "hub", "auth.json", "oauth_creds.json", "mcp-oauth-tokens.json",
-               ".credentials.json", "accesstokens.json", "msal_token_cache.json", "credentials.tfrc.json")
+               "providers.json", ".credentials.json", "accesstokens.json", "msal_token_cache.json", "credentials.tfrc.json")
 # Files and directories most homes, projects and application directories hold. A glob that matches two of them as well
 # (``~/.n*``, ``~/.*rc``, ``*.json``) is a read of many ordinary files: a credential it can reach is asked about rather than
 # refused, and one asked about by name is not.

@@ -317,6 +317,35 @@ def _takes_github_hooks(p: str, whole: bool) -> bool:
         return False
 
 
+def _find_reaches_rules(args: list[str], start: str) -> bool:
+    """False only when the tests of the ``find`` cannot pass the rules of the repository at ``start``, their directory or
+    ``start`` itself. A test that is not read here counts as passed, and so does everything beside ``-o`` or ``!``."""
+    if any(a in ("-o", "-or", "!", "-not", ",") for a in args):
+        return True
+    if "-empty" in args:   # the rules are not, so their directory is not
+        return False
+    starts = {".", start.rstrip("/").lower() or "/", _absolute(start).lower()}   # as ``find`` may write it
+    tests = list(zip(args, [a.lower() for a in args[1:]], strict=False))
+
+    def passes(below: str, kind: str) -> bool:
+        paths = [top + below for top in starts]
+        return all(any(fnmatch.fnmatchcase(path.rpartition("/")[2], given) for path in paths) if test in ("-name", "-iname")
+                   else "$" in given or any(fnmatch.fnmatchcase(path, given) for path in paths)
+                   if test in ("-path", "-ipath", "-wholename", "-iwholename")
+                   else test != "-type" or kind in given.split(",") for test, given in tests)
+
+    return passes("", "d") or passes("/.intentshield", "d") or passes(f"/.intentshield/{_RULES_FILE}", "f")
+
+
+def _holds_rules(start: str) -> bool:
+    """The rules of a repository lie on the disk below ``start``, in its own ``.intentshield``."""
+    directory = _absolute(_PWD_HEAD.sub(".", start))
+    try:
+        return bool(directory) and Path(directory, ".intentshield", _RULES_FILE).is_file()
+    except (OSError, ValueError):
+        return False
+
+
 @_own
 def guard_dir(path: str, whole: bool = True) -> tuple[str, str] | None:
     """(decision, why) when removing, moving or (recursively) changing ``path`` takes the hook settings with it: the directory
@@ -465,13 +494,17 @@ def _guard_hit(name: str, argv: list[str], stage: _Stage) -> Hit | None:
     for a, whole in _takes_dir(name, argv):
         if (hit := guard_dir(a, whole)):
             return Hit(hit[0], f"{name} takes {a}, {hit[1]}.", a)
-    if name == "find" and _find_deletes(argv[1:]) and _find_reaches_settings(argv[1:]):
+    if name == "find" and _find_deletes(argv[1:]):
+        settings = _find_reaches_settings(argv[1:])
         for start in _find_roots(argv[1:]):
-            if (hit := guard_dir(start)):
+            if settings and (hit := guard_dir(start)):
                 return Hit(hit[0], f"find deletes under {start}, {hit[1]}.", start)
-            if _home_or_above(start):   # the directories of the settings lie below it
+            if settings and _home_or_above(start):   # the directories of the settings lie below it
                 return Hit(ASK, f"find deletes under {start}, which holds the hook settings of a harness, and its test can match "
                                 "a settings file.", start)
+            if _holds_rules(start) and _find_reaches_rules(argv[1:], start):
+                return Hit(ASK, f"find deletes under {start}, and its test can match the rules of this repository "
+                                "(.intentshield/rules.json).", start)
     if name in ("cp", "mv", "install", "ln", "rsync", "ditto"):  # a file named like the program, put into a bin directory
         args = [a for a in argv[1:] if not a.startswith("-")]
         if len(args) > 1 and re.search(r"(?:^|/)(?:bin|Scripts)/?$", args[-1]) and any(

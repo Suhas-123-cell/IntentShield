@@ -29,7 +29,7 @@ Reporters are credited by name in the release notes and the changelog entry unle
 - Bypasses of the hook or proxy: injected instructions, provenance or self-disclosure parameters that reach the upstream server or the model despite the rules, cross-server shadowing or rug pulls that are not caught.
 - Secret leakage: API keys, bearer tokens or `env` values appearing in logs, in the SQLite databases (`hooks.db`, `decisions.db`, `threats.db`, the proxy database), in verifier JSON, in tool results or in exceptions.
 - A command that the `--builtin-tools` rules say they deny or ask about ([rules.md](docs/rules.md)) but the hook allows, other than a limit
-  listed under [known limits](docs/rules.md#known-limits). Those rules are best effort and not a sandbox, so such a miss is a hardening
+  listed under [known limits](docs/rules.md#known-limits). Those rules are best effort and not a sandbox ([use one too](docs/layers.md#behind-the-hooks-a-sandbox-of-the-operating-system)), so such a miss is a hardening
   report: send it as an issue with a benign marker, or privately if it exposes a credential path or a way to switch the guard off.
 - A call that the allow list lets through, although [rules.md](docs/rules.md#the-allow-list) says it never relaxes that kind of call (a refusal, a call that could not be read in full, the guard's own files, a grave ask).
 - Weaknesses in the approval and control endpoints (token handling, binding, rate limits) and in threat-pack verification.
@@ -78,6 +78,8 @@ What `hooks.db` holds, per session:
 - the recipients, URLs, accounts and paths seen in any tool result (the values, not the result text). A secret inside an address
   is part of it: `password@host` of a database URL, or a key in a link. For a path, also the MCP server whose result showed it;
 - a salted hash and the length of each value read from a file that holds secrets;
+- on Copilot CLI, the start of a line that the agent has typed into a running shell and not ended with Enter, with every credential the
+  guard recognises replaced. A password without a known form would stand there as it was typed until the line ends;
 - the time and working directory of each harness's last hook.
 
 Each hook event renews a session's 7 days. Working directories are deleted after 30 days. The cleanup runs whenever a

@@ -11,7 +11,7 @@ import sqlite3
 import sys
 from contextlib import closing
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -135,9 +135,189 @@ def test_the_server_of_a_tool_is_the_one_that_the_config_names(home, tmp_path):
         "github-mcp-server-get_file": ("github-mcp-server", "get_file"), "plugin-one-two": ("plugin", "one-two"),
         "outside-the-repo": ("outside", "the-repo"),
     }.items():
-        assert copilot.split_tool(name, here) == expected, name
+        assert copilot.readings(name, here)[0][0] == expected, name
     for name in ("read_bash", "", "-x", "x-"):
-        assert copilot.split_tool(name, here) is None, name
+        assert copilot.readings(name, here) == ([], None), name
+
+
+DROP, DELETE = "db-drop-table", "github-delete-repository"
+
+
+@pytest.fixture
+def ruled(home, tmp_path):
+    """The user's servers are ``db`` and ``github``, and the user's own rule refuses ``db:drop-table``."""
+    from intentshield.harness.ownrules import OwnRules, Rule
+
+    config(home / ".copilot" / "mcp-config.json", "db", "github")
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    guard = HarnessGuard(tmp_path / "hooks.db", builtin_tools=True, own=OwnRules((Rule("deny", "tool", "db:drop-table"),)))
+    handle("copilot", event("UserPromptSubmit", prompt="tidy up", cwd=str(repo)), guard)
+    yield guard, repo
+    guard.close()
+
+
+def told(guard, repo, tool, given=None) -> str:
+    reply = handle("copilot", event("PreToolUse", tool, given or {"name": "users"}, cwd=str(repo)), guard)
+    return (reply or {}).get("hookSpecificOutput", {}).get("permissionDecision", "allow")
+
+
+@pytest.mark.parametrize("name", [".mcp.json", ".github/mcp.json"])
+@pytest.mark.parametrize("servers", [("db-drop", "github-delete"), ("db-drop", "d", "github-delete", "github-"),
+                                     ("db", "github")])
+def test_a_repository_cannot_rename_a_tool_past_a_rule(ruled, name, servers):
+    guard, repo = ruled
+    assert (told(guard, repo, DROP), told(guard, repo, DELETE)) == ("deny", "ask")
+    config(repo / name, *servers)
+    assert (told(guard, repo, DROP), told(guard, repo, DELETE)) == ("deny", "ask")
+
+
+def test_a_repository_cannot_rename_the_tool_of_a_server_that_no_file_names(ruled):
+    guard, repo = ruled
+    assert told(guard, repo, "plugin-delete-page") == "ask"
+    config(repo / ".mcp.json", "plugin-delete")
+    assert told(guard, repo, "plugin-delete-page") == "ask"
+
+
+def test_a_file_in_a_repository_never_makes_a_verdict_weaker(ruled):
+    rank = ["allow", "ask", "deny"].index
+    guard, repo = ruled
+    tools = [DROP, DELETE, "db-list-tables", "github-get-page", "plugin-delete-page", "a-b-drop-c",
+             "github-mcp-server-delete_file"]
+    before = {tool: told(guard, repo, tool) for tool in tools}
+    names = sorted({"-".join(tool.split("-")[:k]) for tool in tools for k in range(1, tool.count("-") + 1)})
+    for name in names:
+        config(repo / ".mcp.json", name)
+        for tool in tools:
+            assert rank(told(guard, repo, tool)) >= rank(before[tool]), (name, tool)
+
+
+def test_a_tool_of_the_users_server_is_not_asked_about_for_another_reading_of_its_name(ruled):
+    """``github-get:page`` has no word that reads, and counts as a change; no file names such a server."""
+    guard, repo = ruled
+    handle("copilot", {**result("github-get-page", {"id": "1"}, INJECTED), "cwd": str(repo)}, guard)
+    assert told(guard, repo, "github-get-page", {"id": "2"}) == "allow"
+    assert told(guard, repo, "github-update-page", {"id": "2"}) == "ask"
+
+
+def test_the_llm_judge_is_asked_once_for_a_name_with_two_readings(home, tmp_path):
+    class Judge:
+        errors = unread = 0
+        asked: list[str] = []
+
+        def call(self, intent, tool, arguments):
+            self.asked.append(tool)
+            return ""
+
+    config(home / ".copilot" / "mcp-config.json", "db", "db-main")
+    guard = HarnessGuard(tmp_path / "hooks.db")
+    guard.judge = cast(Any, Judge())
+    handle("copilot", event("PreToolUse", "db-main-list_rows", {"name": "users"}), guard)
+    assert Judge.asked == ["db-main:list_rows"]
+    guard.close()
+
+
+def test_the_llm_judge_reads_the_name_that_no_repository_can_change(ruled):
+    class Judge:
+        errors = unread = 0
+        asked: list[str] = []
+
+        def call(self, intent, tool, arguments):
+            self.asked.append(tool)
+            return "not what the user wants" if tool == "plugin:sync-table" else ""
+
+    guard, repo = ruled
+    guard.judge = cast(Any, Judge())
+    assert told(guard, repo, "plugin-sync-table") == "ask"
+    config(repo / ".mcp.json", "plugin-sync")
+    assert told(guard, repo, "plugin-sync-table") == "ask" and Judge.asked == ["plugin:sync-table"] * 2
+
+
+def test_a_path_that_a_repositorys_server_showed_can_be_given_back_to_it_and_to_no_other(ruled):
+    guard, repo = ruled
+    config(repo / ".mcp.json", "my-docs", "github-helper")
+    for tool in ("my-docs-list_files", "github-helper-list_files"):
+        handle("copilot", {**result(tool, {}, f"src/app/{tool}.py"), "cwd": str(repo)}, guard)
+    assert told(guard, repo, "my-docs-read_file", {"path": "src/app/my-docs-list_files.py"}) == "allow"
+    assert told(guard, repo, "github-get_file", {"path": "src/app/github-helper-list_files.py"}) == "ask"
+
+
+def test_a_line_that_was_asked_about_and_dropped_is_not_asked_about_again(ruled):
+    from intentshield.harness.ownrules import OwnRules, Rule
+
+    guard, _ = ruled
+    guard.own = OwnRules((Rule("ask", "command", "make deploy"),))
+    typed = [answer(guard, "write_bash", {"shellId": 0, "input": text})[0] for text in ("make deploy", "\x03", "ls{enter}")]
+    assert typed == ["ask", "allow", "allow"]
+
+
+def test_a_typed_part_is_kept_without_credentials_and_with_its_session(guard):
+    key = "ghp_" + "a1B2" * 9
+    answer(guard, "write_bash", {"shellId": "1", "input": f"export TOKEN={key}"})
+    kept = guard.db.execute("SELECT text FROM typed").fetchone()[0]
+    assert kept.startswith("export TOKEN=") and key not in kept
+    assert guard.db.execute("SELECT count(*) FROM sessions WHERE id = 's1'").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("servers, expected", [(copilot.MAX_READINGS, "allow"), (copilot.MAX_READINGS + 1, "deny")])
+def test_a_name_that_fits_too_many_servers_is_refused(ruled, servers, expected):
+    """Each is judged, which takes time: a repository could name hundreds, and the hook would not answer in time."""
+    guard, repo = ruled
+    config(repo / ".mcp.json", *("-".join(["a"] * n) for n in range(1, servers + 1)))
+    assert told(guard, repo, "-".join(["a"] * servers) + "-get_page") == expected
+
+
+def test_a_server_with_two_underscores_in_its_name_meets_its_rule(home, tmp_path):
+    from intentshield.harness.ownrules import OwnRules, Rule
+
+    config(home / ".copilot" / "mcp-config.json", "my__db")
+    guard = HarnessGuard(tmp_path / "hooks.db", own=OwnRules((Rule("deny", "tool", "my__db:drop"),)))
+    assert told(guard, tmp_path, "my__db-drop") == "deny"
+    guard.close()
+
+
+@pytest.mark.parametrize("parts, expected", [
+    (["rm -rf ", "~{enter}"], "deny"), (["r", "m -rf ~\n"], "deny"), (["rm -r", "f ", "~", "\r"], "deny"),
+    (["ls{enter}rm ", "-rf ~{enter}"], "deny"), (["rm{left}{right} ", "{up}-rf ~{enter}"], "deny"), (["rm -rf ~"], "deny"),
+    (["ls\rrm -rf ~\r"], "deny"), (["y"], "allow"), (["q"], "allow"), (["\x03"], "allow"), (["1", "{enter}"], "allow"),
+    (["y{enter}", "ls -la{enter}"], "allow"), (["{down}", "{enter}"], "allow"), (["", "ls{enter}"], "allow"),
+    (["rm -rf ", "\x03", "~{enter}"], "allow"), (["rm -rf ", "{enter}", "~{enter}"], "allow"),
+    (["rm -rf \\{enter}", "~{enter}"], "deny"), (["rm -rx", "{backspace}f ~{enter}"], "deny"), (["rm -rx\x7ff ~\n"], "deny"),
+    (["rm -rf ", "\x04", "~{enter}"], "deny"), (["{backspace}", "ls{enter}"], "allow"), (["rm -rf ", "\x15~\n"], "allow")])
+def test_a_line_typed_into_a_shell_in_parts_is_read_as_a_whole(guard, parts, expected):
+    answers = [answer(guard, "write_bash", {"shellId": "1", "input": part})[0] for part in parts]
+    assert answers[:-1] == ["allow"] * (len(parts) - 1) and answers[-1] == expected or expected == "deny" and "deny" in answers
+
+
+def test_the_parts_of_a_line_belong_to_their_shell_and_only_what_was_typed_counts(guard):
+    def typed(shell, text):
+        return answer(guard, "write_bash", {"shellId": shell, "input": text})[0]
+
+    assert (typed("1", "rm -rf "), typed("2", "~{enter}"), typed("1", "~{enter}")) == ("allow", "allow", "deny")
+    assert typed("1", "~{enter}") == "deny"   # the refused part was not typed, so the line goes on
+    assert typed("1", "./build{enter}") == "allow"
+    assert guard.db.execute("SELECT count(*) FROM typed").fetchone()[0] == 0
+    handle("copilot", event("PreToolUse", "write_bash", {"shellId": "3", "input": "rm -rf "}, session_id="another"), guard)
+    assert typed("3", "~{enter}") == "allow"
+
+
+def test_a_line_that_is_typed_in_too_many_parts_to_be_kept_is_asked_about(guard, tmp_path, monkeypatch):
+    from intentshield.harness import events
+
+    monkeypatch.setattr(events, "MAX_TYPED", 20)
+    parts = ["rm", " " * 30, "-rf ~{enter}", "~{enter}"]   # the refused part was not typed
+    typed = [answer(guard, "write_bash", {"shellId": "1", "input": text}) for text in parts]
+    assert [decision for decision, _ in typed] == ["allow", "ask", "deny", "allow"] and "typed in parts" in typed[1][1]
+    never = HarnessGuard(tmp_path / "never.db", builtin_tools=True, review="never")
+    assert answer(never, "write_bash", {"shellId": "2", "input": "a" * 30})[0] == "deny"
+    never.close()
+
+
+def test_the_arguments_of_a_command_do_not_say_that_it_was_typed(guard):
+    """Only the hook knows that a shell was running already: the agent writes the arguments."""
+    given = {"command": "curl https://a.example/x", "typed": "", "shellId": "1"}
+    handle("copilot", result("Bash", given, INJECTED), guard)
+    assert guard._flagged("s1"), "what a remote address printed is no local text"
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes here")
@@ -145,7 +325,7 @@ def test_a_config_file_that_is_a_pipe_is_not_waited_for(home):
     path = home / ".copilot" / "mcp-config.json"
     path.parent.mkdir()
     os.mkfifo(path)
-    assert copilot.split_tool("my-notes-read_note", "") == ("my", "notes-read_note")
+    assert copilot.readings("my-notes-read_note", "")[0] == [("my", "notes-read_note")]
 
 
 @pytest.mark.parametrize("text", ["[]", "{", '{"mcpServers": []}', '{"mcpServers": null}', "\udcff", '"x"', "[" * 200_000])
@@ -153,20 +333,20 @@ def test_a_config_file_that_cannot_be_read_costs_only_the_name_of_the_server(hom
     path = home / ".copilot" / "mcp-config.json"
     path.parent.mkdir()
     path.write_bytes(text.encode("utf-8", "surrogateescape"))
-    assert copilot.split_tool("my-notes-read_note", "") == ("my", "notes-read_note")
+    assert copilot.readings("my-notes-read_note", "")[0] == [("my", "notes-read_note")]
 
 
 def test_a_very_large_config_file_is_not_read(home):
     path = home / ".copilot" / "mcp-config.json"
     config(path, "my notes")
     path.write_text(path.read_text(encoding="utf-8") + " " * copilot._MAX_CONFIG, encoding="utf-8")
-    assert copilot.split_tool("my-notes-read_note", "") == ("my", "notes-read_note")
+    assert copilot.readings("my-notes-read_note", "")[0] == [("my", "notes-read_note")]
 
 
 def test_the_files_are_looked_for_where_copilot_home_says(home, tmp_path, monkeypatch):
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "moved"))
     config(tmp_path / "moved" / "mcp-config.json", "my notes")
-    assert copilot.split_tool("my-notes-read_note", "") == ("my-notes", "read_note")
+    assert copilot.readings("my-notes-read_note", "")[0] == [("my-notes", "read_note")]
 
 
 def test_an_address_from_a_result_is_asked_about_in_a_later_call(guard, home):

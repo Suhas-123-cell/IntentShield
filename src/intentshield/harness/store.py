@@ -87,7 +87,7 @@ class SessionStore:
             self.db.execute("DELETE FROM sessions WHERE (updated < ? AND taint = '[]' AND flagged = 0 AND soft = 0 "
                             "AND inflight = 0) OR updated < ?", (now - SESSION_TTL, now - FLAGGED_TTL))
             self.db.execute("DELETE FROM observed WHERE session NOT IN (SELECT id FROM sessions)")
-            for table in ("secrets", "given", "agents", "shells"):
+            for table in ("secrets", "given", "agents", "shells", "typed"):
                 if self._has_table(table):
                     self.db.execute(f"DELETE FROM {table} WHERE session NOT IN (SELECT id FROM sessions)")  # noqa: S608
             self.db.execute("DELETE FROM harness_dirs WHERE last < ?", (now - FLAGGED_TTL,))
@@ -141,6 +141,25 @@ class SessionStore:
             return local, secret
         row = self.db.execute("SELECT local, secret FROM shells WHERE session = ? AND shell = ?", (session, shell)).fetchone()
         return bool(row[0]), bool(row[1])
+
+    def typed_before(self, session: str, shell: str) -> str:
+        """What was typed into a running shell and not sent with Enter yet."""
+        if not self._has_table("typed"):
+            return ""
+        row = self.db.execute("SELECT text FROM typed WHERE session = ? AND shell = ?", (session, shell)).fetchone()
+        return str(row[0]) if row else ""
+
+    def keep_typed(self, session: str, shell: str, text: str) -> None:
+        """Remembers the part of a line that no Enter has sent, until one does: the rest comes with another call. The table is
+        made the first time, like that of ``_note_given``."""
+        if text:
+            self.db.execute("CREATE TABLE IF NOT EXISTS typed (session TEXT NOT NULL, shell TEXT NOT NULL, text TEXT NOT NULL, "
+                            "PRIMARY KEY (session, shell)) WITHOUT ROWID")
+            self.db.execute("INSERT OR IGNORE INTO sessions (id, intent, taint, updated) VALUES (?, '', '[]', ?)",
+                            (session, time.time()))
+            self.db.execute("INSERT OR REPLACE INTO typed VALUES (?, ?, ?)", (session, shell, text))
+        elif self._has_table("typed"):
+            self.db.execute("DELETE FROM typed WHERE session = ? AND shell = ?", (session, shell))
 
     def _secrets_known(self, session: str) -> set[tuple[str, int]]:
         if not self._has_table("secrets"):

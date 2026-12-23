@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -107,6 +108,12 @@ _BUILTIN = {
     # only list names (Glob, LS, Gemini's list_directory and glob) are not guarded: they return no file content.
     "Grep": ("read", "path"), "search_file_content": ("read", "dir_path"), "grep_search": ("read", "dir_path"),
 }
+
+
+def _server_of_all(tool: str, also: Iterable[str]) -> str:
+    """The servers that ``tool`` can be one of, by its other names ``also``, as one name: a path that one server's result showed
+    may be given back only to a tool that can be one of the same servers, not to that of a server with a like name."""
+    return "\n".join(sorted({_server_of(name) for name in (tool, *also)}))
 
 
 def _server_of(tool: str) -> str:

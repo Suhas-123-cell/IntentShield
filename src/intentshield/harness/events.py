@@ -15,8 +15,10 @@ from . import copilot
 from .builtin import _builtin_call, _builtin_local, _builtin_result, _builtin_source, _builtin_target
 from .secretvalues import command_shows_secrets, names_secret_file
 from .sensitive import _COMMAND_ARGUMENTS, _NAMED_PATHS
-from .text import _show
+from .text import _scrub_credentials, _show
 from .verdict import _BUILTIN, NO_RETRY, STOP_AFTER, Verdict, _ask_as, _kind_of, _mode_note
+
+MAX_TYPED = 10_000   # characters of a line typed in parts that are kept and read as a whole
 
 if TYPE_CHECKING:
     from .guard import HarnessGuard
@@ -344,6 +346,8 @@ def _claude_builtin(harness: str, name: str, session: str, event: dict[str, Any]
     tool = str(event["tool_name"])
     arguments = _as_dict(event.get("tool_input"))
     if name == "PreToolUse":
+        if (typed := copilot.typed(event)) is not None:
+            return _copilot_typed(session, tool, event, guard, typed)
         v = _builtin_call(guard, session, tool, arguments)
         return None if v is None else _claude_reply(harness, session, f"builtin:{tool}", event, guard, v)
     if name in _CLAUDE_RESULT_EVENTS and _BUILTIN[tool][0] not in ("write", "patch"):
@@ -351,19 +355,37 @@ def _claude_builtin(harness: str, name: str, session: str, event: dict[str, Any]
         target = _builtin_target(kind, field_name, arguments)
         local, secret = _builtin_local(kind, target), _shows_secrets(kind, target)
         if harness == "copilot" and kind == "shell":
-            local, secret = _copilot_shell(guard, session, arguments, event.get("tool_response"), local, secret)
+            typed, printed = copilot.typed(event), event.get("tool_response")
+            local, secret = _copilot_shell(guard, session, arguments, typed, printed, local, secret)
         return _claude_result(harness, name, session, f"builtin:{tool}", event, guard, _builtin_source(kind, target), local,
                               secret=secret)
     return None
 
 
-def _copilot_shell(guard: HarnessGuard, session: str, arguments: dict[str, Any], printed: Any, local: bool,
+def _copilot_typed(session: str, tool: str, event: dict[str, Any], guard: HarnessGuard, typed: str) -> dict[str, Any] | None:
+    """The reply to a call of Copilot CLI that types into a running shell. A line can come in parts, so the text is also read
+    behind the part that came before it, and the stricter verdict counts."""
+    shell = copilot.shell_id(_as_dict(event.get("tool_input")), None)
+    line = copilot.joined(guard.typed_before(session, shell), typed)
+    v = _builtin_call(guard, session, tool, {"command": typed}) or Verdict()
+    if line != typed and v.decision != "deny":
+        whole = _builtin_call(guard, session, tool, {"command": line}) or Verdict()
+        v = whole if whole.decision == "deny" or v.decision == "allow" else v
+    part = copilot.unfinished(line)
+    if len(part) > MAX_TYPED:
+        v = guard.unread(v, f"this line was typed in parts and is longer than {MAX_TYPED:,} characters.")
+    answer = _claude_reply("copilot", session, f"builtin:{tool}", event, guard, v)
+    if ((answer or {}).get("hookSpecificOutput") or {}).get("permissionDecision") != "deny":   # else it is not typed
+        guard.keep_typed(session, shell, _scrub_credentials(part[:MAX_TYPED + 1]))
+    return answer
+
+
+def _copilot_shell(guard: HarnessGuard, session: str, arguments: dict[str, Any], typed: str | None, printed: Any, local: bool,
                    secret: bool) -> tuple[bool, bool]:
     """(local, secret) of what a shell of Copilot CLI printed; ``local`` and ``secret`` are those of the command in
-    ``arguments``. A command that reaches something remote and has not ended marks the session: the hook will not see the rest of
-    its output."""
-    typed = arguments.get("typed")   # only in a result of a shell that was running already
-    if isinstance(typed, str):
+    ``arguments``, unless ``typed`` went into a shell that was running already. A command that reaches something remote and has
+    not ended marks the session: the hook will not see the rest of its output."""
+    if typed is not None:
         local, secret = not typed.strip() or _builtin_local("shell", typed), _shows_secrets("shell", typed)
     local, secret = guard.shell_output(session, copilot.shell_id(arguments, printed), local, secret, starts=typed is None)
     if not local and copilot.goes_on(printed):
@@ -373,7 +395,15 @@ def _copilot_shell(guard: HarnessGuard, session: str, arguments: dict[str, Any],
 
 def _claude_call(harness: str, session: str, tool: str, event: dict[str, Any],
                  guard: HarnessGuard) -> dict[str, Any] | None:
-    return _claude_reply(harness, session, tool, event, guard, guard.call(session, tool, _as_dict(event.get("tool_input"))))
+    also, judge_as = copilot.other_names(event)
+    if len(also) >= copilot.MAX_READINGS:
+        many = (f"IntentShield: the config files name so many servers that begin alike that {_show(tool, 80)} can be a tool of "
+                f"{len(also) + 1} of them, so the call is refused.")
+        return _claude_reply(harness, session, tool, event, guard, Verdict("deny", many))
+    v = guard.call(session, tool, _as_dict(event.get("tool_input")), also, judge_as)
+    if v.arguments is not None:   # what the reply does with rewritten arguments depends on whether the tool changes something
+        tool = next((name for name in (tool, *also) if guard.mutates(name)), tool)
+    return _claude_reply(harness, session, tool, event, guard, v)
 
 
 def _noted(guard: HarnessGuard, v: Verdict) -> Verdict:
@@ -432,7 +462,8 @@ def _claude_result(harness: str, name: str, session: str, tool: str, event: dict
         return {"hookSpecificOutput": {"hookEventName": name, "additionalContext": note}}
     if source is not None:
         parts = [_builtin_result(part) for part in parts]
-    v = guard.result(session, tool, parts[0] if len(parts) == 1 else parts, source, local, secret)
+    v = guard.result(session, tool, parts[0] if len(parts) == 1 else parts, source, local, secret,
+                     copilot.other_names(event)[0])
     if not v.findings and not v.context:
         return None
     out: dict[str, Any] = {"hookSpecificOutput": {"hookEventName": name, "additionalContext": v.context}}

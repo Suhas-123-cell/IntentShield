@@ -288,6 +288,25 @@ def test_the_command_writes_the_rules_of_a_repository_so_that_they_hold_in_every
     assert command(capsys, "remove", "1", "--repository")[0] == 0 and "terraform" not in file.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("line, expected", [
+    ("find . -name rules.json -delete", "ask"), ("find $PWD -name '*.json' -delete", "ask"),
+    ("find . -name rules.json -exec rm {} +", "ask"), ("find . -name '*.pyc' -delete", "allow"),
+    ("find . -name rules.json", "allow"), ("find infra -name rules.json -delete", "allow"),
+    ("find . -type d -empty -delete", "allow"), ("find . -type d -name __pycache__ -exec rm -rf {} +", "allow"),
+    ("find . -path '*/node_modules/*' -delete", "allow"), ("find . -path './build/*' -name '*.json' -delete", "allow"),
+    ("find . -name rules.json -type l -delete", "allow"), ("find . -path './.intent*' -delete", "ask"),
+    ("find . -path '*/rules.json' -type f,l -delete", "ask"), ("find . -type d -name '.i*' -exec rm -rf {} +", "ask"),
+    ("find . -name '*.log' -o -name '*.json' -delete", "ask"), ("find $PWD -path \"$PWD/.i*\" -delete", "ask"),
+    ("find . -name '*.json' ! -name 'package*' -delete", "ask")])
+def test_a_find_that_can_delete_the_rules_of_a_repository_is_asked_about(repository, line, expected):
+    top = str(repository)
+    held = {"allow": None, "ask": "ask"}[expected]
+    assert getattr(dangerous.assess_shell(line, cwd=top), "decision", None) is None   # no such rules yet
+    (repository / ".intentshield").mkdir()
+    (repository / ".intentshield" / "rules.json").write_text('{"version": 1, "rules": []}', encoding="utf-8")
+    assert getattr(dangerous.assess_shell(line, cwd=top), "decision", None) == held
+
+
 def test_a_rule_for_a_directory_without_git_does_not_speak_of_a_commit(home, monkeypatch, capsys):
     monkeypatch.chdir(home)
     (home / "notes").mkdir()

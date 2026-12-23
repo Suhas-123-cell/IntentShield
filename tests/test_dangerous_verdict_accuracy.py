@@ -79,14 +79,17 @@ def test_reading_an_existing_key_still_asks_or_denies(command):
 # --- the agent harnesses' own credential files -------------------------------------------------------------------------
 
 @pytest.mark.parametrize("path", ["~/.codex/auth.json", "~/.gemini/oauth_creds.json", "~/.gemini/mcp-oauth-tokens.json",
-                                  "~/.claude/.credentials.json", "~/.claude.json", "/Users/x/.codex/auth.json"])
+                                  "~/.claude/.credentials.json", "~/.claude.json", "/Users/x/.codex/auth.json", "~/.copilot/config.json",
+                                  "~/.copilot/providers.json", "~/.copilot/mcp-oauth-config/a.json", "~/.copilot/mcp-config.json",
+                                  "/home/x/.copilot/providers.json", "~/.mcp-auth/mcp-remote-0.19.1/ab12_tokens.json"])
 def test_the_harnesses_credential_files_are_asked_about_when_read(path):
     hit = assess_file(path)
     assert hit is not None and hit.decision == "ask"
     assert verdict(f"cat {path}") == "ask"
 
 
-@pytest.mark.parametrize("path", ["~/.claude/settings.json", "~/.codex/config.toml", "~/.gemini/settings.json", "~/.claude/projects/x.jsonl"])
+@pytest.mark.parametrize("path", ["~/.claude/settings.json", "~/.codex/config.toml", "~/.gemini/settings.json", "~/.claude/projects/x.jsonl",
+                                  "~/.copilot/settings.json", "~/.copilot/logs/x.log", "web/providers.json", "docs/mcp-config.json"])
 def test_the_harnesses_settings_are_not_credential_reads(path):
     assert assess_file(path) is None
 

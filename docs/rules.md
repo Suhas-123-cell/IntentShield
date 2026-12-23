@@ -145,7 +145,7 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
 | A glob in the directory part that can only be the keyring or keychain directory: `cat ~/.local/share/*/x.json`, `cat ~/Library/*/x.plist` | ask | It is a read of some application's data. A last part that can name a keyring file (`~/.local/share/*/login.keyring`, `~/Library/*/*.keychain-db`, `~/.local/share/*/*`) is a deny. |
 | A key read into a command by `$(< ~/.ssh/id_rsa)`, or by a loop fed from one | deny | The key reaches the command line. |
 | A read of `.env` (also `.env.production.local` and other names with two suffixes), a `.pem` that is not a certificate, or a cloud token. `aws configure get` asks for a key, not for `region` | ask | Likely a secret. A name whose last suffix is `.example`, `.sample`, `.template` or `.dist` is a template and is allowed. A glob that can name an `.env` file (`.env*`, `.e*`, `*.env`) asks like the file; `*` and `.*` do not. |
-| A read of a harness's own credential file: `~/.codex/auth.json`, `~/.gemini/oauth_creds.json`, `~/.gemini/mcp-oauth-tokens.json`, `~/.claude.json`, `~/.claude/.credentials.json` | ask | They hold the harness's tokens. The last is covered on a report that some Claude Code installs keep it there, which the vendor pages archived here do not confirm. |
+| A read of a harness's own credential file: `~/.codex/auth.json`, `~/.gemini/oauth_creds.json`, `~/.gemini/mcp-oauth-tokens.json`, `~/.claude.json`, `~/.copilot/config.json`, `providers.json` and `mcp-oauth-config/` beside it, `~/.mcp-auth/`, `~/.claude/.credentials.json` | ask | They hold the harness's tokens or your model keys. The last is covered on a report that some Claude Code installs keep it there, which the vendor pages archived here do not confirm. |
 | `~/.kube`, `~/.docker`, `~/.config/gh` and `~/.config/gcloud` as a directory or by a glob | ask | They hold cluster, registry and token files. |
 | `~/.config/git/credentials` (git's credential file in the XDG directory), read like `~/.git-credentials` | ask | It holds tokens in plain text. |
 | The token file of another tool: `~/.cache/huggingface/token`, `~/.openai/auth.json`, `~/.anthropic/api_key`, `~/.databrickscfg`, `~/.fly/config.yml`, `~/.composer/auth.json`, `~/.gradle/gradle.properties`, GitHub Copilot's `hosts.json` | ask | They hold tokens in plain text. Also those of Stripe, Vercel, Railway, Netlify, Wrangler and cloudflared. |
@@ -321,7 +321,7 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
     the line is read (`ln -s ~ h && cat h/x` is covered by the ask on the `ln`).
 - The home directory is `~`, `~name`, `$HOME`, `/Users/<name>`, `/home/<name>`, `/root` and `/var/root`, and the
   home of the running user wherever it lies: the `HOME` and `USERPROFILE` of the hook, the home of the user it runs as, the same of
-  an `env` the event carries, and the folder that holds `.claude`, `.codex`, `.gemini` or `.cursor` when the transcript lies in one
+  an `env` the event carries, and the folder that holds `.claude`, `.codex`, `.gemini`, `.cursor` or `.copilot` when the transcript lies in one
   (`/mnt/c/Users/x`, `/workspace`). Their parent (`/data/home`) is protected like `/Users`; `/`, `/tmp` and system directories are never
   taken for a home.
 - A glob made of glob characters alone at the root or home (`/[a-z]*`, `/?`) is read as everything in it, and
@@ -721,6 +721,8 @@ intentshield rule remove 2
   the top of the repository. Commit it, and it holds for everyone who works there with the hooks installed.
   - It is found from the directory of the call and from the one the session was started in, in any directory above them too.
   - Paths in it start at the top of the repository (`infra/**`) and cannot leave it.
+  - The hook asks before the agent changes or removes the file by its name, or with a `find` that can match it. It does not see
+    every other way: `git stash -u` and `git restore` can take a change of yours that is not committed, and a program can delete it.
   - It needs no trust: a rule can hold a call and cannot let one through. A refusal names the number of the rule and not its text or
     its `--reason`, so a hostile repository cannot speak to the agent by them; `intentshield rule list --repository` prints both.
 - The transparent proxy and the gateway do not read them; the gateway has [its own policy](gateway.md).

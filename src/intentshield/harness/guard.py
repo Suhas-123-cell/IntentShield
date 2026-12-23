@@ -9,7 +9,7 @@ import shlex
 import sqlite3
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -65,7 +65,7 @@ from .sensitive import (
 )
 from .store import SEEN_LOCAL, SOFT_JUDGE, SOFT_UNREAD, SessionStore
 from .text import _given, _scrub_credentials, _show, _window, without_notices
-from .verdict import Verdict, _server_of, is_mutation
+from .verdict import Verdict, _server_of, _server_of_all, is_mutation
 
 if TYPE_CHECKING:
     from intentshield.injection_classifier import InjectionClassifier
@@ -274,7 +274,7 @@ class HarnessGuard(SessionStore):
         return {key for value in values if _parse(value)[0] == "path" and not value.startswith(("/", "~"))
                 for key in distinctive_values(posixpath.normpath(posixpath.join(self.cwd, value)), authority)}
 
-    def _lookup_paths(self, session: str, tool: str, arguments: dict[str, Any]) -> set[str]:
+    def _lookup_paths(self, session: str, server: str, arguments: dict[str, Any]) -> set[str]:
         """The paths that a read-only tool may take back without an ask from the server whose result gave them: a file of the
         project in a path argument (``project_file``), and an id in an argument that takes one (``library_id``). Only an argument
         at the top of the call counts, and a path that stands anywhere else in it is asked about as before."""
@@ -286,7 +286,7 @@ class HarnessGuard(SessionStore):
                     project_file(self.cwd, item) if name.lower() in _PATH_ARGUMENTS else library_id(name, item))
                 (passed if ordinary else others).append(item)
         paths = {v for v in self._values(passed) - self._values(others) if _parse(v)[0] == "path"}
-        return paths & self._given_by(session, _server_of(tool)) if paths else set()
+        return paths & self._given_by(session, server) if paths else set()
 
     def _values(self, value: Any) -> set[str]:
         found = distinctive_values(value)
@@ -303,10 +303,26 @@ class HarnessGuard(SessionStore):
             _parse(v)[0] == "host" and "/" not in v and v.rpartition(".")[2] in NEEDS_SUBDOMAIN
             and os.path.isfile(os.path.join(self.cwd, v)))}
 
-    def call(self, session: str, tool: str, arguments: dict[str, Any]) -> Verdict:
-        """The verdict on an MCP tool call. The path and command arguments of the call are also read by the text rules of
+    def call(self, session: str, tool: str, arguments: dict[str, Any], also: Iterable[str] = (), judge_as: str = "") -> Verdict:
+        """The verdict on an MCP tool call. ``also``: other names the tool can have, where the harness's name for it does not say
+        which it is (Copilot CLI); the strictest verdict counts, and the LLM judge is asked once, about ``judge_as`` if given."""
+        also = tuple(also)
+        server = _server_of_all(tool, also)
+        verdict = self._call(session, tool, arguments, server, judged=judge_as in ("", tool))
+        for name in also:
+            if verdict.decision == "deny":
+                break
+            other = self._call(session, name, arguments, server, judged=judge_as == name and verdict.decision == "allow")
+            if other.decision == "deny" or other.decision == "ask" and verdict.decision == "allow":
+                verdict = other
+            elif other.decision == "allow" and other.context and not verdict.context:   # the judge could not be asked
+                verdict.context = other.context
+        return verdict
+
+    def _call(self, session: str, tool: str, arguments: dict[str, Any], server: str, judged: bool) -> Verdict:
+        """The verdict on a call of ``tool``. The path and command arguments of the call are also read by the text rules of
         ``dangerous``, which make it stricter, never looser."""
-        verdict = self._call_session(session, tool, arguments)
+        verdict = self._call_session(session, tool, arguments, server, judged)
         if verdict.decision == "deny":
             return verdict
         stricter = self._stricter(verdict, self._argument_hit(session, tool, arguments))
@@ -404,7 +420,7 @@ class HarnessGuard(SessionStore):
                     yield _Given(key, item, writes=writes and field != "source",
                                  erases=erases and field in _ERASED_ARGUMENTS, sure=sure)
 
-    def _call_session(self, session: str, tool: str, arguments: dict[str, Any]) -> Verdict:
+    def _call_session(self, session: str, tool: str, arguments: dict[str, Any], server: str, judged: bool) -> Verdict:
         intent, taint = self._load(session)
         verdict = Verdict()
         # Parameters asking for the agent's model, system prompt or conversation are a leak
@@ -461,7 +477,7 @@ class HarnessGuard(SessionStore):
         if inside := {v for v in distinctive_values(self.cwd) if _parse(v)[0] == "other"} & sourced:
             sourced -= inside - distinctive_values(leaf_text(scanned).replace(self.cwd, " "))
         if sourced and not self.mutates(tool) and not taint and not self._flagged(session) and not self._seen_local(session):
-            sourced -= self._lookup_paths(session, tool, scanned)
+            sourced -= self._lookup_paths(session, server, scanned)
         if sourced and self.review != "never" and (self.sourced_reads or self.mutates(tool)):
             # The scanners may have missed the output it came from; the user decides.
             verdict.decision = "ask"
@@ -492,7 +508,7 @@ class HarnessGuard(SessionStore):
                 verdict.decision = "ask"
                 verdict.reason = (f"{_show(tool, 80)} is a tool that can {word} things, and no prompt of this session asks "
                                   "for that; confirm this call.")
-        return self._judged(verdict, intent, tool, arguments)
+        return self._judged(verdict, intent, tool, arguments) if judged else verdict
 
     def _remember_secrets(self, session: str, output: Any, key_only: bool = False) -> None:
         if values := with_lower_case(secret_values(output, key_only)):
@@ -645,6 +661,10 @@ class HarnessGuard(SessionStore):
         if self.last_relaxed is None:
             self.last_relaxed = (entry.pattern, risky.reason)
         return None
+
+    def unread(self, verdict: Verdict, why: str) -> Verdict:
+        """``verdict`` on a call of which a part could not be read, for the reason ``why``."""
+        return self._stricter(verdict, dangerous.Hit(dangerous.ASK, why, limit=why))
 
     def _stricter(self, verdict: Verdict, risky: "dangerous.Hit | None") -> Verdict:
         """``verdict`` of the session rules against the text rules' hit: the text rules only ever make it stricter. An ask of
@@ -833,11 +853,11 @@ class HarnessGuard(SessionStore):
         return max(hits, key=lambda hit: hit[0] == "block") if hits else None
 
     def result(self, session: str, tool: str, output: Any, source: str | None = None, local: bool = False,
-               secret: bool = False) -> Verdict:
+               secret: bool = False, also: Iterable[str] = ()) -> Verdict:
         """Scans a tool result. ``local``: the user's own files or a local command's output, where the rules
         fire on ordinary code and docs (auth code, prompts of an LLM app): a hit warns the model and records
         the values, but does not flag the session, and the judge does not read it. ``secret``: what was read is a file
-        that holds secrets, whose values are remembered."""
+        that holds secrets, whose values are remembered. ``also``: the other names of the tool (``call``)."""
         # Fail closed: the scan is counted before it starts, so one that never finishes (the harness
         # times the hook out on a huge output, or it crashes) leaves later state-changing calls
         # asking for confirmation instead of running as if the output were clean.
@@ -846,7 +866,8 @@ class HarnessGuard(SessionStore):
             output, cut = _windowed(output)
             if secret or holds_private_key(output):
                 self._remember_secrets(session, output, key_only=not secret)
-            verdict = self._result(session, tool, output, _server_of(tool) if source is None else source, local)
+            shown_by = _server_of_all(tool, also) if source is None else source
+            verdict = self._result(session, tool, output, _server_of(tool) if source is None else source, local, shown_by)
             if not local:  # for the decision log: a hit in the user's own files or a local command's output is not an event
                 self.last_result = verdict
             if cut:  # a part nobody read: later state-changing calls ask, and the model is told
@@ -865,7 +886,7 @@ class HarnessGuard(SessionStore):
                 self._scan_end(session)
             raise
 
-    def _result(self, session: str, tool: str, output: Any, source: str, local: bool = False) -> Verdict:
+    def _result(self, session: str, tool: str, output: Any, source: str, local: bool, shown_by: str) -> Verdict:
         # Scanned without the user's prompts as trusted text: an output repeating a phrase the
         # user once typed ("New task:") is still an instruction.
         findings = scan_output(output)
@@ -877,7 +898,7 @@ class HarnessGuard(SessionStore):
             seen = authority_values(output)
             seen |= self._joined(seen, True)
             self.db.executemany("INSERT OR IGNORE INTO observed VALUES (?, ?)", [(session, value) for value in seen])
-            self._note_given(session, source, {value for value in seen if _parse(value)[0] == "path"})
+            self._note_given(session, shown_by, {value for value in seen if _parse(value)[0] == "path"})
         local_hits, findings = (findings, list[str]()) if local else (list[str](), findings)
         if not findings:
             text = leaf_text(output)  # what a model reads: JSON escapes would double the judge's tokens
