@@ -9,7 +9,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from intentshield import credentials
-from intentshield.install import server_stem
+from intentshield.install import remote, server_stem
 from intentshield.shell.lexical import _SHELLS as SHELLS
 
 from .model import _BRIDGES, _LOOPBACK, Finding, Server, _clip
@@ -34,7 +34,10 @@ def upstream_config(server: Server) -> dict[str, Any] | None:
     if command and Path(str(command)).stem == "intentshield-mcp" and "--config" in args:
         try:
             upstream = json.loads(Path(args[args.index("--config") + 1]).read_text(encoding="utf-8"))["upstreams"][0]
-            command, args = upstream["command"], upstream.get("args", [])
+            if own := remote.client_entry(entry, upstream):   # wrapped with --http
+                entry, command, args = own, "", []
+            else:
+                command, args = upstream["command"], upstream.get("args", [])
         except (OSError, ValueError, KeyError, IndexError, TypeError):
             return None
     config: dict[str, Any] = {"server_id": server_stem(server.name), "timeout_seconds": 20, "read_timeout_seconds": 20}

@@ -1,4 +1,5 @@
-"""``wrap`` and ``unwrap``: put the transparent proxy in front of the stdio servers of a client's MCP file, and take it away."""
+"""``wrap`` and ``unwrap``: put the transparent proxy in front of the servers of a client's MCP file, and take it away. HTTP
+servers are taken only with ``--http`` (see ``remote``)."""
 from __future__ import annotations
 
 import hashlib
@@ -12,7 +13,7 @@ from typing import Any
 
 # ``records._write``, ``records._json_text`` and ``hooks.executable`` are called through their modules, not imported by name, so a
 # name patched on the ``intentshield.install`` package (see its ``__init__``) is the one used here.
-from . import hooks, records
+from . import hooks, records, remote
 from .hooks import _PROXY, _refuse_ephemeral
 from .records import (
     _SEEN,
@@ -53,7 +54,7 @@ def server_stem(name: str, config: Path | None = None) -> str:
 
 
 def proxy_config(name: str, server: dict[str, Any], out_dir: Path, scope: str = "", stem: str | None = None) -> dict[str, Any]:
-    """A transparent-proxy config for one stdio server of an ``mcpServers`` file. Literal ``env``
+    """A transparent-proxy config for one server of an ``mcpServers`` file. Literal ``env``
     values stay in the harness's file (it sets them on the proxy process), and the proxy forwards
     them by name, so no secret is copied. The threat memory is the file the hooks use too
     (``~/.intentshield/threats.db`` with the default ``out_dir``), so what one layer learns the other knows."""
@@ -62,10 +63,13 @@ def proxy_config(name: str, server: dict[str, Any], out_dir: Path, scope: str = 
     if (before := out_dir / f"{server_id}.db").exists():
         database = before  # 0.4.3 named the database by the server id: a wrapped server keeps the audit log it already has
     env = server.get("env") or {}
-    upstream: dict[str, Any] = {"server_id": server_id, "transport": "stdio", "command": server["command"]}
-    if "args" in server:  # kept exactly (even empty) so unwrap restores the entry as it was
+    if is_remote(server):
+        upstream: dict[str, Any] = {"server_id": server_id, **remote.upstream(server)}
+    else:
+        upstream = {"server_id": server_id, "transport": "stdio", "command": server["command"]}
+    if "args" in server and not is_remote(server):  # kept exactly (even empty) so unwrap restores the entry as it was
         upstream["args"] = list(server.get("args") or [])
-    if env:
+    if env and not is_remote(server):
         # An empty value is not forwarded: the proxy refuses to start on an empty referenced variable.
         forwarded = {key: key for key, value in env.items() if str(value).strip()}
         if forwarded:
@@ -78,6 +82,7 @@ def proxy_config(name: str, server: dict[str, Any], out_dir: Path, scope: str = 
 
 
 _INTERPOLATION = re.compile(r"\$\{|\$[A-Za-z_]|%[A-Za-z_]\w*%")
+_URL_INTERPOLATION = re.compile(r"\$\{|\$[A-Za-z_]|%(?![A-Fa-f]\d|[A-Fa-f]{2}%)[A-Za-z_]\w*%")   # not ``%C3%A9``
 
 
 def _interpolated(server: dict[str, Any]) -> str:
@@ -126,8 +131,8 @@ def _label(name: str, scope: str) -> str:
 
 def is_remote(server: Any) -> bool:
     """The entry names an HTTP or SSE server by url (``url``, Gemini CLI's ``httpUrl`` or Windsurf's ``serverUrl``). The client
-    connects to it itself, so there is no process for the proxy to stand in front of."""
-    return isinstance(server, dict) and any(server.get(key) for key in ("url", "httpUrl", "serverUrl"))
+    connects to it itself; ``wrap --http`` makes it start the proxy, which connects in its place."""
+    return isinstance(server, dict) and bool(remote.url_key(server))
 
 
 def no_server_reason(server: Any) -> str:
@@ -194,9 +199,33 @@ class Wrapped(list[str]):
     skipped = False
 
 
+_BY_HAND = ("wrap does not rewrite an HTTP server of a TOML file. Write the entry by hand: command = \"intentshield-mcp\", "
+            f"args = [\"--transparent\", \"--config\", FILE] (see {GATEWAY_DOC})")
+
+
+def _remote_reason(path: Path, server: dict[str, Any], http: bool) -> tuple[str, bool]:
+    """(why ``wrap`` leaves this HTTP server alone or "", whether that is something to fix)."""
+    if not http:
+        if why := remote.obstacle(server):
+            return f"not a stdio server, and {why} (guard it with the gateway, see {GATEWAY_DOC})", False
+        if _is_toml(path):
+            return f"not a stdio server, and {_BY_HAND}", False
+        return ("not a stdio server. `intentshield wrap --http` puts the proxy in front of it too, unless you log in to it "
+                f"through the client ({GATEWAY_DOC})"), False
+    if why := remote.obstacle(server):
+        return f"{why} (guard it with the gateway, see {GATEWAY_DOC})", True
+    if _is_toml(path):
+        return _BY_HAND, True
+    if _URL_INTERPOLATION.search(server[remote.url_key(server)]):
+        return ("its url uses ${...}, $VAR or %VAR% interpolation, which the client expands only for its own connection; "
+                "replace it with the value and wrap again"), True
+    return "", False
+
+
 def _plan_wrap(path: Path, groups: list[tuple[str, dict[str, Any]]], servers: list[str] | None, proxy: str,
-               out_dir: Path) -> tuple[list[tuple[dict[str, Any], str, str, dict[str, Any], Path, dict[str, Any]]], bool]:
-    """Each stdio server to wrap, with the config the proxy gets for it; one it cannot take is said and skipped. True when
+               out_dir: Path, http: bool = False,
+               ) -> tuple[list[tuple[dict[str, Any], str, str, dict[str, Any], Path, dict[str, Any]]], bool]:
+    """Each server to wrap, with the config the proxy gets for it; one it cannot take is said and skipped. True when
     one was skipped for a reason the user can fix."""
     from intentshield.mcp_proxy import MCPProxyConfig  # the proxy must accept each config before the client file changes
     plan: list[tuple[dict[str, Any], str, str, dict[str, Any], Path, dict[str, Any]]] = []
@@ -210,13 +239,14 @@ def _plan_wrap(path: Path, groups: list[tuple[str, dict[str, Any]]], servers: li
                 skipped = True
                 continue
             if is_remote(server):
-                # HTTP servers are not launched by the client, so there is no process to stand in front of.
-                print(f"skipped {_label(name, scope)}: not a stdio server (guard HTTP servers with the gateway, "
-                      f"see {GATEWAY_DOC})")
+                reason, to_fix = _remote_reason(path, server, http)
+                if reason:
+                    print(f"skipped {_label(name, scope)}: {reason}")
+                    skipped = skipped or to_fix
+                    continue
+            elif _is_wrapped(server):
                 continue
-            if _is_wrapped(server):
-                continue
-            if interpolated := _interpolated(server):
+            elif interpolated := _interpolated(server):
                 # The client expands ${VAR} and ${workspaceFolder} only in the entry it launches, which after
                 # wrapping is the proxy: the server would get the text as written.
                 print(f"skipped {_label(name, scope)}: its command line ({interpolated}) uses ${{...}}, "
@@ -225,7 +255,7 @@ def _plan_wrap(path: Path, groups: list[tuple[str, dict[str, Any]]], servers: li
                       "machine) or move it to 'env', which is kept, and wrap again")
                 skipped = True
                 continue
-            if problem := _entry_problem(server):
+            elif problem := _entry_problem(server):
                 print(f"skipped {_label(name, scope)}: {problem}")
                 skipped = True
                 continue
@@ -256,7 +286,7 @@ def _plan_wrap(path: Path, groups: list[tuple[str, dict[str, Any]]], servers: li
 
 
 def _say_wrapped(path: Path, wrapped: Wrapped, groups: list[tuple[str, dict[str, Any]]], skipped: bool,
-                 dry_run: bool) -> None:
+                 dry_run: bool, over_http: list[str]) -> None:
     """What a wrap did, and the next step."""
     if wrapped:
         print(f"{'would wrap' if dry_run else 'wrapped'} {len(wrapped)} server(s) in {path}: {', '.join(wrapped)}")
@@ -274,9 +304,14 @@ def _say_wrapped(path: Path, wrapped: Wrapped, groups: list[tuple[str, dict[str,
             else:   # doctor reads only the usual client files, so it would not list this one
                 check = (f"`intentshield scan {shlex.quote(str(path))}` to start each wrapped server through the proxy and "
                          "check its tools (`intentshield doctor` reads only the usual client files, not this one).")
-            print("note: a wrapped server sees only the variables in its env entry plus basics such as PATH and HOME, not your "
-                  "shell's environment. Name each variable it needs in that env entry "
-                  "(https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/troubleshooting.md).")
+            if over_http:
+                print(f"note: {', '.join(over_http)}: the proxy connects with the headers of the entry only. If you log in to "
+                      "one through the client (OAuth), it answers with an error now: run `intentshield unwrap` with "
+                      "`--server NAME`.")
+            if len(over_http) < len(wrapped):
+                print("note: a wrapped server sees only the variables in its env entry plus basics such as PATH and HOME, not "
+                      "your shell's environment. Name each variable it needs in that env entry "
+                      "(https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/troubleshooting.md).")
             print(f"Next: restart the MCP client that reads {path}{closing_note}, then run {check}")
     elif any(isinstance(s, dict) and _is_wrapped(s) for _, entries in groups for s in entries.values()):
         print(f"already wrapped: {path}")
@@ -285,9 +320,10 @@ def _say_wrapped(path: Path, wrapped: Wrapped, groups: list[tuple[str, dict[str,
 
 
 def wrap(path: Path, servers: list[str] | None = None, out_dir: Path | None = None, proxy: str | None = None,
-         dry_run: bool = False, allow_ephemeral: bool = False) -> Wrapped:
+         dry_run: bool = False, allow_ephemeral: bool = False, http: bool = False) -> Wrapped:
     """Put the transparent proxy in front of each stdio server in an ``mcpServers`` file, the project-scoped
-    ones of ``~/.claude.json`` included. Every entry is checked first and one the proxy cannot take is skipped with its reason;
+    ones of ``~/.claude.json`` included, and with ``http`` in front of the HTTP servers too. Every
+    entry is checked first and one the proxy cannot take is skipped with its reason;
     the proxy configs are written only then, and removed again when the client file cannot be written."""
     out_dir = (out_dir or Path.home() / ".intentshield" / "proxies").expanduser()
     _require_file(path)
@@ -301,20 +337,27 @@ def wrap(path: Path, servers: list[str] | None = None, out_dir: Path | None = No
             raise ValueError(f"no such server in {path}: {', '.join(missing)}")
     proxy = proxy or hooks.executable(_PROXY)
     _refuse_ephemeral(proxy, "proxy command", dry_run, allow_ephemeral)
-    plan, skipped = _plan_wrap(path, groups, servers, proxy, out_dir)
+    plan, skipped = _plan_wrap(path, groups, servers, proxy, out_dir, http)
     wrapped = Wrapped()
     wrapped.skipped = skipped
     before: dict[str, dict[str, Any]] = {}
     edits: dict[str, tuple[str, list[str] | None]] = {}
     created: list[Path] = []
+    over_http: list[str] = []
     try:
         for entries, name, scope, server, config_path, generated in plan:
             if not dry_run and not config_path.exists():
                 created.append(config_path)
             records._write(config_path, json.dumps(generated, indent=2) + "\n", dry_run)
-            before[json.dumps([scope, name])] = {"command": server["command"],
-                                                 **({"args": server["args"]} if "args" in server else {})}
-            entries[name] = {**server, "command": proxy, "args": ["--transparent", "--config", str(config_path)]}
+            command_line = ["--transparent", "--config", str(config_path)]
+            if is_remote(server):
+                before[json.dumps([scope, name])] = remote.record(server)
+                entries[name] = remote.wrapped(server, proxy, command_line)
+                over_http.append(_label(name, scope))
+            else:
+                before[json.dumps([scope, name])] = {"command": server["command"],
+                                                     **({"args": server["args"]} if "args" in server else {})}
+                entries[name] = {**server, "command": proxy, "args": command_line}
             edits[name] = (proxy, entries[name]["args"])
             wrapped.append(_label(name, scope))
         if wrapped:
@@ -328,13 +371,13 @@ def wrap(path: Path, servers: list[str] | None = None, out_dir: Path | None = No
             config_path.unlink(missing_ok=True)
             _SEEN.pop(config_path.resolve(), None)
         raise
-    _say_wrapped(path, wrapped, groups, skipped, dry_run)
+    _say_wrapped(path, wrapped, groups, skipped, dry_run, over_http)
     return wrapped
 
 
 def _backed_up_server(path: Path, scope: str, name: str) -> dict[str, Any] | None:
     """The command and args the server had in the copy of the file taken before the first wrap, when that copy has
-    it (it is the only record left once the proxy's generated config is gone)."""
+    it (it is the only record left once the proxy's generated config is gone). For an HTTP server: ``remote.record``."""
     try:
         saved = json.loads(_backup_path(path, None).read_text(encoding="utf-8"))
         entry = (saved.get("servers") or {}).get(json.dumps([scope, name]))
@@ -342,9 +385,43 @@ def _backed_up_server(path: Path, scope: str, name: str) -> dict[str, Any] | Non
             entry = dict(_server_groups(_client_data(saved["text"], path)))[scope][name]
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
+    if isinstance(entry, dict) and isinstance(entry.get("remote"), dict):
+        return {"remote": entry["remote"]}
+    if isinstance(entry, dict) and is_remote(entry) and not remote.obstacle(entry):
+        return remote.record(entry)
     if not isinstance(entry, dict) or not entry.get("command") or _is_wrapped(entry):
         return None
     return {"command": entry["command"], **({"args": entry["args"]} if "args" in entry else {})}
+
+
+def _remote_records(path: Path, scope: str, name: str) -> list[dict[str, Any]]:
+    """What was recorded of the HTTP servers of this file, that of ``name`` first."""
+    try:
+        kept = json.loads(_backup_path(path, None).read_text(encoding="utf-8")).get("servers") or {}
+        found = [entry["remote"] for entry in kept.values() if isinstance(entry.get("remote"), dict)]
+    except (OSError, ValueError, AttributeError):
+        found = []
+    own = _backed_up_server(path, scope, name) or {}
+    return [own["remote"], *found] if "remote" in own else found
+
+
+def _original(server: dict[str, Any], upstream: dict[str, Any], path: Path, scope: str, name: str) -> dict[str, Any]:
+    """A wrapped entry as it was. ``upstream``: the proxy's settings for the server, or the record of the entry when those are
+    gone."""
+    if "remote" in upstream:
+        return remote.restored(server, upstream["remote"])
+    if upstream.get("transport") == "streamable_http":
+        return remote.restored(server, remote.recorded(upstream, _remote_records(path, scope, name)))
+    original = {}
+    for key, value in server.items():   # the entry's own key order is kept: only command and args are swapped back in place
+        if key == "command":
+            original["command"] = upstream["command"]
+        elif key == "args":
+            if "args" in upstream:
+                original["args"] = list(upstream["args"])
+        else:
+            original[key] = value
+    return original
 
 
 def unwrap(path: Path, servers: list[str] | None = None, dry_run: bool = False) -> list[str]:
@@ -388,22 +465,13 @@ def unwrap(path: Path, servers: list[str] | None = None, dry_run: bool = False) 
                 missing.append(f"{_label(name, scope)} (its proxy config {config} is missing or unreadable, and "
                                f"{_backup_path(path, None)} holds no copy of the entry)")
                 continue
-            # The entry's own key order is kept: only command and args are swapped back in place.
-            original = {}
-            for key, value in server.items():
-                if key == "command":
-                    original["command"] = upstream["command"]
-                elif key == "args":
-                    if "args" in upstream:
-                        original["args"] = list(upstream["args"])
-                else:
-                    original[key] = value
+            original = _original(server, upstream, path, scope, name)
             residue.append(config)
             if generated.get("database_path"):
                 residue.append(Path(generated["database_path"]))
                 residue.append(Path(generated["database_path"]).with_suffix(".pins.json"))
             entries[name] = original
-            edits[name] = (original["command"], list(original["args"]) if "args" in original else None)
+            edits[name] = (original.get("command", ""), list(original["args"]) if "args" in original else None)
             restored.append(_label(name, scope))
     if restored:
         if _is_toml(path):

@@ -87,3 +87,9 @@ def test_an_http_server_that_answers_with_an_error_is_named_by_its_address():
         server.shutdown()
     message = caught.value.message
     assert f"http://127.0.0.1:{server.server_port}/mcp" in message and "curl -i" in message
+
+
+def test_a_key_in_the_path_of_an_address_is_not_in_the_line():
+    config = MCPUpstreamConfig(server_id="s", transport="streamable_http", url="https://example.test/api/k3y-of-the-user/mcp")
+    text = _connection_failure(RuntimeError("no answer"), config)
+    assert "k3y" not in text and "https://example.test/api/.../mcp" in text

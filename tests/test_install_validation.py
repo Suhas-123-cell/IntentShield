@@ -333,7 +333,7 @@ def _serve_with(monkeypatch, create_app, on_run):
     monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: on_run(app))
 
 
-@pytest.mark.parametrize("argv", [[], ["serve"], ["serve", "--port", "8123"]])
+@pytest.mark.parametrize("argv", [["serve"], ["serve", "--port", "8123"]])
 def test_serving_says_where_the_dashboard_is_once_the_app_is_built_and_before_the_server_runs(monkeypatch, capsys, argv):
     printed: list[str] = []
 

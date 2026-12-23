@@ -530,13 +530,16 @@ def _check_gemini_ask(report: Report, subject: str, version: tuple[int, ...] | N
                                      "(gemini -p) waits for an answer that never comes (yolo, measured on 0.38.0 to 0.66.0)")
 
 
-def _upstream_command(config: str) -> str:
-    """The command of the server a proxy config runs, or "" when the config cannot be read or names none."""
+def _upstream_of(config: str) -> tuple[str, bool]:
+    """(the command of the server a proxy config runs or "", whether it is an HTTP server). ("", False) when the config cannot be
+    read or names none."""
     try:
         upstream = json.loads(Path(config).read_text(encoding="utf-8"))["upstreams"][0]
-        return str(upstream.get("command") or "") if upstream.get("transport", "stdio") == "stdio" else ""
+        if upstream.get("transport", "stdio") == "stdio":
+            return str(upstream.get("command") or ""), False
+        return "", bool(upstream.get("url"))
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
-        return ""
+        return "", False
 
 
 def _check_servers(report: Report, path: Path, connect: list[tuple[Path, str, dict[str, Any]]] | None = None,
@@ -554,7 +557,7 @@ def _check_servers(report: Report, path: Path, connect: list[tuple[Path, str, di
     bare = []
     blocked = []  # (label, why): not behind the proxy, and `wrap` would skip them again
     broken = []  # (label, why): entries that no client can start
-    remote = []  # HTTP and SSE servers, which `wrap` does not take
+    remote = []  # HTTP and SSE servers, which `wrap` takes only with --http
     wrapped = 0
     found_ok: list[str] = []
     for scope, entries in groups:
@@ -577,8 +580,11 @@ def _check_servers(report: Report, path: Path, connect: list[tuple[Path, str, di
                            f"no copy of the original entry is kept, so edit {path} by hand (put the server's own "
                            "command and args back) or delete the entry")
                     report.line("FAIL", f"{path}", f"{label} runs the proxy with a missing config {config!r}; {how}")
-                elif command := _upstream_command(config):
-                    if os.path.isabs(command):
+                elif any(launched := _upstream_of(config)):
+                    command, over_http = launched
+                    if over_http:
+                        found = True
+                    elif os.path.isabs(command):
                         found = os.path.isfile(command) and os.access(command, os.X_OK)
                     else:
                         found = shutil.which(command) is not None
@@ -597,7 +603,7 @@ def _check_servers(report: Report, path: Path, connect: list[tuple[Path, str, di
     if found_ok:
         report.line("ok", str(path),
                     f"{len(found_ok)} server(s) behind the proxy ({', '.join(sorted(found_ok))}): the proxy config "
-                                     "exists and the server's command was found"
+                                     "exists and the server's command, if it has one, was found"
                                      + ("" if connect is not None else ". This does not start the proxy; "
                                         f"`intentshield doctor {'--connect-project' if project else '--connect'}` does"))
     if bare:
@@ -616,10 +622,10 @@ def _check_servers(report: Report, path: Path, connect: list[tuple[Path, str, di
     if remote:
         report.remote += len(remote)
         names = ", ".join(sorted(remote))
-        report.line("--", str(path), f"{len(remote)} HTTP or SSE server(s) ({names}) are not behind the proxy, which starts "
-                                     "only stdio servers, and `intentshield wrap` does not take them; nothing checks their "
-                                     "tool descriptions. To guard one, put the gateway in front of it: "
-                                     f"{install.records.GATEWAY_DOC}")
+        report.line("--", str(path), f"{len(remote)} HTTP or SSE server(s) ({names}) are not behind the proxy, so nothing "
+                                     f"checks their tool descriptions. `intentshield wrap --http {shlex.quote(str(path))}` puts "
+                                     "it in front of those that need no login through the client (OAuth) and do not speak SSE; "
+                                     f"for the others there is the gateway: {install.records.GATEWAY_DOC}")
     return wrapped
 
 

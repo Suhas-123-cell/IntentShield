@@ -246,6 +246,9 @@ def _leaves(exc: BaseException) -> list[BaseException]:
     return [leaf for part in inner for leaf in _leaves(part)]
 
 
+_LONG_PART = re.compile(r"(?<=/)(?=[^/]{0,400}\d)[\w.~%-]{12,400}(?=/|$)")   # of an address: some servers have the key there
+
+
 def _connection_failure(exc: BaseException, config: MCPUpstreamConfig) -> str:
     """Why a server could not be reached, in a few plain words: the command is not on the PATH, it is not executable, it ended
     before it answered, it did not answer in time, or the class and first line of the error."""
@@ -268,6 +271,7 @@ def _connection_failure(exc: BaseException, config: MCPUpstreamConfig) -> str:
     if config.transport != "stdio" and config.url:
         where = re.sub(r"^(\w+://)[^/@]*@", r"\1",
                        config.url).split("?")[0].split("#")[0]  # no user name, password or token in the line
+        where = _LONG_PART.sub("...", where)
         return (f"{name}: {text}" if text else name) + (f" (the server at {where}; the client library does not report the HTTP "
                                                         f"status, `curl -i {where}` shows it)")
     return f"{name}: {text}" if text else name

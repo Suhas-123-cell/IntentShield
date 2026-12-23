@@ -67,7 +67,7 @@ def add_subcommands(sub: Any) -> None:
                            help="the judge also reads each tool result the rules pass (catches plain-language "
                                 "injections; one request per result, about 1 s locally, 4 s on Gemini)")
     for verb in ("wrap", "unwrap"):
-        p = sub.add_parser(verb, help=f"{verb} stdio MCP servers of a client's MCP file "
+        p = sub.add_parser(verb, help=f"{verb} the MCP servers of a client's MCP file "
                                       f"{'in' if verb == 'wrap' else 'from'} the transparent proxy")
         p.add_argument("config", type=Path,
                        help="e.g. .mcp.json or ~/.claude.json (Claude Code), .cursor/mcp.json, ~/.gemini/settings.json, "
@@ -76,6 +76,9 @@ def add_subcommands(sub: Any) -> None:
                        help="only this server (repeatable)")
         p.add_argument("--dry-run", action="store_true", help="print the files instead of writing them")
         if verb == "wrap":
+            p.add_argument("--http", action="store_true",
+                           help="also the servers reached by url (Streamable HTTP, not SSE). The proxy sends the headers in the "
+                                "entry; a server you log in to through the client (OAuth) does not work behind it")
             p.add_argument("--out-dir", type=Path, default=None,
                            help="where generated proxy configs and databases go (default ~/.intentshield/proxies)")
             p.add_argument("--allow-ephemeral", action="store_true",
@@ -112,7 +115,8 @@ def run(args: argparse.Namespace) -> int:
         elif args.command == "uninstall":
             uninstall(args.harness, args.scope, dry_run=args.dry_run)
         elif args.command == "wrap":
-            done = wrap(args.config, args.servers, args.out_dir, dry_run=args.dry_run, allow_ephemeral=args.allow_ephemeral)
+            done = wrap(args.config, args.servers, args.out_dir, dry_run=args.dry_run, allow_ephemeral=args.allow_ephemeral,
+                        http=getattr(args, "http", False))
             if done.skipped:  # a script that expects every server wrapped must not read this as a success
                 sys.stdout.flush()  # the lines above are on stdout: they come first when both go to one file
                 print("intentshield wrap: at least one server was skipped (see above), so it is not behind the proxy",
