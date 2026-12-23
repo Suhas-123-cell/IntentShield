@@ -2,7 +2,7 @@ name: mutation
 
 # mutants: breaks the security code on purpose, one place at a time, and fails when no test notices.
 # bash: runs a few thousand generated command lines around a harmless marker in a real bash, in a container with no network, and
-# fails when bash ran the marker in a line that the guard allows.
+# fails when bash ran the marker in a line that the guard allows, or when a variable holds something else than the guard says.
 # Weekly and by hand, and on a pull request or a push to main that changes the code, the tests or one of the two scripts.
 on:
   schedule:

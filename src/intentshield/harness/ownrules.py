@@ -316,7 +316,7 @@ def repository_files(*directories: str) -> list[Path]:
     """The rules files of the repositories that hold one of the directories: each ``.intentshield/rules.json`` in one of them or
     above it. The one in the user's home is not a repository's."""
     found: list[Path] = []
-    for directory in dict.fromkeys(d for d in directories if d.startswith("/") and len(d) <= MAX_DIRECTORY):
+    for directory in dict.fromkeys(d for d in map(winpaths.posix, directories) if d.startswith("/") and len(d) <= MAX_DIRECTORY):
         for above in (path := Path(os.path.realpath(winpaths.on_disk(directory))), *path.parents):
             if (file := above / REPOSITORY_FILE) not in found and os.path.lexists(file):
                 found.append(file)
@@ -479,7 +479,7 @@ def _run(args: argparse.Namespace, action: str, path: Path) -> int:
         others = [p for p in _places(path) if p != Path(os.path.abspath(path)) and p.exists()]
         for other in others:
             print(f"Also read by the hooks: {other} (`intentshield rule list --file {shlex.quote(str(other))}`)")
-        for file in repository_files(winpaths.posix(os.getcwd())):
+        for file in repository_files(os.getcwd()):
             if file != Path(os.path.realpath(path)) and file not in others:
                 print(f"Also read by the hooks here: {file} (`intentshield rule list --repository`)")
         return 0

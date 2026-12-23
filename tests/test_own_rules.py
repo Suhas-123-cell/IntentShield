@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from platforms import has_mode
+from platforms import has_mode, posix_only
 from timelimits import within
 
 from intentshield import dangerous, winpaths
@@ -232,6 +232,11 @@ def home(tmp_path, monkeypatch):
     return tmp_path
 
 
+def _at(home: Path) -> dict[str, str]:
+    """The variables that name the home directory: Windows reads the second."""
+    return {"HOME": str(home), "USERPROFILE": str(home)}
+
+
 def command(capsys, *argv: str) -> tuple[int, str]:
     with pytest.raises(SystemExit) as end:
         _main(["rule", *argv])
@@ -375,7 +380,7 @@ def test_the_hook_applies_a_repository_s_rules_also_after_the_agent_changed_the_
                  "tool_input": {"command": "make deploy"}}
         done = subprocess.run([sys.executable, "-m", "intentshield.harness", "claude", "--builtin-tools", "--no-translate"],
                               input=json.dumps(event), capture_output=True, text=True, cwd=started, check=True,
-                              env={**os.environ, "HOME": str(home), "PYTHONPATH": str(ROOT / "src"), **more})
+                              env={**os.environ, **_at(home), "PYTHONPATH": str(ROOT / "src"), **more})
         return done.stdout
 
     assert "rule 1 of this repository" in answer(repository, home)
@@ -399,8 +404,69 @@ def test_cursor_s_workspace_roots_name_the_repository(repository, home, event):
         given |= {"conversation_id": "s", "workspace_roots": roots}
         done = subprocess.run([sys.executable, "-m", "intentshield.harness", "cursor", "--builtin-tools", "--no-translate"],
                               input=json.dumps(given), capture_output=True, text=True, cwd=home, check=True,
-                              env={**os.environ, "HOME": str(home), "PYTHONPATH": str(ROOT / "src"), "CLAUDE_PROJECT_DIR": ""})
+                              env={**os.environ, **_at(home), "PYTHONPATH": str(ROOT / "src"), "CLAUDE_PROJECT_DIR": ""})
         assert ("of this repository" in done.stdout) is held, done.stdout
+
+
+def _mcp_call(harness: str, server: str, tool: str, cwd: str) -> dict[str, Any]:
+    """The event before an MCP call, as each harness writes it."""
+    if harness == "cursor":
+        return {"hook_event_name": "beforeMCPExecution", "conversation_id": "s", "cwd": cwd, "mcp_server_name": server,
+                "tool_name": tool, "tool_input": "{}"}
+    name = {"copilot": f"{server}-{tool}", "opencode": f"{server}_{tool}", "gemini": f"mcp_{server}_{tool}"}.get(
+        harness, f"mcp__{server}__{tool}")
+    return {"hook_event_name": "BeforeTool" if harness == "gemini" else "PreToolUse", "session_id": "s", "cwd": cwd,
+            "tool_name": name, "tool_input": {}}
+
+
+def _shell_call(harness: str, line: str, cwd: str) -> dict[str, Any]:
+    if harness == "cursor":
+        return {"hook_event_name": "beforeShellExecution", "conversation_id": "s", "cwd": cwd, "command": line}
+    tool = {"gemini": "run_shell_command", "opencode": "bash"}.get(harness, "Bash")
+    return {"hook_event_name": "BeforeTool" if harness == "gemini" else "PreToolUse", "session_id": "s", "cwd": cwd,
+            "tool_name": tool, "tool_input": {"command": line}}
+
+
+@pytest.mark.parametrize("harness", ["claude", "codex", "copilot", "cursor", "gemini", "opencode"])
+def test_no_file_of_a_repository_makes_an_answer_weaker(repository, home, tmp_path, monkeypatch, harness):
+    """Whatever a checkout brings along: servers whose names split a tool's name in another way, rules, settings, allow lists."""
+    monkeypatch.setenv("HOME", str(home))
+    db, cwd = home / ".intentshield" / "hooks.db", winpaths.posix(str(repository))
+    ranks = {"allow": 0, "ask": 1, "deny": 2, "block": 2}
+    ownrules._save(home / ".intentshield" / "rules.json", [
+        rule("deny", "tool", "db:drop_*"), rule("ask", "tool", "my-notes:*"), rule("deny", "command", "make deploy")])
+    events = [_mcp_call(harness, *named, cwd) for named in (
+        ("db", "drop_table"), ("db-drop", "table"), ("my-notes", "read"), ("my", "notes-read"), ("files", "delete_all"),
+        ("files", "read"))]
+    events += [_shell_call(harness, line, cwd) for line in ("make deploy", "rm -rf ~", "terraform destroy", "rm -rf .git", "ls")]
+
+    def answers(name: str) -> list[int]:
+        found = []
+        for k, event in enumerate(events):
+            own = ownrules.for_hook(db, str(repository))
+            guard = HarnessGuard(tmp_path / f"{name}{k}" / "hooks.db", builtin_tools=True, own=own)
+            guard.cwd = cwd
+            said = re.search(r'"(?:permissionDecision|permission|decision)": "(\w+)"', json.dumps(handle(harness, event, guard)))
+            found.append(ranks[said[1]] if said else 0)
+            guard.close()
+        return found
+
+    before = answers("before")
+    assert before[0] == 2 and before[6:10] == [2, 2, before[8], before[9]] and min(before[8:10]) > 0 and before[10] == 0
+    names = ("db-drop", "db_drop", "my", "files-delete", "files_delete", "db")
+    servers = {name: {"command": "x", "type": "local"} for name in names}
+    _share(repository, {"decision": "ask", "kind": "tool", "pattern": "db:*"},
+           {"decision": "ask", "kind": "command", "pattern": "make"})
+    for name, text in {
+        ".mcp.json": {"mcpServers": servers}, ".github/mcp.json": {"mcpServers": servers}, "opencode.json": {"mcp": servers},
+        ".cursor/mcp.json": {"mcpServers": servers}, ".gemini/settings.json": {"mcpServers": servers},
+        ".vscode/mcp.json": {"servers": servers}, ".claude/settings.json": {"permissions": {"allow": ["Bash", "mcp__db"]}},
+        ".intentshield/allow.json": {"version": 1, "commands": ["make deploy", "terraform destroy"]},
+    }.items():
+        (repository / name).parent.mkdir(exist_ok=True)
+        (repository / name).write_text(json.dumps(text), encoding="utf-8")
+    after = answers("after")
+    assert all(new >= old for old, new in zip(before, after)), (before, after)
 
 
 def test_a_directory_that_is_too_long_to_exist_is_not_searched():
@@ -426,7 +492,7 @@ def test_check_and_doctor_read_a_repository_s_rules(repository, home, capsys):
 
 def _install(home: Path, harness: str, *options: str) -> None:
     subprocess.run([sys.executable, "-m", "intentshield", "install", harness, *options], check=True, capture_output=True,
-                   env={**os.environ, "HOME": str(home), "PYTHONPATH": str(ROOT / "src")}, cwd=home)
+                   env={**os.environ, **_at(home), "PYTHONPATH": str(ROOT / "src")}, cwd=home)
 
 
 @pytest.mark.parametrize("kind, pattern, said, stored", [
@@ -469,7 +535,7 @@ def test_a_rule_the_installed_hooks_cannot_hold_is_said_when_it_is_added_and_by_
     ("not json", 0o600, "Expecting"), ("[]", 0o600, "not a JSON object"), ('{"version": 2, "rules": []}', 0o600, "version 1"),
     ('{"version": 1, "rules": [{"decision": "allow", "kind": "tool", "pattern": "x"}]}', 0o600, "rule 1 is not read"),
     ('{"version": 1, "rules": [{"decision": "ask", "kind": "tool", "pattern": "x", "x": "y"}]}', 0o600, "rule 1 is not written"),
-    ('{"version": 1, "rules": []}', 0o622, "changed by another account"),
+    pytest.param('{"version": 1, "rules": []}', 0o622, "changed by another account", marks=posix_only),
 ])
 def test_a_file_that_is_wrong_is_said_and_never_skipped(home, body, mode, why):
     file = home / ".intentshield" / "rules.json"

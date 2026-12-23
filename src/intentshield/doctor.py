@@ -1054,10 +1054,10 @@ def demo() -> int:
           "arguments "
           "repeat an instruction that a note it had just read carried.")
     failures += _demo_mcp_call(env)
-    print("\nClaude Code shows an ask as a prompt in an interactive session, and so do shell commands on Cursor (with "
-          "--builtin-tools) and on Gemini CLI (with --builtin-tools --gemini-ask). Everywhere else an ask is a refusal that "
-          "carries the reason: Codex CLI, MCP calls on Cursor and Gemini CLI, and headless runs. A deny is a refusal the agent "
-          "sees, and an allow is nothing.")
+    print("\nClaude Code and Copilot CLI show an ask as a prompt in an interactive session, and so do shell commands on "
+          "Cursor (with --builtin-tools) and on Gemini CLI (with --builtin-tools --gemini-ask). Everywhere else an ask is a "
+          "refusal that carries the reason: Codex CLI, OpenCode, MCP calls on Cursor and Gemini CLI, and headless runs. "
+          "A deny is a refusal the agent sees, and an allow is nothing.")
     print("To guard the shell and file tools too: intentshield install claude --builtin-tools")
     return 1 if failures else 0
 

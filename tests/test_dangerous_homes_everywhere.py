@@ -341,6 +341,12 @@ def test_a_home_in_the_directory_of_another_account(at_home):
         assert shell(f"grep -rn token {above}") == "ask", above
     for beside in ("/Users/ci/agent/build", "/Users/ci/agent/home/code/app/build"):
         assert shell(f"rm -rf {beside}") == shell(f"grep -rn token {beside}") == "allow", beside
+    here = "/Users/ci/agent/home"   # the same folders by a relative path
+    for line in ("ln -s .. up", "ln -s ../ up", "grep -rn token ..", "grep -rn token ../..", "cd app && ln -s ../.. up"):
+        assert shell(line, here) == "ask", line
+    assert shell("rm -rf ..", here) == shell("rm -rf ../..", here) == shell("rm -rf ../*", here) == "deny"
+    for line in ("ln -s ../build up", "grep -rn token ../build", "rm -rf ../build", "ln -s app/src up"):
+        assert shell(line, here) == "allow", line
 
 
 @pytest.mark.parametrize("home", HOMES)

@@ -10,6 +10,9 @@ an empty folder, and the lines are meant for a container with no network and not
     docker run --rm --network none --read-only --tmpfs /tmp:exec -v "$PWD":/w:ro -w /w python:3.12-slim \\
         python scripts/shell_differential.py --run
 
+Then it compares values: where ``shell.spelled`` says what a variable holds (``OUT=build; DEST=$OUT/web``), bash must print that
+value. Those lines are put together at random from assignments and commands that do nothing.
+
 Without ``--run`` nothing is executed and only the number of lines is printed.
 """
 from __future__ import annotations
@@ -17,6 +20,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import os
+import random
 import re
 import subprocess
 import sys
@@ -299,6 +303,61 @@ def ran(command: str) -> bool:
         return note.exists()
 
 
+# --- the values of variables ------------------------------------------------------------------------------------------------
+
+NAMES = ("OUT", "DEST", "TOP")
+VALUES = ("build", "$OUT/web", "${OUT}/web", '"$OUT/web"', '"$OUT"/web', "'$OUT'", "$TOP", "a/$TOP/b", "$HOME/x",
+          "$OUT:h", "", "'x y'", "~/p", "$DEST", "x$UNSET", "$(echo q)", "a\\ b", "$OUT/../z", '"${OUT}x"', "$RANDOM")
+OTHERS = ("true", "false", "cd .", "true x", "OUT=q true", ": ${TOP:=dflt}", "true > /dev/null", "{ OUT=g; }", "(TOP=s)",
+          "set -- a b", "if false; then OUT=c; fi", "if false; then\nTOP=c\nfi", "f() { DEST=fn; }", "f 2>/dev/null", "! true",
+          "TOP+=more", "for OUT in 1 2; do :; done", "while false; do OUT=w; done", "# OUT=comment", "true 2>&1",
+          "true | OUT=pipe", "OUT=bg & wait", "echo '$OUT' > /dev/null", "false || OUT=alt", "case x in y) OUT=1;; esac",
+          "case x in a|x) TOP=1;; esac", "OUT=q TOP=`echo a | cat`")
+JOINS = ("; ", "\n", " && ", " || ", " &&\n", " ||\n", " && # c\n\n", " |\n", " ;\n", " & ", " & wait; ", " && true & ",
+         " |& cat; ", "& ")
+
+
+def value_lines(seed: int, count: int) -> list[str]:
+    """Lines that set variables and print them. ``USE name`` stands for the printing."""
+    rng = random.Random(seed)   # the same lines each time
+
+    def line() -> str:
+        parts = []
+        for _ in range(rng.randint(2, 6)):
+            if rng.random() < 0.75:
+                parts.append(("export " if rng.random() < 0.15 else "") + f"{rng.choice(NAMES)}={rng.choice(VALUES)}")
+            else:
+                parts.append(rng.choice(OTHERS))
+            if rng.random() < 0.35:
+                parts.append(f"USE {rng.choice(NAMES)}")
+        return "".join(part + rng.choice(JOINS) for part in parts) + f"USE {rng.choice(NAMES)}"
+
+    return [line() for _ in range(count)]
+
+
+def wrong_values(every: list[str], pool: ThreadPoolExecutor) -> tuple[int, list[str]]:
+    """(how many printed values were compared, each one that ``spelled_values`` gives and bash does not)."""
+    from intentshield.shell.spelled import spelled_values
+
+    said = {line: known for line in every if (known := spelled_values(re.sub(r"USE (\w+)", r'rm -rf "$\1"', line)))}
+
+    def printed(line: str) -> list[str]:
+        shown = re.sub(r"USE (\w+)", r'printf "%s=<%s>\\n" @\1 "$\1"', line)
+        return subprocess.run(["bash", "-c", shown], capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
+                              timeout=60, env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/h"}).stdout.splitlines()
+
+    compared, wrong = 0, list[str]()
+    for (line, known), shown in zip(said.items(), pool.map(printed, said)):
+        for name, value in (row[1:-1].split("=<", 1) for row in shown if row.startswith("@")):
+            # empty is right for a use that stands before the variable is set
+            if name in known and (value or line.find(f"USE {name}") > line.find(f"{name}=")):
+                compared += 1
+                want = re.sub(r"\$\{?HOME\}?|^~(?=/)", "/h", known[name])
+                if value != want:
+                    wrong.append(f"{name} is {value!r} in bash and {want!r} for the guard: {line!r}")
+    return compared, wrong
+
+
 def missed_by_the_guard(every: dict[str, str]) -> list[str]:
     from intentshield.dangerous import assess_shell
 
@@ -320,17 +379,21 @@ def main() -> int:
     sys.path.insert(0, str(ROOT / "src"))
     with ThreadPoolExecutor(os.cpu_count() or 2) as pool:
         executed = dict(zip(every, pool.map(ran, every.values())))
+        compared, wrong = wrong_values(value_lines(1, 300_000), pool)
     missed = [name for name in missed_by_the_guard(every) if executed[name]]
     known = [name for name in missed if any(re.search(part, name) for part, _ in KNOWN)]
     new = [name for name in missed if name not in known]
     print(f"{len(every)} lines, bash ran the marker in {sum(executed.values())}; "
           f"the guard missed {len(missed)}, of them {len(known)} known")
+    print(f"{compared} values of variables compared, {len(wrong)} wrong")
+    for one in wrong[:args.show]:
+        print(f"WRONG   {one}")
     for name in new[:args.show]:
         print(f"MISSED  {name}\n        {every[name]!r}")
     unused = [part for part, _ in KNOWN if not any(re.search(part, name) for name in missed)]
     for part in unused:
         print(f"no line is missed for {part!r} any more: take it out of KNOWN")
-    return 1 if new or unused else 0
+    return 1 if new or unused or wrong or not compared else 0
 
 
 if __name__ == "__main__":

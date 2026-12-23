@@ -12,6 +12,7 @@ from typing import Any
 
 from intentshield import translation
 
+from .opencode import PLUGIN_NAME
 from .textedit import _TOML_BEGIN, _TOML_END
 
 HARNESSES = ("claude", "codex", "copilot", "cursor", "gemini", "opencode")
@@ -23,7 +24,7 @@ _BUILTIN_CALLS = "Bash|PowerShell|Monitor|WebFetch|Read|Grep|Write|Edit|MultiEdi
 _BUILTIN_RESULTS = "Bash|PowerShell|WebFetch|WebSearch|Read|Grep"
 # The user's file of each harness, in its own directory.
 _USER_FILE = {"claude": "settings.json", "codex": "config.toml", "cursor": "hooks.json", "gemini": "settings.json",
-              "copilot": "hooks/intentshield.json", "opencode": "opencode/plugins/intentshield.js"}
+              "copilot": "hooks/intentshield.json", "opencode": f"opencode/plugins/{PLUGIN_NAME}"}
 _COPILOT_MCP = ".+-.+"   # Copilot CLI joins the server and the tool with a dash, and none of its own tools has one
 _COPILOT_TIMEOUT = 60   # seconds, over the hook's own deadline: Copilot CLI runs a call whose hook took too long
 
@@ -76,7 +77,7 @@ def settings_path(harness: str, scope: str, home: Path | None = None, cwd: Path 
         # settings.local.json is Claude Code's file for one machine, and the hook command holds this machine's paths
         return cwd / {"claude": ".claude/settings.local.json", "cursor": ".cursor/hooks.json",
                       "gemini": ".gemini/settings.json", "copilot": ".github/copilot/settings.local.json",
-                      "opencode": ".opencode/plugins/intentshield.js"}[harness]
+                      "opencode": f".opencode/plugins/{PLUGIN_NAME}"}[harness]
     if (moved := relocated_config_dir(harness, home)):   # the harness reads its user settings from this directory
         return Path(moved[1]).expanduser() / _USER_FILE[harness]
     return home / _DEFAULT_CONFIG_DIR.get(harness, f".{harness}") / _USER_FILE[harness]

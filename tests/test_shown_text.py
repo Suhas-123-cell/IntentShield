@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import shutil
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+from platforms import posix_only
 from timelimits import within
 
 from intentshield.dangerous import DENY, assess_shell, calls, shown
@@ -22,6 +25,15 @@ spec.loader.exec_module(differential)
 def verdict(command: str) -> str:
     hit = assess_shell(command, "", cwd="/work/project")
     return hit.decision.lower() if hit else "allow"
+
+
+@posix_only
+@pytest.mark.skipif(not shutil.which("bash"), reason="bash gives the values to compare with")
+def test_the_values_the_guard_knows_are_those_of_bash():
+    """A few of the lines that the weekly job runs in a container: assignments and commands that do nothing."""
+    with ThreadPoolExecutor(4) as pool:
+        compared, wrong = differential.wrong_values(differential.value_lines(7, 40_000), pool)
+    assert compared > 50 and not wrong, wrong[:3]
 
 
 def test_the_guard_allows_only_the_known_lines_and_those_bash_does_not_run():

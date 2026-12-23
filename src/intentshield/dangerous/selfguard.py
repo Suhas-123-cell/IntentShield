@@ -293,7 +293,6 @@ def _relocated_settings(path: str) -> bool:
 # plugin. Other plugins and marketplaces are not the guard's.
 _PLUGIN_TREE = (r"(?:(?:installed_plugins|known_marketplaces)\.json$|marketplaces/intentshield(?:/|$)|"
                 r"cache/(?:[^/]+/)?intentshield(?:/|$))")
-_PLUGIN_BELOW = re.compile(_PLUGIN_TREE, re.I)
 _PLUGIN_FILE = re.compile(r"(?:^|/)\.claude/plugins/" + _PLUGIN_TREE, re.I)
 _PLUGIN_NAMES = ("plugins", "cache", "marketplaces", "intentshield", "installed_plugins.json", "known_marketplaces.json")
 _PLUGIN_HOLDER = re.compile(r"(?:^|/)\.claude/plugins(?:/(?:cache|marketplaces))?$", re.I)

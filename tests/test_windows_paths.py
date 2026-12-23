@@ -201,6 +201,7 @@ def test_what_lies_on_the_disk_is_looked_up_under_the_drive(windows, tmp_path, m
     monkeypatch.setattr(winpaths, "on_disk", lambda path: str(tmp_path / f"C:{path[2:]}"))
     monkeypatch.setattr(os, "getcwd", lambda: PROJECT)
     monkeypatch.setattr(ownrules, "_places", lambda path: [])
+    assert ownrules.repository_files(PROJECT + "\\src") == ownrules.repository_files("/c/Users/me/code/shop") != []
     ownrules._run(argparse.Namespace(repository=False), "list", tmp_path / "none.json")
     assert "rule list --repository" in capsys.readouterr().out
 

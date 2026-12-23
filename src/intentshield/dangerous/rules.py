@@ -1,6 +1,7 @@
 """The rules of one command: git, rm, find, disks, modes, persistence and what a command sends over the network."""
 from __future__ import annotations
 
+import fnmatch
 import posixpath
 import re
 import shlex
@@ -322,11 +323,34 @@ _TEMPORARY = re.compile(r"^(?:(?:/private)?/(?:tmp|var/tmp|var/folders)|\$\{?TMP
 _COPIED = re.compile(r"(?:^|/)(?:node_modules|vendor|third_party|\.cache)/")   # what stands there was fetched from elsewhere
 
 
+def _names_history(pattern: str) -> bool:
+    """A pattern for one name that ``.git`` fits, as ``.g*`` and ``.[!.]*`` do."""
+    return pattern[:1] == "." and len(pattern) < 100 and fnmatch.fnmatchcase(".git", pattern.replace("[^", "[!"))
+
+
+def _reaches_history(path: str) -> bool:
+    """``.g*``, and ``.[!.]*`` in the working directory: below another one (``dist/.[!.]*``) it empties what was built."""
+    above, _, last = path.rstrip("/").rpartition("/")
+    return any(c in last for c in "*?[") and ("g" in last or above in ("", ".")) and _names_history(last)
+
+
+def _finds_history(starts: list[str], args: list[str], cwd: str | None) -> str | None:
+    """Where a ``find`` that deletes names ``.git`` itself (``find . -name .git -exec rm -rf {} +``)."""
+    names = [args[k + 1] for k, a in enumerate(args[:-1]) if a in ("-name", "-iname") and args[k - 1:k] not in (["!"], ["-not"])]
+    if "-prune" in args or not any("g" in name and _names_history(name) for name in names):
+        return None
+    spared = any(_names_history(args[k + 2]) for k, a in enumerate(args[:-2])
+                 if a in ("!", "-not") and args[k + 1] in ("-name", "-iname"))
+    if (spared or ("-type", "f") in zip(args, args[1:])) and not any(a in ("-o", "-or", ",") for a in args):
+        return None   # the files .gitignore and .gitkeep, not the directory
+    return next((s for s in starts or ["."] if _is_history(f"{s.rstrip('/') or ''}/.git", cwd)), None)
+
+
 def _is_history(path: str, cwd: str | None = None) -> bool:
     """``.git`` or what holds its commits, outside the directories for temporary files and for the code of others. ``cwd``: where
     a relative path begins."""
     path = path.strip("\"'")
-    if not _HISTORY.search(path) or _COPIED.search(path):
+    if not (_HISTORY.search(path) or _reaches_history(path)) or _COPIED.search(path):
         return False
     return not _TEMPORARY.match(_norm(path if path.startswith(("/", "~", "$")) or not cwd else posixpath.join(cwd, path)))
 
@@ -464,6 +488,8 @@ def _find_hit(argv: list[str], cwd: str | None = None) -> Hit | None:
     if not protected:
         if (kept := next((s for s in starts if _is_history(s, cwd)), None)) and not _find_filter(args)[0]:
             return Hit(ASK, f"find {kept} deletes what is in it: {_HISTORY_GOES}", kept)
+        if below := _finds_history(starts, args[len(starts):], cwd):
+            return Hit(ASK, f"find {below} deletes each .git below it: {_HISTORY_GOES}", below)
         return _find_here_hit(starts, args[len(starts):])
     start = protected[0]
     kind, test = _find_filter(args)

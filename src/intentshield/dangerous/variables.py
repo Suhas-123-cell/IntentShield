@@ -9,7 +9,7 @@ from typing import Any
 from .core import _bin, _Stage
 from .links import FOLLOW, KEEP_LAST, real_path
 from .parsing import _ASSIGN, _INTERPRETERS, _SHELLS
-from .paths import _READERS, _as_written, _norm, _pathlike
+from .paths import _READERS, _as_written, _norm, _pathlike, from_directory
 from .powershell import _POWERSHELLS
 from .quotes import _double_quote_end
 from .runners import _unwrap
@@ -92,7 +92,7 @@ def _under(cwd: str, arg: str) -> str:
         return (real_path(arg, cwd) or arg) if arg and not arg.startswith("-") else arg
     if not arg or arg.startswith(("-", "/", "~", "$")) or "://" in arg or _COMMAND_LINE.search(arg):
         return arg
-    return _norm(cwd + "/" + arg)
+    return from_directory(cwd, arg)
 
 
 def _resolved_word(cwd: str, name: str, arg: str) -> str:

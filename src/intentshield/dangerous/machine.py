@@ -65,6 +65,12 @@ _HOME_REGISTRIES = frozenset({"registry.npmjs.org", "registry.yarnpkg.com", "pyp
 _REGISTRY_KEY = re.compile(r"(?i)(?:@[\w.~-]{1,100}:)?registry|npmregistryserver|"
                            r"(?:global|install|site|user)\.(?:extra-)?index-url|"
                            r"(?:global|install)\.(?:trusted-host|find-links)|mirror\.\S{1,300}")
+# The files that these programs read their settings from, and a line in one that names where packages come from.
+_PACKAGE_FILE = re.compile(r"(?i)(?:^|[/\\])(?:\.npmrc|\.yarnrc(?:\.yml)?|pip\.(?:conf|ini))$")
+_SOURCE_LINE = re.compile(r"(?i)(?:registry|npmregistryserver|index-url)[\"']?[ \t]{0,20}[=:]?[ \t]{0,20}[\"']?"
+                          r"(https?:[^\s\"'\\]{1,300})")
+_PIP = re.compile(r"pip[\d.]*")
+_PYTHON = re.compile(r"(?:python|pypy)[\d.]*|py")
 _GO_KEYS = ("GOPROXY=", "GOSUMDB=", "GONOSUMDB=", "GONOSUMCHECK=", "GOINSECURE=")
 
 
@@ -76,11 +82,33 @@ def _is_home(value: str) -> bool:
     return (host or value.strip("/").lower()) in _HOME_REGISTRIES
 
 
+# A line of such a file that is a comment, also where a command spells it: ``printf '# registry=...\\n'``.
+_COMMENT = re.compile(r"(?m)(^|\\n|['\"])[ \t]{0,20}#[^\n\\'\"]*")
+
+
+def source_in_file(path: str, text: str) -> Hit | None:
+    """A write of ``.npmrc``, ``pip.conf`` or ``.yarnrc`` that does what ``npm config set registry URL`` does."""
+    if not _PACKAGE_FILE.search(path):
+        return None
+    value = next((found[1] for found in _SOURCE_LINE.finditer(_COMMENT.sub(r"\1", text)) if not _is_home(found[1])), "")
+    return Hit(ASK, f"{path} is told to take packages from {value[:120]}, for every later install that reads it.",
+               value) if value else None
+
+
+def _pip(name: str, args: list[str]) -> tuple[str, list[str]]:
+    """``python3 -m pip ...`` and ``pip3.12 ...`` as ``pip ...``."""
+    if _PYTHON.fullmatch(name):
+        at = next((k for k, a in enumerate(args) if a == "-m" or not a.startswith("-")), len(args))
+        return ("pip", args[at + 2:]) if args[at:at + 2] == ["-m", "pip"] else (name, args)
+    return ("pip", args) if _PIP.fullmatch(name) else (name, args)
+
+
 def _registry_hit(name: str, args: list[str]) -> Hit | None:
     """``npm config set registry URL`` and its relatives: every later install, by anybody on this machine, comes from there."""
+    name, args = _pip(name, args)
     words = [a for a in args if not a.startswith("-")]
     value = ""
-    if name in ("npm", "pnpm", "yarn", "pip", "pip3", "bundle", "bundler") and "set" in words[:2]:
+    if name in ("npm", "pnpm", "yarn", "pip", "bundle", "bundler") and "set" in words[:2]:
         pair = [p for w in words[words.index("set") + 1:] for p in (w.split("=", 1) if _REGISTRY_KEY.match(w) else [w])]
         if len(pair) > 1 and _REGISTRY_KEY.fullmatch(pair[0]):
             value = pair[1]

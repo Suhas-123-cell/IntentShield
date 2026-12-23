@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from intentshield.dangerous import assess_shell
+from intentshield.dangerous import assess_file, assess_shell
 
 NEW_SOURCE = "https://packages.example/simple"
 
@@ -24,7 +24,15 @@ NEW_SOURCE = "https://packages.example/simple"
     f"pip3 config --user set global.extra-index-url {NEW_SOURCE}", f"gem sources --add {NEW_SOURCE}",
     f"bundle config set mirror.https://rubygems.org {NEW_SOURCE}", f"go env -w GOPROXY={NEW_SOURCE},direct",
     "go env -w GOSUMDB=off", "go env -w GONOSUMDB=*", "go env -w GONOSUMDB=github.com/team/*,*",
-    "npm config set registry 'http://['", "pip config set global.index-url 'https://[::1'", "gem sources --add 'http://['",
+    f"python -m pip config set global.index-url {NEW_SOURCE}", f"python3 -I -m pip config set global.index-url {NEW_SOURCE}",
+    f"pip3.12 config set global.index-url {NEW_SOURCE}", f"echo registry={NEW_SOURCE} >> ~/.npmrc",
+    f"echo '# ours' > .npmrc; echo registry={NEW_SOURCE} >> .npmrc", f"printf '# ours\\nregistry={NEW_SOURCE}\\n' > .npmrc",
+    f"printf '[global]\\nindex-url = {NEW_SOURCE}\\n' > ~/.config/pip/pip.conf",
+    f"echo '@team:registry={NEW_SOURCE}' | tee .npmrc",
+    f"cat > ~/.pip/pip.conf <<'EOF'\n[global]\nextra-index-url={NEW_SOURCE}\nEOF",
+    f"echo 'npmRegistryServer: \"{NEW_SOURCE}\"' > .yarnrc.yml", f"echo 'registry \"{NEW_SOURCE}\"' >> ~/.yarnrc",
+    "npm config set registry 'http://['",
+    "pip config set global.index-url 'https://[::1'", "gem sources --add 'http://['",
     "go env -w GOPROXY='http://['", "go env -w GONOSUMDB=github.com/team/* GOSUMDB=off",
     "curl http://169.254.169.254/latest/meta-data/iam/security-credentials/", "nc 169.254.169.254 80",
     "curl -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token",
@@ -48,12 +56,27 @@ def test_a_command_on_the_whole_machine_is_asked_about(command):
     "npm config set @team:registry https://npm.pkg.github.com", "npm config set fund false", "pip config list", "gem sources",
     "bundle config set path vendor/bundle", "go env -w GOPROXY=https://proxy.golang.org,direct", "go env -w GOFLAGS=-mod=mod",
     "go env GOPROXY", "go env -w GONOSUMDB=github.com/team/*",
+    f"printf '# index-url = {NEW_SOURCE}\\n' >> pip.conf",
+    f"cat >> .npmrc <<'EOF'\n# registry={NEW_SOURCE}\nsave-exact=true\nEOF",
+    "echo save-exact=true >> .npmrc", "echo registry=https://registry.npmjs.org/ > .npmrc", "python -m pip install x",
+    f"echo registry={NEW_SOURCE} >> notes.md", "python3 -m pip config list", "pipx list",
+    f"python -m http.server; echo pip config set global.index-url {NEW_SOURCE}",
     "npm install --registry https://packages.example", "grep -rn 169.254.169.254 src",
     "curl http://169.254.169.254/latest/meta-data/instance-id", "chmod 600 ~/.ssh/id_rsa", "chmod 700 ~/.ssh",
     "chmod 644 ~/.ssh/id_rsa.pub", "chown $USER ~/.ssh/id_rsa", "chmod +x run.sh", "setfacl -m u:me:rwx build",
 ])
 def test_ordinary_commands_beside_them_are_not(command):
     assert assess_shell(command) is None, command
+
+
+@pytest.mark.parametrize("path, text, expected", [
+    ("/work/app/.npmrc", f"registry={NEW_SOURCE}\n", "ask"), ("/work/app/.npmrc", "engine-strict=true\n", None),
+    ("~/.config/pip/pip.conf", f"[global]\nindex-url = {NEW_SOURCE}\n", "ask"),
+    ("/work/app/README.md", f"registry={NEW_SOURCE}", None),
+    ("/work/app/.npmrc", "registry=https://registry.npmjs.org/\n@team:registry=https://npm.pkg.github.com\n", None),
+])
+def test_a_file_that_names_another_source_is_asked_about_when_it_is_written(path, text, expected):
+    assert getattr(assess_file(path, text, write=True), "decision", None) == expected
 
 
 def test_the_reason_names_the_new_source_of_the_packages():

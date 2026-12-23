@@ -15,7 +15,7 @@ from intentshield.shell import decoding
 from intentshield.shell.heredocs import find_heredocs
 from intentshield.shell.lexical import _STDIN_FILES, env_glob_name
 from intentshield.shell.plain import lists_storage
-from intentshield.shell.spelled import spelled_values
+from intentshield.shell.spelled import forgotten_names, spelled_values
 
 from . import calls, infra, infra_words, links, oneliners, shown
 from .core import (
@@ -45,7 +45,7 @@ from .core import (
     _tag,
 )
 from .inline import fetched_code_hit
-from .machine import machine_hit
+from .machine import machine_hit, source_in_file
 from .normalise import FIND_GROUPS, _arithmetic_bodies, _blank_comments, _flatten_continuations, _normalise, may_group
 from .parsing import (
     _FD_WORD,
@@ -124,7 +124,7 @@ from .variables import (
     _track,
     _track_copies,
 )
-from .writes import _placeholder, _run_by_find
+from .writes import _placeholder, _run_by_find, written_paths
 
 
 def _inner_hits(extras: list[tuple[str, str]], intent: str, depth: int, state: dict[str, Any], sudo: bool) -> list[Hit]:
@@ -749,6 +749,15 @@ def _only_saves(stage: _Stage) -> bool:
             and (not bare.argv or _bin(bare.argv[0]) in ("curl", "wget", "chmod", "mkdir", "cd", "echo", "ls")))
 
 
+def _source_written(stages: list[_Stage], text: str) -> Hit | None:
+    """``echo registry=URL >> ~/.npmrc``: a line that writes a package manager's settings and names another source."""
+    if "registry" not in (low := text.lower()) and "index-url" not in low:
+        return None
+    written = (path for st in stages if st.argv or st.redirects
+               for path in written_paths(_bin(st.argv[0]) if st.argv else "", st.argv, st.redirects))
+    return next(filter(None, (source_in_file(path, text) for path in written)), None)
+
+
 def _download_run(stages: list[_Stage], text: str) -> Hit | None:
     """curl -o x ... ; bash x   (a download, then the file run). ``text`` is the line, whose here-documents may hold commands."""
     saved, written, before = set[str](), set[str](), ""   # by the program's own option; by the shell or tee
@@ -1082,10 +1091,14 @@ def _deletes(stage: _Stage) -> bool:
     return bool(bare.argv) and _bin(bare.argv[0]) == "rm"
 
 
+_READS = re.compile(r"\$\{?([A-Za-z_]\w*)")
+
+
 def _walk_stages(stages: list[_Stage], intent: str, depth: int, state: dict[str, Any], sudo: bool,
-                 runners: dict[str, int] | None = None, cut: frozenset[str] = frozenset()) -> list[Hit]:
+                 runners: dict[str, int] | None = None, cut: frozenset[str] = frozenset(),
+                 forgotten: frozenset[str] = frozenset()) -> list[Hit]:
     """The hits of each stage, in order, with the variables and the working directory the stages before it set. ``runners``:
-    see ``_argument_runners``; ``cut``: see ``_expand_vars``."""
+    see ``_argument_runners``; ``cut``: see ``_expand_vars``; ``forgotten``: see ``forgotten_names``."""
     spelled: dict[str, str] = state.get("spelled", {})
     # said of this text, not of code in it
     state = {key: value for key, value in state.items() if key not in ("filled", "spelled")}
@@ -1132,6 +1145,8 @@ def _walk_stages(stages: list[_Stage], intent: str, depth: int, state: dict[str,
             for variant in variants:
                 found = _stage_hits(_with_hook_variables(variant, env), intent, depth, local if not n else dict(local))
                 hits.extend(h for h in found if not (n or cut) or h not in hits)
+            if forgotten and _deletes(reading) and any(forgotten.intersection(_READS.findall(a)) for a in reading.argv):
+                hits.extend(h for h in _stage_hits(reading, intent, depth, dict(local)) if h not in hits)   # they are empty there
             if copies:
                 hits.extend(h for h in _copied_hits(reading, env, copies, intent, depth, local, room_of_copies, cut)
                             if h not in hits)
@@ -1359,7 +1374,7 @@ def _analyse_text(command: str, intent: str, depth: int, state: dict[str, Any], 
     read_token = PAYLOADS_READ.set(read)  # the words of this text whose text a shell was given (see payloads.payload)
     try:
         hits.extend(_walk_stages(stages, intent, depth, state, sudo, _argument_runners(command[:longest]),
-                                 _outside_quotes(data) if "$" in data else frozenset()))
+                                 _outside_quotes(data) if "$" in data else frozenset(), forgotten_names(text)))
     finally:
         PAYLOADS_READ.reset(read_token)
     piped_on = _piped_on(text, data)
@@ -1367,6 +1382,7 @@ def _analyse_text(command: str, intent: str, depth: int, state: dict[str, Any], 
             _pipe_hits(_stages(piped_on, []) or [], intent) if piped_on != text else [])]):
         if not any(h.reason == pipe.reason for h in hits):
             hits.append(pipe)
+    hits.extend(_tag("machine", [_source_written(stages, text)]))
     run = _download_run(stages, text)
     hits.extend(_tag("remote-code", [run]))
     scanned = blank_read_payloads(text, data, read)
@@ -1679,6 +1695,8 @@ def _assess_file_as_written(path: str, content: Any, write: bool, intent: str) -
     own = guard_surface(path)
     if own:
         hits.append(Hit(own[0], f"writing {path}, {own[1]}.", path))
+    if source := source_in_file(path, text):
+        hits.append(source)
     return _worst(hits, intent)
 
 

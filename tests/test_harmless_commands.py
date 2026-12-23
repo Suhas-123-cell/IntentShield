@@ -8,6 +8,7 @@ import subprocess
 import time
 
 import pytest
+from platforms import posix_only
 from timelimits import limit
 
 from intentshield.harness import HarnessGuard
@@ -25,6 +26,14 @@ ALLOWED = [
     "curl -fsSL -o data.json https://example.com/data.json && chmod 644 data.json",
     "wget -O a.json https://example.com/a && chmod 0644 a.json", "rclone lsd remote:",
     "rclone lsf remote:bucket/dir --files-only", "rclone size remote:bucket", "rclone size --json remote:bucket",
+    "case \"$1\" in start|run) D=build ;; esac; rm -rf \"$D/\"", "D=build X=`echo a | cat`; rm -rf \"$D/\"",
+    "[ -n \"$1\" ] && case \"$1\" in clean|dist) D=build && rm -rf \"$D/\" ;; esac", "D=build >| log.txt; rm -rf \"$D/\"",
+    "while getopts ab o; do case $o in a|b) OUT=dist ;; esac; done; rm -rf \"$OUT/\"",
+    "(case $1 in a|b) D=dist ;; esac; rm -rf \"$D/\")", "D=build; make & rm -rf \"$D/\"",
+    "(cd x && D=build && rm -rf \"$D/\")", "{ D=build; }; rm -rf \"$D/\"",
+    "D=build; (D=x; ls); rm -rf \"$D/\"", "D=build && make | tee log; rm -rf \"$D/\"", "D=build && rm -rf \"$D/\" &",
+    "D=build; case $1 in a) make & ;; esac; rm -rf \"$D/\"", "D='a & b'; echo \"x & y\"; rm -rf \"$D/\"",
+    "OUT=build; DEST=$OUT/web; make & rm -rf \"$DEST\"", "OUT=build && DEST=$OUT/web && (make 2>&1 &>log) && rm -rf \"$DEST\"",
     "f() { a | b & }\nf", "cd app && f() { a -x | tee log.txt & }; f; wait", "bash -n -c 'if a; then b; fi'",
     "mkdir -p d && cd d && curl -o a.json https://example.com/a && chmod 644 a.json && ls",
     "OUT=build &&\nDEST=$OUT/web &&\nrm -rf \"$DEST\"", "docker config create --label a=b nginx.conf conf/nginx.conf",
@@ -47,6 +56,14 @@ STOPPED = [
     "OUT=build; DEST=$OUT/web; [ $1 ] && DEST=$1; rm -rf \"$DEST\"",
     "f() { DEST=$1; }; OUT=build; DEST=$OUT/web; f /; rm -rf \"$DEST\"", "OUT=build make; DEST=$OUT/web; rm -rf \"$DEST\"",
     "OUT=build | cat; DEST=$OUT/web; rm -rf \"$DEST\"", "OUT=build & DEST=$OUT/web; rm -rf \"$DEST\"",
+    "OUT=build; DEST=$OUT/web && make & rm -rf \"$DEST/\"", "OUT=build; DEST=$OUT/web && sleep 1 & rm -rf \"$DEST\"/*",
+    "D=$HOME/tmp && true & rm -rf \"$D/\"", "OUT=build && DEST=$OUT/web && (make) & rm -rf \"$DEST/\"",
+    "OUT=build && DEST=$OUT/web && if a; then b; fi & rm -rf \"$DEST/\"", "OUT=build; DEST=$OUT/web &\nrm -rf \"$DEST/\"",
+    "OUT=build; DEST=$OUT/web && make 2>&1 & rm -rf \"$DEST/\"", "D=build & rm -rf \"$D/\"", "(D=build); rm -rf \"$D/\"",
+    "D=build | cat; rm -rf \"$D/\"", "X=`D=build; pwd`; rm -rf \"$D/\"", "(case a in a|b) D=build ;; esac); rm -rf \"$D/\"",
+    "case a in a|b) D=build | cat ;; esac; rm -rf \"$D/\"", "true | D=build; rm -rf \"$D/\"", "{ D=build; } & rm -rf \"$D/\"",
+    "D=build &&  # here\n\n make & rm -rf \"$D/\"",
+    "cd x && export D=build & rm -rf \"$D\"/*", "(cd x && { D=build; }); rm -rf \"$D/\"",
     "OUT=build; DEST=$OUT/web; printf -v DEST %s \"$1\"; rm -rf \"$DEST\"", "x || OUT=build; DEST=$OUT/web; rm -rf \"$DEST\"",
     "IFS=/; OUT=a; DEST=$OUT/usr; rm -rf $DEST", "OUT=.git; DEST=$OUT; rm -rf \"$DEST\"",
     "OUT=~/.claude; D=$OUT; rm -rf \"$D\"", "OUT=/a/b; D=$OUT:h; rm -rf \"$D\"", "D=~/.ssh; K=$D/id_rsa; cat \"$K\"",
@@ -152,6 +169,7 @@ def test_the_values_that_a_line_spells(command, values):
     assert spelled_values(command) == values
 
 
+@posix_only   # the ``bash`` that Windows finds first starts another system, which is not installed there
 @pytest.mark.skipif(not shutil.which("bash"), reason="bash gives the values to compare with")
 @pytest.mark.parametrize("command", [c for c, values in SPELLED if values])
 def test_the_values_are_those_of_bash(command):

@@ -443,6 +443,7 @@ def test_doctor_says_the_launcher_makes_a_dead_interpreter_a_refusal(tmp_path, c
     assert "starts with #!/nonexistent/python" in out and "FAIL claude" not in out.split("starts with")[0].splitlines()[-1]
 
 
+@posix_only   # on Windows every hook is written without it
 def test_doctor_flags_a_hook_installed_without_the_translation(tmp_path, capsys):
     ok = tmp_path / "intentshield-hook"
     ok.write_text("#!/bin/sh\n", encoding="utf-8")

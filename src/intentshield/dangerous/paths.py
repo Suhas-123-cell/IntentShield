@@ -109,6 +109,23 @@ def _in_full(path: str) -> str:
     return winpaths.known(_as_written(_GLOB_TAIL.sub("", p))).lower() if p.startswith("/") else ""
 
 
+@lru_cache(maxsize=64)
+def _inner_homes(homes: tuple[str, ...]) -> tuple[str, ...]:
+    """The homes that lie in another account's folder (``/Users/ci/agent/home``), in lower case."""
+    known = [winpaths.known(h).lower() for h in homes]
+    return tuple(h for h in known if (named := _HOME.match(h)) and named.end() < len(h)
+                 or any(h.startswith(other + "/") for other in known))
+
+
+def from_directory(cwd: str, path: str) -> str:
+    """The relative ``path`` read from ``cwd``, as ``_norm`` writes it. A folder above a home that lies in another account's
+    folder is written in full: ``~/agent`` would be read as a folder of the inner home."""
+    whole = f"{cwd}/{path}"
+    if (inner := _inner_homes(_homes())) and (full := _in_full(whole)) and any(h.startswith(full + "/") for h in inner):
+        return posixpath.normpath(whole)
+    return _norm(whole)
+
+
 def _head_home(head: str) -> str:
     """The directory a leading ``~``, ``~name``, ``$HOME`` or ``${HOME:-x}`` stands for, as an absolute path."""
     if len(head) > 1 and head[0] == "~":

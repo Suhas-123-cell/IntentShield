@@ -16,6 +16,7 @@ from intentshield import install
 from intentshield.install import cli, records, wrapping
 
 GATEWAY = "https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/gateway.md#real-mcp-proxy"
+BRIDGE = "https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/layers.md#a-server-with-a-login-or-over-sse"
 
 
 @pytest.fixture(autouse=True)
@@ -66,7 +67,7 @@ def test_every_message_that_cites_the_gateway_document_gives_its_full_address(tm
     http = tmp_path / "h.json"
     http.write_text(json.dumps({"mcpServers": {"h": {"url": "http://example.test"}}}), encoding="utf-8")
     install.wrap(http, out_dir=tmp_path / "out", proxy="/opt/bin/intentshield-mcp")
-    assert GATEWAY in capsys.readouterr().out
+    assert f"log in to it through the client ({BRIDGE})" in capsys.readouterr().out
 
 
 # --- a file that does not parse ------------------------------------------------------------------------------------------

@@ -2,8 +2,9 @@
 
 ``spelled_values`` names what is known, never what is not. A variable is in its answer when it is set once, before anything that
 could skip or repeat the assignment, to plain characters and to variables that are known the same way. A loop, a condition, a
-function, a group, a substitution, a here-document or a job in the background ends the reading there; a file that is sourced, text
-that is evaluated, or a changed ``IFS`` makes the answer empty, since any of them may set or split a value."""
+function, a group, a substitution, a here-document or a job in the background ends the reading there. A list that goes to the
+background (``DEST=$OUT/web && make &``) sets nothing here. A file that is sourced, text that is evaluated, or a changed ``IFS``
+makes the answer empty, since any of them may set or split a value."""
 from __future__ import annotations
 
 import re
@@ -23,6 +24,7 @@ _PIECE = re.compile(r"[ \t]+(?:\\\n)?"
                     r"|(?P<redirect>\d?>{1,2}(?:&\d(?![^\s;&|]))?)"
                     rf"|(?P<word>(?:[\w./@%+:,=~^*?!\[\]-]|{_READ}"
                     rf"|'[^']*'|\"(?:[^\"`\\$]|{_READ})*\")+)")
+_BACKGROUND = re.compile(r"(?<![&<>])&(?![&>])")   # not ``&&``, ``2>&1`` or ``&>file``
 _NO_QUOTES = str.maketrans("", "", "\"'\\")
 _PART = re.compile(r"'(?P<single>[^']*)'|\"(?P<double>[^\"]*)\"|(?P<bare>[^'\"]+)")
 _PLAIN = re.compile(rf"(?:[\w./@%+:,~-]|{_READ})*")
@@ -78,12 +80,14 @@ class _Reading:
         self.before = ""   # what stands between the last command and this one
         self.certain = True   # nothing in this list can have kept the command from running
         self.held = list[str]()   # set only if what is before it in its list worked
+        self.listed = list[str]()   # set in the list that is being read
 
     def _set(self, name: str, written: str) -> None:
         value = _value(written, self.known, not self.named["HOME"])
         once = self.named[name] == self.bare[name] == 1 and name not in self.attached
         if value and once and len(self.known) < _MOST and not _OF_THE_SHELL.fullmatch(name):
             self.known[name] = value
+            self.listed.append(name)
             if "$" in written:
                 self.made.add(name)
             if not self.certain:
@@ -110,9 +114,14 @@ class _Reading:
             self.held, self.certain = [], False
         elif op not in ("&&", "|"):   # the end of the list: what it set for sure stays known, the rest if it is not read again
             self._forget([name for name in self.held if self.last.get(name, -1) >= end])
-            self.held, self.certain = [], True
+            self.held, self.listed, self.certain = [], [], True
         self.before = op
         return True
+
+    def stopped(self, rest: str) -> None:
+        """The reading ends within a list, before ``rest``. A ``&`` there may put that list in a shell of its own."""
+        if _BACKGROUND.search(rest):
+            self._forget(self.listed)
 
 
 def spelled_values(command: str) -> dict[str, str]:
@@ -125,6 +134,7 @@ def spelled_values(command: str) -> dict[str, str]:
     while at < len(command):
         found = _PIECE.match(command, at)
         if not found:
+            reading.stopped(command[at:])
             break
         at = found.end()
         if found["word"] or found["redirect"]:
@@ -135,6 +145,85 @@ def spelled_values(command: str) -> dict[str, str]:
             going_on = reading.command(words, found["op"], at)
             words = []
             if not going_on:
+                reading.stopped(command[at:])
                 break
     reading.command(words if at == len(command) else [], "", at)   # a command that is not read to its end says nothing
     return {name: value for name, value in reading.known.items() if name in reading.made}
+
+
+_TOKEN = re.compile(r"(?P<quoted>'[^']*'|\"(?:[^\"\\]|\\.)*\"|\\.|(?<![^\s;&|(])#[^\n]*|\$?\(\()"
+                    r"|(?P<redirect>[<>]&|&>|>\|)|(?P<join>&&|\|\||\|&?)(?:\s|#[^\n]*)*|(?P<op>[&;\n()`]|(?<!\S)[{}](?=[\s;&|)]|$))"
+                    r"|(?P<case>(?<![\w$./-])(?:case|esac)(?![\w=./-]))"
+                    r"|(?P<set>(?<![\w$./:@%+=-])(?:export[ \t]+)?(?P<name>[A-Za-z_]\w*)=)", re.S)
+
+
+# A name that stands alone may be set there: ``for D in``, ``read D``, ``D+=x``, ``${D:=x}``.
+_SET_OTHERWISE = re.compile(r"(?<![\w$./-])(?<!\$\{)([A-Za-z_]\w*)(?![\w=./-])|\$\{([A-Za-z_]\w*):?=")
+
+
+_OPENED = {"(": ")", "{": "}", "`": "`"}
+
+
+class _Frame:
+    """The names set in the line, in a ``( )``, in a pair of backticks or in a ``{ }``."""
+
+    def __init__(self, end: str) -> None:
+        self.end = end
+        self.cases = 0       # how many ``case`` are open: a ``)`` in one ends a pattern (``a|b)``)
+        self.command, self.list, self.kept = list[str](), list[str](), list[str]()
+        self.piped = False   # the command that is read is a part of a pipe
+
+
+def forgotten_names(text: str) -> frozenset[str]:
+    """The variables that ``text`` sets only where the shell forgets them, and reads afterwards: in a list that goes to the
+    background (``D=build && make & rm -rf "$D/"``), in a part of a pipe, or in a ``( )``."""
+    if "=" not in text or "$" not in text or not any(sign in text for sign in "&|("):
+        return frozenset()
+    frames, lost, kept = [_Frame("")], dict[str, int](), set[str]()
+
+    def command_ends(at: int, pipe: bool) -> None:
+        frame = frames[-1]
+        if pipe or frame.piped:
+            lost.update((name, at) for name in frame.command if name not in lost)
+        else:
+            frame.list += frame.command
+        frame.command, frame.piped = [], pipe
+
+    def closed(at: int) -> None:
+        command_ends(at, False)
+        frame = frames.pop()
+        names = [*frame.list, *frame.kept]
+        if frame.end == "}":
+            frames[-1].command += names
+        else:
+            lost.update((name, at) for name in names if name not in lost)
+
+    for found in _TOKEN.finditer(text):
+        op, at, frame = found["op"], found.end(), frames[-1]
+        if found["name"]:
+            frame.command.append(found["name"])
+        elif found["case"]:
+            frame.cases += 1 if found["case"] == "case" else -1
+        elif op == ")" and frame.cases > 0:
+            frame.piped = False
+        elif op and op == frame.end:
+            closed(at)
+        elif op in _OPENED:
+            frames.append(_Frame(_OPENED[op]))
+        elif op in (")", "}"):
+            frame.piped = False
+        elif found["join"]:
+            command_ends(at, found["join"] in ("|", "|&"))
+        elif op:
+            command_ends(at, False)
+            if op == "&":
+                lost.update((name, at) for name in frame.list if name not in lost)
+            else:
+                frame.kept += frame.list
+            frame.list = []
+    while len(frames) > 1:
+        closed(len(text))
+    command_ends(len(text), False)
+    kept.update(frames[0].kept, frames[0].list, *_SET_OTHERWISE.findall(text))
+    read = {found[1] or found[2]: found.start() for found in _REFERENCE.finditer(text)}   # where each is last read
+    return frozenset(name for name, at in lost.items() if name not in kept and read.get(name, -1) >= at)

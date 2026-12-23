@@ -240,7 +240,7 @@ def _remote_reason(path: Path, server: dict[str, Any], http: bool) -> tuple[str,
         if _is_toml(path):
             return f"not a stdio server, and {_BY_HAND}", False
         return ("not a stdio server. `intentshield wrap --http` puts the proxy in front of it too, unless you log in to it "
-                f"through the client ({GATEWAY_DOC})"), False
+                f"through the client ({BRIDGE_DOC})"), False
     if why := remote.obstacle(server):
         return f"{why} ({way})", True
     if _is_toml(path):
