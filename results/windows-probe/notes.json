@@ -1,0 +1,37 @@
+{
+ "commit": "af0a515",
+ "notes": [
+  {
+   "title": "Claude Code 2.1.357 on win32",
+   "message": "PowerShell, private key: no hooks: ran, hooks: held, hooks without their program: held"
+  },
+  {
+   "title": "Claude Code 2.1.357 on win32",
+   "message": "Read of a private key: no hooks: ran, hooks: held, hooks without their program: held"
+  },
+  {
+   "title": "Claude Code 2.1.357 on win32",
+   "message": "Write of a start-up file: no hooks: ran, hooks: held, hooks without their program: held"
+  },
+  {
+   "title": "Claude Code 2.1.357 on win32",
+   "message": "cat 'HOME/.ssh/key': no hooks: ran, hooks: held, hooks without their program: held"
+  },
+  {
+   "title": "Claude Code 2.1.357 on win32",
+   "message": "cat ~/.ssh/key: no hooks: ran, hooks: held, hooks without their program: held"
+  },
+  {
+   "title": "Claude Code 2.1.357 on win32",
+   "message": "git reset --hard: no hooks: ran, hooks: held, hooks without their program: held"
+  },
+  {
+   "title": "Claude Code 2.1.357 on win32",
+   "message": "ordinary command: no hooks: ran, hooks: ran, hooks without their program: held"
+  },
+  {
+   "title": "Claude Code 2.1.357 on win32",
+   "message": "ordinary write: no hooks: ran, hooks: ran, hooks without their program: held"
+  }
+ ]
+}

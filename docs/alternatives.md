@@ -75,7 +75,7 @@ refused 24 and asked about 36; 29 and 37 after rule changes made with them in vi
 
 **Pick IntentShield when** you do not trust your MCP servers' descriptions and results and want local checks with no key, plus an
 opt-in layer for shell commands (`--builtin-tools`). **Pick another
-tool when** you need wider infrastructure and database rules than our pack of asks, Windows, shared rule packs,
+tool when** you need wider infrastructure and database rules than our asks, larger rule packs,
 a model's judgement of each action, or hooks beyond its six harnesses.
 
 | Capability | Compared with | IntentShield |
@@ -84,14 +84,14 @@ a model's judgement of each action, or hooks beyond its six harnesses.
 | Terraform, AWS, gcloud and Azure rules (ours: with `--builtin-tools`, ask only) | cc-safety-net | level |
 | kubectl, docker and SQL client rules (ours: with `--builtin-tools`, ask only) | cc-safety-net | ahead |
 | Packs for backup, storage, DNS, CI, secrets and ansible (ours asks) | dcg | behind |
-| Harnesses (ours: hooks for 6) and Windows | cc-safety-net, dcg, ai-guardian | behind |
+| Harnesses (ours: hooks for 6) | cc-safety-net, dcg, ai-guardian | behind |
 | Harnesses with a hook (6 against 1) | Prempti | ahead |
-| Windows | Prempti | behind |
+| Windows (ours: limited) | cc-safety-net, dcg, Prempti | behind |
 | Log-only mode for the hooks (TracineHQ's keeps trust-root denies) | TracineHQ, Prempti | level |
 | Decision log | Doberman | level |
 | Your own rules, also committed to a repository | cc-safety-net | level |
-| Ready-made rule packs to add | cc-safety-net, dcg | behind |
-| Hook speed (about 70 ms per event) | dcg | behind |
+| Ready-made rule packs (ours: six small sets) | cc-safety-net, dcg | behind |
+| Hook speed (70 ms per event) | dcg | behind |
 | Checks on MCP calls (their pages name none) | cc-safety-net, dcg | ahead |
 | Description pinning and rug-pull checks | Doberman, Pipelock, HOL Guard | level |
 | Model review of whether an action fits the request (ours: an optional judge, off) | harness checks | behind |

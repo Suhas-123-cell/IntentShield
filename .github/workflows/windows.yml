@@ -1,8 +1,8 @@
 name: windows
 
-# Windows is not supported yet. This shows how far IntentShield gets there: a failure does not fail the workflow, and the number of
-# tests that pass, and why the others fail, are on the run's summary page. It is a workflow of its own, not a job of ci.yml, because
-# runs of ci.yml for one branch wait for each other and publish.yml waits for all of ci.yml: a slow job here must hold up neither.
+# The tests, without those of the hook study, and Claude Code with the hooks. Why a test failed is on the run's summary page. It is a
+# workflow of its own, not a job of ci.yml, because runs of ci.yml for one branch wait for each other and publish.yml waits for all of
+# ci.yml: a slow job here must hold up neither.
 on:
   push:
     branches: [main]
@@ -18,7 +18,6 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-latest
-    continue-on-error: true
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -43,7 +42,6 @@ jobs:
   # The real Claude Code against a stub model on the runner itself: no account, no key and no model.
   claude-code:
     runs-on: windows-latest
-    continue-on-error: true
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -189,8 +189,8 @@ Three more checks run outside the test job: a Docker job builds the image, runs 
 `next-python` job runs the tests on Python 3.15, which is not supported yet, and is allowed to fail (a red mark on it is advisory and does not fail the workflow), and an
 `audit` workflow checks the locked dependencies against the PyPI advisory database on each push and weekly.
 
-The `windows` workflow runs the demo and the tests on Windows after each push to `main`. Windows is not supported yet, so it only
-reports: the number of tests that pass, and why the others fail, are on the run's summary page, and a failure blocks neither a merge nor a release.
+The `windows` workflow runs the demo, the tests (not those of the hook study) and Claude Code with the hooks on Windows after each push
+to `main`. Why a test failed is on the run's summary page. It is a workflow of its own, so a failure there does not hold up a release.
 
 Three more run weekly, when started by hand, and on pull requests and pushes that change the code. `uv run python scripts/mutation_check.py` (a few minutes) breaks
 the security code in a copy of the tree, one line at a time, and fails if the tests named for that line still pass; add a line to its

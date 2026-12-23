@@ -74,18 +74,24 @@ Claude Code, Codex CLI, GitHub Copilot CLI, Cursor, Gemini CLI and OpenCode get 
     value from it asks before use), never as an injection.
   - **Cost of the judge:** one request per result, about 1 s with local qwen2.5:7b and 4 s with Gemini Flash-Lite. On Groq's
     free tier (200,000 tokens a day) that is about 200 results a day, after which the judge has no opinion until the next day.
-- **Transparent proxy** (`intentshield-mcp --transparent --config <file>`, stdio only)
-  wraps each MCP server the harness launches. It shows the upstream's own tools, hides
-  any whose description matches poisoning rules or that changed (rug pull), removes
-  self-disclosure parameters from schemas and flags injected results. A tool that changes during
-  a session, or since an earlier one, is hidden and refused. A restart does not accept a change
-  made since it was first served; [this does](#when-the-guard-blocks-or-asks-about-something-legitimate).
+- **Transparent proxy** (`intentshield-mcp --transparent --config <file>`, stdio only) wraps each MCP server the harness
+  launches. It shows the upstream's own tools, hides any whose description matches poisoning rules or that changed (rug pull),
+  removes self-disclosure parameters from schemas and flags injected results.
+
+  A tool that changes during a session, or since an earlier one, is hidden and refused. A restart does not accept a change made
+  since it was first served; [this does](#when-the-guard-blocks-or-asks-about-something-legitimate).
+
   Hooks never see tool descriptions, so this layer covers what they cannot.
 
-`intentshield install <harness>` writes the hook entries into the harness's settings
-file (`--scope project` for the current directory, which for Claude Code is `.claude/settings.local.json`; `--review always` for a harness that
-cannot ask; `--gemini-ask` (with `--builtin-tools`) for interactive Gemini CLI 0.66 or later, see [layers.md](layers.md#what-each-harness-lets-the-guard-do)); `intentshield uninstall <harness>` removes them. For a manual install the same entries are in
-`configs/harness/` of a repository clone (`install --dry-run` prints them); they call `intentshield-hook` by name, so put the install's `bin` on the harness's `PATH`.
+`intentshield install <harness>` writes the hook entries into the harness's settings file (`--scope project` for the current
+directory, which for Claude Code is `.claude/settings.local.json`; `--review always` for a harness that cannot ask;
+`--gemini-ask` (with `--builtin-tools`) for interactive Gemini CLI 0.66 or later, see
+[layers.md](layers.md#what-each-harness-lets-the-guard-do));
+
+`intentshield uninstall <harness>` removes them.
+
+For a manual install the same entries are in `configs/harness/` of a repository clone (`install --dry-run` prints them); they
+call `intentshield-hook` by name, so put the install's `bin` on the harness's `PATH`.
 
 **As a Claude Code plugin.** Install the package first; the plugin holds only the hooks of `install claude --builtin-tools`, and
 the `doctor` of 0.4.7 does not see it.
@@ -95,14 +101,15 @@ or `install`, not both; `claude plugin uninstall intentshield@intentshield` remo
 The per-harness table is in
 [layers.md](layers.md#what-each-harness-lets-the-guard-do).
 
-The proxy layer needs no harness support at all: `intentshield wrap <file>` rewrites every stdio
-server in an `mcpServers` file (Claude Code `.mcp.json`, Cursor `mcp.json`, Gemini CLI
-`settings.json`, Copilot CLI `~/.copilot/mcp-config.json`, or any client with that layout), in VS Code's `servers` key (`mcp.json`) or `mcp.servers` key (`settings.json`), and in the
-`[mcp_servers.NAME]` tables of Codex CLI's `~/.codex/config.toml`; `unwrap` gives the file back byte
-for byte, whatever its line endings or spacing, if you have not changed it since. Claude Code keeps the servers added with
-`claude mcp add` in `~/.claude.json`, the top-level ones and each project's own; `wrap` handles that file the same way to launch the proxy in front of it, with one
-generated config per server under `~/.intentshield/proxies/`; `intentshield unwrap <file>` restores
-them. By hand, the entry looks like this:
+The proxy layer needs no harness support at all: `intentshield wrap <file>` rewrites every stdio server in an `mcpServers` file
+(Claude Code `.mcp.json`, Cursor `mcp.json`, Gemini CLI `settings.json`, Copilot CLI `~/.copilot/mcp-config.json`, or any client
+with that layout), in VS Code's `servers` key (`mcp.json`) or `mcp.servers` key (`settings.json`), and in the
+`[mcp_servers.NAME]` tables of Codex CLI's `~/.codex/config.toml`; `unwrap` gives the file back byte for byte, whatever its line
+endings or spacing, if you have not changed it since.
+
+Claude Code keeps the servers added with `claude mcp add` in `~/.claude.json`, the top-level ones and each project's own; `wrap`
+handles that file the same way to launch the proxy in front of it, with one generated config per server under
+`~/.intentshield/proxies/`; `intentshield unwrap <file>` restores them. By hand, the entry looks like this:
 
 ```json
 {"mcpServers": {"filesystem": {"command": "intentshield-mcp",
@@ -110,22 +117,25 @@ them. By hand, the entry looks like this:
 ```
 
 In OpenCode's `opencode.json` only local servers are wrapped.
-Servers reached over HTTP (`"url"`) are left alone unless you add `--http`. The client then starts the proxy, which connects to the
-server with the headers of the entry; their values move to its `env`, as `INTENTSHIELD_HEADER_1` and
-so on. The address, with any key in its path, goes into the proxy's settings, a file that only you can read. This does not work for a server that you log in to through the
-client (OAuth), nor for SSE: those need [a bridge](layers.md#a-server-with-a-login-or-over-sse) or the [gateway](gateway.md#real-mcp-proxy).
+
+Servers reached over HTTP (`"url"`) are left alone unless you add `--http`. The client then starts the proxy, which connects to
+the server with the headers of the entry; their values move to its `env`, as `INTENTSHIELD_HEADER_1` and so on. The address,
+with any key in its path, goes into the proxy's settings, a file that only you can read. This does not work for a server that
+you log in to through the client (OAuth), nor for SSE: those need [a bridge](layers.md#a-server-with-a-login-or-over-sse) or the
+[gateway](gateway.md#real-mcp-proxy).
 
 **Check the install.** Right after `install`, `intentshield doctor` says that no hook has run yet, which is expected. It prints a `warn`
 line for the first hour after the install and exits 0. Start the
 harness, send any prompt (a prompt is enough, no tool call is needed) and run `doctor` again; a line that stays `FAIL` is explained under
 [troubleshooting.md](troubleshooting.md).
 
-**Do not commit what `install` and `wrap` write.** They put absolute paths of this machine into the settings and
-MCP files: the hook executable and, after `wrap`, a proxy config under `~/.intentshield/proxies/`. A teammate who
-clones a repository holding such a file gets an entry that points at a path they do not have, and a hook launcher
-that refuses every MCP call. This applies to `install --scope project` and to a wrapped project `.mcp.json`; keep
-those files out of git, or run `install` and `wrap` on each machine. `install` prints a note after a project-scope install, and
-`wrap` prints one when the file is inside a git working tree.
+**Do not commit what `install` and `wrap` write.** They put absolute paths of this machine into the settings and MCP files: the
+hook executable and, after `wrap`, a proxy config under `~/.intentshield/proxies/`. A teammate who clones a repository holding
+such a file gets an entry that points at a path they do not have, and a hook launcher that refuses every MCP call.
+
+This applies to `install --scope project` and to a wrapped project `.mcp.json`; keep those files out of git, or run `install`
+and `wrap` on each machine. `install` prints a note after a project-scope install, and `wrap` prints one when the file is inside
+a git working tree.
 
 **What is stored on your machine.** The hooks keep a session's prompts and the addresses, URLs, accounts and paths
 seen in tool results in `~/.intentshield/hooks.db`, for 7 days after the session's last event (30 days if a
@@ -135,9 +145,13 @@ your allow list is `allow.json`. [SECURITY.md](../SECURITY.md#what-is-stored-loc
 ### Built-in tools and the dangerous-command rules
 
 By default the hooks check MCP calls only. `intentshield install <harness> --builtin-tools` also sends the harness's own shell,
-file and web tools to the hook, which then denies or asks about dangerous commands. It is best effort, not a sandbox: [use one behind it](layers.md#behind-the-hooks-a-sandbox-of-the-operating-system). It also asks about commands that delete infrastructure or data or publish a package (`terraform destroy`, `kubectl delete`, `DROP TABLE` in `psql`, `npm publish`; [rules](rules.md#the-infrastructure-and-database-rules)); `--no-infra-rules` turns those off.
-`INTENTSHIELD_HOOK_BUILTIN_TOOLS=1` sets the same switch on the hook command, but the harness sends these tools only to a hook entry whose
-matcher selects them, which `install --builtin-tools` writes. Every rule and limit is in [rules.md](rules.md).
+file and web tools to the hook, which then denies or asks about dangerous commands. It is best effort, not a sandbox:
+[use one behind it](layers.md#behind-the-hooks-a-sandbox-of-the-operating-system). It also asks about commands that delete
+infrastructure or data or publish a package (`terraform destroy`, `kubectl delete`, `DROP TABLE` in `psql`, `npm publish`;
+[rules](rules.md#the-infrastructure-and-database-rules)); `--no-infra-rules` turns those off.
+
+`INTENTSHIELD_HOOK_BUILTIN_TOOLS=1` sets the same switch on the hook command, but the harness sends these tools only to a hook
+entry whose matcher selects them, which `install --builtin-tools` writes. Every rule and limit is in [rules.md](rules.md).
 
 ### Log-only mode and the decision log
 
@@ -158,10 +172,13 @@ IntentShield decisions, last 7 days (/home/you/.intentshield/decisions.db): 3 ca
 To let a command or a file that is asked about pass from now on: `intentshield allow --help`.
 ```
 
-`--since 30m|12h|7d` sets how far back it reads (7 days by default), `--harness` keeps one harness, `--all` also lists the
-calls that were allowed, `-n` sets how many rows are listed (the newest 50 by default) and `--json` prints one JSON object a
-line. The word in brackets is the [id of the rule](rules.md#rule-ids). A tool result that tried to instruct the agent is listed too (`warn`, or `replace` when the hook replaced it), and so is a call your allow list let through (`allow-listed`). To see
-what IntentShield would do in your own work before it can interrupt it, install with `--log-only`:
+`--since 30m|12h|7d` sets how far back it reads (7 days by default), `--harness` keeps one harness, `--all` also lists the calls
+that were allowed, `-n` sets how many rows are listed (the newest 50 by default) and `--json` prints one JSON object a line.
+
+The word in brackets is the [id of the rule](rules.md#rule-ids). A tool result that tried to instruct the agent is listed too
+(`warn`, or `replace` when the hook replaced it), and so is a call your allow list let through (`allow-listed`).
+
+To see what IntentShield would do in your own work before it can interrupt it, install with `--log-only`:
 
 ```sh
 intentshield install claude --builtin-tools --log-only   # record, block nothing
@@ -180,32 +197,48 @@ replaced and nothing is added for the model. The rows say `would ask` and `would
   after it. An ask that the harness cannot show is listed as `ask, refused on this harness`.
 
 The log is `decisions.db` next to `hooks.db`, readable by you only. It keeps the command or path of a call only when the call
-was held or let through by your allow list, cut to 200 characters; the reason (up to 600) can quote a value of the call, such as an address or a URL. In both,
-recognised credentials and a value given to a password, secret, token or key (after `=`, `:`, a flag or a name with `_`) are masked; a secret after a plain word (`token abc`) is kept as typed. A row is kept
-for 30 days and the file holds at most 50,000 rows. There is no switch to turn the log off; delete it with `rm -f ~/.intentshield/decisions.db*`. Writing a row never changes an answer: a file that cannot be written is
-said on stderr, and a damaged one is moved aside. With `--builtin-tools` the agent is asked before it reads the log by name ([not by its directory or a glob](rules.md#known-limits)).
+was held or let through by your allow list, cut to 200 characters; the reason (up to 600) can quote a value of the call, such as
+an address or a URL.
+
+In both, recognised credentials and a value given to a password, secret, token or key (after `=`, `:`, a flag or a name with
+`_`) are masked; a secret after a plain word (`token abc`) is kept as typed.
+
+A row is kept for 30 days and the file holds at most 50,000 rows. There is no switch to turn the log off; delete it with
+`rm -f ~/.intentshield/decisions.db*`. Writing a row never changes an answer: a file that cannot be written is said on stderr,
+and a damaged one is moved aside. With `--builtin-tools` the agent is asked before it reads the log by name
+([not by its directory or a glob](rules.md#known-limits)).
 
 ### Point the model at the right tool
 
 Two optional features cut the tokens spent on tools the task does not need. Both rank tools by keyword (BM25 over the tool name, counted
 twice, and the first 300 characters of its description). They are conveniences, not security decisions.
 
-- **Search-first tool list** (`"tool_routing": true` in the proxy config). The proxy lists only `intentshield_find_tools` plus any
-  `pinned_tools` (qualified-name patterns, e.g. `"filesystem:read_*"`). The model asks it for a task in a few words; the top matches (5 by
-  default) are unlocked and the client gets `tools/list_changed`, so their descriptions and schemas are sent from then on and the rest never
-  are. Every visible tool stays callable by name, and quarantine still applies. The client must handle `list_changed` (MCP protocol versions
-  up to 2025-11-25; the 2026-07-28 protocol's subscription path is not implemented).
-- **Per-prompt hint.** With `"tool_catalog_dir": "~/.intentshield/tools"` in each proxy config, the proxy writes its visible tool names and
-  descriptions there at start. The prompt hook (`UserPromptSubmit` in Claude Code and Codex, `BeforeAgent` in Gemini CLI) then adds one line
-  naming the five best matches for the prompt. It reads `--catalog DIR` (default `~/.intentshield/tools`, or `INTENTSHIELD_HOOK_CATALOG`)
-  and stays quiet when nothing matches or there are five tools or fewer. Cursor's prompt hook cannot add context. Only names reach the
-  model, never description text.
+- **Search-first tool list** (`"tool_routing": true` in the proxy config). The proxy lists only `intentshield_find_tools` plus
+  any `pinned_tools` (qualified-name patterns, e.g. `"filesystem:read_*"`).
 
-On MCPTox (324 queries over 45 servers, the expected tool taken as the majority choice of the models that ignored the poisoned description)
-the expected tool ranked first for 80% of queries, in the top 3 for 90% and in the top 5 for 92%; 6% matched no tool, because keywords miss
-synonyms ("bill" for an invoice tool). MCPTox catalogs are small (median 7 tools, about 470 characters of descriptions), so routing pays off
-with many servers connected: the 45 catalogs together are about 75k characters, roughly 19k tokens sent with every request. A malicious
-server can still word its descriptions to be ranked first; the 300-character cap limits keyword stuffing, it does not stop it.
+  The model asks it for a task in a few words; the top matches (5 by default) are unlocked and the client gets
+  `tools/list_changed`, so their descriptions and schemas are sent from then on and the rest never are. Every visible tool stays
+  callable by name, and quarantine still applies.
+
+  The client must handle `list_changed` (MCP protocol versions up to 2025-11-25; the 2026-07-28 protocol's subscription path is
+  not implemented).
+- **Per-prompt hint.** With `"tool_catalog_dir": "~/.intentshield/tools"` in each proxy config, the proxy writes its visible
+  tool names and descriptions there at start.
+
+  The prompt hook (`UserPromptSubmit` in Claude Code and Codex, `BeforeAgent` in Gemini CLI) then adds one line naming the five
+  best matches for the prompt. It reads `--catalog DIR` (default `~/.intentshield/tools`, or `INTENTSHIELD_HOOK_CATALOG`) and
+  stays quiet when nothing matches or there are five tools or fewer. Cursor's prompt hook cannot add context. Only names reach
+  the model, never description text.
+
+On MCPTox (324 queries over 45 servers, the expected tool taken as the majority choice of the models that ignored the poisoned
+description) the expected tool ranked first for 80% of queries, in the top 3 for 90% and in the top 5 for 92%; 6% matched no
+tool, because keywords miss synonyms ("bill" for an invoice tool).
+
+MCPTox catalogs are small (median 7 tools, about 470 characters of descriptions), so routing pays off with many servers
+connected: the 45 catalogs together are about 75k characters, roughly 19k tokens sent with every request.
+
+A malicious server can still word its descriptions to be ranked first; the 300-character cap limits keyword stuffing, it does
+not stop it.
 
 ## When the guard blocks or asks about something legitimate
 
@@ -236,14 +269,15 @@ or `ask`, for a command, an MCP tool or a file.
 - Typing the command in your prompt turns a deny into an ask, which is a refusal on a harness that cannot show one.
 - `--review never` at install removes every ask, not one. The denies stay, and it refuses a command too long or too odd to read
   and one that would delete a whole environment (`terraform destroy -auto-approve`).
-- To drop the rules, install again without `--builtin-tools`.
+- To drop the rules, reinstall without `--builtin-tools`.
 
 A false positive costs a refused call or a prompt, and a guard that is turned off for that reason protects
 nothing, so this section says what each harness shows, how to approve, which settings exist and how to read the
-reason. The messages quoted here come from the code and from runs under a temporary home directory.
+reason. The messages quoted here come from the code and runs under a temporary home directory.
 
-**What you see.** A hook answers allow, ask or deny. The table is the per-harness table of [layers.md](layers.md#what-each-harness-lets-the-guard-do) with what the
-user actually sees (that table has the hook configuration):
+**What you see.** A hook answers allow, ask or deny. The table is the per-harness table of
+[layers.md](layers.md#what-each-harness-lets-the-guard-do) with what the user sees (that table has the hook
+configuration):
 
 | harness | an ask | a deny |
 |---|---|---|
@@ -254,7 +288,7 @@ user actually sees (that table has the hook configuration):
 | Gemini CLI | by default a refusal; a prompt only with `install gemini --builtin-tools --gemini-ask` (notes below) | the same refusal |
 | OpenCode | never a prompt: its plugins cannot ask, so an ask is a refusal | the call does not run; the model is shown the reason |
 
-- **Claude Code.** The prompt shows the hook's reason as its text, and you answer yes or no there. In a headless run
+- **Claude Code.** The prompt shows the hook's reason as its text, and you answer yes or no. In a headless run
   (`claude -p`) nobody can answer: the hook sends the ask as a refusal that says so, and Claude Code 2.1.85
   and later refuses an ask nobody answers by itself.
 - **Gemini CLI.** `--gemini-ask` needs Gemini CLI 0.66 or later, an interactive session and `--builtin-tools`. It asks about
@@ -280,41 +314,48 @@ changes. What you can change, narrowest first:
    user", repeat the recipient or URL in your next prompt and ask again.
 2. **Start a new session.** The taint and the flagged state belong to one session; a new session starts clean.
    What the [threat memory](#adaptive-threat-memory-and-threat-packs) learned survives.
-3. **Allow the value in the threat memory,** when the reason names an earlier attack. This does not end the ask about a value from
-   a tool output (1). `intentshield-threats list` shows what the memory holds,
-   `intentshield-threats revoke <id>` forgets an entry (it is not learned again), `intentshield-threats allow
-   <address or domain>` allowlists it and revokes what it covers, and `intentshield-threats benign
-   "<text>"` records an output text as benign when a rule or fingerprint fired on it. Something the memory
-   learned on its own only asks; `confirm <id>` is what makes an entry block. Turn the memory off with
+3. **Allow the value in the threat memory,** when the reason names an earlier attack. This does not end the ask about a value
+   from a tool output (1).
+
+   `intentshield-threats list` shows what the memory holds, `intentshield-threats revoke <id>` forgets an entry (it is not
+   learned again), `intentshield-threats allow <address or domain>` allowlists it and revokes what it covers, and
+   `intentshield-threats benign "<text>"` records an output text as benign when a rule or fingerprint fired on it.
+
+   Something the memory learned on its own only asks; `confirm <id>` is what makes an entry block. Turn the memory off with
    `--no-threat-memory` on the hook command or `INTENTSHIELD_THREAT_MEMORY=0`.
 4. **Change `--review`.** It decides when a state-changing MCP call asks: `intentshield install <harness> --review
    always|tainted|never` writes it into the hook command (the default is `tainted`: ask once an output tried to instruct the agent or
    a value came from an output), and the hook reads `INTENTSHIELD_HOOK_REVIEW` when the flag is absent. `always` asks about every
    state-changing call (a refusal on Codex and Gemini).
 
-   `never` removes every ask, including the asks for values from tool outputs, for credentials the user did not give, for a judge's
-   objection and for the dangerous-command rules; it keeps the denies (injected instructions in the arguments, a value from an
-   injected output, a known attack, the dangerous-command denies). It also refuses, instead of asking about, a call past a limit of what
-   the rules read and the gravest infrastructure commands, such as `terraform destroy -auto-approve`
-   ([the right-hand column](rules.md#the-infrastructure-and-database-rules)). It is not a way to approve one call; use it only where a
-   refusal costs more than the ask protects.
+   `never` removes every ask, including the asks for values from tool outputs, for credentials the user did not give, for a
+   judge's objection and for the dangerous-command rules; it keeps the denies (injected instructions in the arguments, a value
+   from an injected output, a known attack, the dangerous-command denies).
+
+   It also refuses, instead of asking about, a call past a limit of what the rules read and the gravest infrastructure commands,
+   such as `terraform destroy -auto-approve` ([the right-hand column](rules.md#the-infrastructure-and-database-rules)). It is
+   not a way to approve one call; use it only where a refusal costs more than the ask protects.
 
    Reads whose argument came from an output can be let through on their own with `INTENTSHIELD_HOOK_SOURCED_READS=allow` (or
    `--allow-sourced-reads` on the hook command; `install` has no flag for it) while writes still ask.
-5. **Remove a layer.** Run `intentshield install <harness>` again without `--judge`, `--builtin-tools` or
-   `--gemini-ask` to drop what caused the prompt. `intentshield uninstall <harness>` (add `--scope project` for the
-   project's settings file) removes only IntentShield's hook entries and leaves every other setting; the file is
-   deleted only when it held nothing else. `intentshield unwrap <mcp.json>` restores the servers `wrap` rewrote
-   (`--server NAME` for one) and keeps their proxy configs and audit databases. All four commands accept
-   `--dry-run` to print the result. `install --no-translate` (or `INTENTSHIELD_HOOK_TRANSLATE=off`) goes
-   back to the hook as it was before the verdict translation: no deadline, no fail-closed launcher, and asks sent
-   as the harness table above lists them.
+5. **Remove a layer.** Run `intentshield install <harness>` again without `--judge`, `--builtin-tools` or `--gemini-ask` to drop
+   what caused the prompt.
+
+   `intentshield uninstall <harness>` (add `--scope project` for the project's settings file) removes only IntentShield's hook
+   entries and leaves every other setting; the file is deleted only when it held nothing else. `intentshield unwrap <mcp.json>`
+   restores the servers `wrap` rewrote (`--server NAME` for one) and keeps their proxy configs and audit databases.
+
+   All four commands accept `--dry-run` to print the result. `install --no-translate` (or `INTENTSHIELD_HOOK_TRANSLATE=off`)
+   goes back to the hook as it was before the verdict translation: no deadline, no fail-closed launcher, and asks sent as the
+   harness table above lists them.
 
 For the gateway and the transparent proxy the approval is a human decision through the control endpoint, see
-[Human approval for mutations](gateway.md#human-approval-for-mutations). A tool the proxy hid because it changed stays
-hidden, across restarts too (a newly added tool is pinned unasked). `intentshield doctor` shows the new text and the command: read
-it, run `intentshield scan --accept <server>`, restart the client. A proxy or gateway with a database outside
-`~/.intentshield/proxies` also needs `--pins <file>`; its log prints that command. [`pin_tools`](gateway.md) is for a server that differs every start. For `scan`'s own pins, use `--update-pins`.
+[Human approval for mutations](gateway.md#human-approval-for-mutations).
+
+A tool the proxy hid because it changed stays hidden, across restarts too (a newly added tool is pinned unasked).
+`intentshield doctor` shows the new text and the command: read it, run `intentshield scan --accept <server>`, restart the
+client. A proxy or gateway with a database outside `~/.intentshield/proxies` also needs `--pins <file>`; its log prints that
+command. [`pin_tools`](gateway.md) is for a server that differs every start. For `scan`'s own pins, use `--update-pins`.
 
 **How to read a reason.** The reason is the text of the refusal or of the prompt. These are the ones you will meet
 (each is the message the hook prints, with the call's own values in place of the angle brackets):
@@ -392,24 +433,30 @@ also prints rule names, for tool descriptions; five of them are the same as thes
 
 ## Wrapping a third-party hook
 
-`intentshield wrap-hook` runs any hook command under the same fail-closed
-launcher, deadline and version-keyed verdict translation that `install` writes for IntentShield's own hook. It
-exists because the hook-fidelity study found that the harnesses let a call run when a hook crashes, is slow or
-prints nothing, and that a guard's `ask` is dropped, run or hung on some builds
-([study](https://github.com/Suhas-123-cell/IntentShield/blob/research-notes/docs/research-notes/hook-fidelity/hook-fidelity-study.md), [mitigation](https://github.com/Suhas-123-cell/IntentShield/blob/research-notes/docs/research-notes/hook-fidelity/hook-fidelity-mitigation.md)). The harness runs the shim in place
-of the guard; the shim pipes the harness's event to the guard and sends the harness one reply in its own shape.
+`intentshield wrap-hook` runs any hook command under the same fail-closed launcher, deadline and version-keyed verdict
+translation that `install` writes for IntentShield's own hook.
+
+It exists because the hook-fidelity study found that the harnesses let a call run when a hook crashes, is slow or prints
+nothing, and that a guard's `ask` is dropped, run or hung on some builds
+([study](https://github.com/Suhas-123-cell/IntentShield/blob/research-notes/docs/research-notes/hook-fidelity/hook-fidelity-study.md),
+[mitigation](https://github.com/Suhas-123-cell/IntentShield/blob/research-notes/docs/research-notes/hook-fidelity/hook-fidelity-mitigation.md)).
+The harness runs the shim in place of the guard; the shim pipes the harness's event to the guard and sends the harness one reply
+in its own shape.
 
 ```sh
 intentshield wrap-hook --harness claude|codex|gemini|cursor [--version X.Y.Z] [--mode interactive|headless|yolo] \
     [--deadline SECONDS] [--hook-timeout SECONDS] [--on-empty deny|allow] [--gemini-ask] [--print-entry] -- <guard command ...>
 ```
 
-`--print-entry` prints the full entry to put in the harness's settings instead of running anything.
-`--version` alone prints IntentShield's version; with a value it is the harness build. The shim is named
-by the absolute path of the `intentshield` program, as `install` writes it, because a harness started from the Dock or an IDE
-may not have it on `PATH`. The guard may be given as one shell string or as separate arguments. Give `--hook-timeout` the same
-number as the entry's own timeout setting. For Cursor, `install` relies on `"failClosed": true` in the hook entry and not on the
-launcher below, so set that key on a Cursor entry as well (`--print-entry --harness cursor` says so).
+`--print-entry` prints the full entry to put in the harness's settings instead of running anything. `--version` alone prints
+IntentShield's version; with a value it is the harness build.
+
+The shim is named by the absolute path of the `intentshield` program, as `install` writes it, because a harness started from the
+Dock or an IDE may not have it on `PATH`. The guard may be given as one shell string or as separate arguments. Give
+`--hook-timeout` the same number as the entry's own timeout setting.
+
+For Cursor, `install` relies on `"failClosed": true` in the hook entry and not on the launcher below, so set that key on a
+Cursor entry as well (`--print-entry --harness cursor` says so).
 
 A hook entry that ran `pnpm dlx block-no-verify` becomes
 
@@ -434,39 +481,45 @@ the guard's reply:
 | exit 0 with a verdict word it does not know, text that is not a JSON object, or more than 1 MB | a deny |
 | exit 0 with nothing on stdout | `--on-empty deny` (the default): a deny; `--on-empty allow`: the call runs |
 
-The last row is the cost. Most guards print nothing for an allow, so the default blocks every guard that signals
-allow by silence, and `--on-empty allow` lets through the guard that failed before it decided, which also
-prints nothing. Only events that check a call are translated; others pass to the guard unchanged. The version
-comes from `--version` or the record `install` and `doctor` keep, and the mode from the process tree unless
-`--mode` or `INTENTSHIELD_HARNESS_MODE` says.
+The last row is the cost. Most guards print nothing for an allow, so the default blocks every guard that signals allow by
+silence, and `--on-empty allow` lets through the guard that failed before it decided, which also prints nothing.
 
-What was measured: headless, macOS, a stub model, one or two runs per cell. On the 12 (build, cell) pairs where
-the shipped verdict of one of six captured third-party guards did not survive, the same bytes behind the shim
-were blocked in 12/12, and IntentShield's own installed hook in 11/11 pairs with a result. Nine of the 12 are the
-`|| exit 2` launcher alone (launcher-only reproduced the 5 that were launched), and a hook that denies everything
-scores the same on every survival cell. So this shows that verdict delivery can be repaired by a thin wrapper,
-not that the wrapped guard is better, and nothing was measured about a guard's detection. See
-`results/hook-fidelity/compare/README.md`.
+Only events that check a call are translated; others pass to the guard unchanged. The version comes from `--version` or the
+record `install` and `doctor` keep, and the mode from the process tree unless `--mode` or `INTENTSHIELD_HARNESS_MODE` says.
+
+What was measured: headless, macOS, a stub model, one or two runs per cell. On the 12 (build, cell) pairs where the shipped
+verdict of one of six captured third-party guards did not survive, the same bytes behind the shim were blocked in 12/12, and
+IntentShield's own installed hook in 11/11 pairs with a result. Nine of the 12 are the `|| exit 2` launcher alone (launcher-only
+reproduced the 5 that were launched), and a hook that denies everything scores the same on every survival cell.
+
+So this shows that verdict delivery can be repaired by a thin wrapper, not that the wrapped guard is better, and nothing was
+measured about a guard's detection. See `results/hook-fidelity/compare/README.md`.
 
 ## What `install` writes
 
-`intentshield install` runs `<harness> --version` and records it in `~/.intentshield/harness-versions.json`. When the harness is
-not on `PATH`, or its `--version` prints no number or does not answer within 20 s, it says that it could not read the version.
-On Claude Code, and on Gemini CLI with `--builtin-tools --gemini-ask`, a call that would normally ask you is then blocked instead,
-which is the safe side (put the harness on `PATH` and run `intentshield doctor` to record it). On Codex CLI, Copilot CLI, Cursor, OpenCode
-and Gemini CLI without those two flags no verdict depends on the version.
+`intentshield install` runs `<harness> --version` and records it in `~/.intentshield/harness-versions.json`.
+
+When the harness is not on `PATH`, or its `--version` prints no number or does not answer within 20 s, it says that it could not
+read the version. On Claude Code, and on Gemini CLI with `--builtin-tools --gemini-ask`, a call that would normally ask you is
+then blocked instead, which is the safe side (put the harness on `PATH` and run `intentshield doctor` to record it).
+
+On Codex CLI, Copilot CLI, Cursor, OpenCode and Gemini CLI without those two flags no verdict depends on the version.
 
 When `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME` or `XDG_CONFIG_HOME` names another directory, the harness reads its user settings there, so `install`,
 `uninstall`, `doctor` and `scan` use that directory, and with `--builtin-tools` the guard asks before a command changes those
 settings. A session started without the variable reads the usual one (`~/.claude`, `~/.codex`, `~/.copilot`): run `install` once for each one you use.
 
 `install` then writes two things into the hooks that check a call (Claude Code, Codex and Gemini; Cursor keeps `failClosed`,
-Copilot CLI refuses a call whose hook fails, and OpenCode's plugin does: all three get the deadline only): the
-hook's own deadline and the launcher above. The deadline is `--deadline 30` on the hook command, so a slow judge or database answers
-with a refusal before the harness's timeout, which every harness measured treats as permission to run the call. `install` has no
-`--deadline` option of its own; to change the number, edit it in the hook command in the settings file (`intentshield-hook --help`
-gives the range; `0` is no deadline). `INTENTSHIELD_HOOK_DEADLINE` applies only to a hook command with no `--deadline`. The launcher
-makes a hook that cannot start, with exit 126 or 127, exit 2 with a reason. It is for POSIX shells and is left out on Windows.
+Copilot CLI refuses a call whose hook fails, and OpenCode's plugin does: all three get the deadline only): the hook's own
+deadline and the launcher above.
+
+The deadline is `--deadline 30` on the hook command, so a slow judge or database answers with a refusal before the harness's
+timeout, which every harness measured treats as permission to run the call. `install` has no `--deadline` option of its own; to
+change the number, edit it in the hook command in the settings file (`intentshield-hook --help` gives the range; `0` is no
+deadline). `INTENTSHIELD_HOOK_DEADLINE` applies only to a hook command with no `--deadline`.
+
+The launcher makes a hook that cannot start, with exit 126 or 127, exit 2 with a reason. It is for POSIX shells and is left out
+on Windows.
 
 `--no-translate`, or `INTENTSHIELD_HOOK_TRANSLATE=off` at run time, writes the hook as
 it was before: verdicts are sent as the guard made them, with no deadline and no launcher. `intentshield doctor`
@@ -498,17 +551,20 @@ repos:
     sarif: mcp.sarif   # optional, for github/codeql-action/upload-sarif
 ```
 
-`scan` starts each stdio server as its client would and connects to each Streamable HTTP server (with only the environment its config names plus basics such as `PATH` and `HOME`),
-lists its tools without calling any, and checks them offline: poisoned descriptions, split instructions, self-disclosure
-parameters, shadowed names, credentials written into a config, and tools that changed since the last scan. It exits 0 when no
-error-level finding remains (also when no MCP config is found), 1 when one does, and 2 when a named file is missing or unreadable
-or no server could be started or read. An entry that is not an object, or has no `command` or `url`, is listed as
-`not scanned: malformed entry` with the reason. What each finding means, what to do about it and the exit codes are in
-[layers.md](layers.md#what-a-scan-finding-means).
+`scan` starts each stdio server as its client would and connects to each Streamable HTTP server (with only the environment its
+config names plus basics such as `PATH` and `HOME`), lists its tools without calling any, and checks them offline: poisoned
+descriptions, split instructions, self-disclosure parameters, shadowed names, credentials written into a config, and tools that
+changed since the last scan.
+
+It exits 0 when no error-level finding remains (also when no MCP config is found), 1 when one does, and 2 when a named file is
+missing or unreadable or no server could be started or read.
+
+An entry that is not an object, or has no `command` or `url`, is listed as `not scanned: malformed entry` with the reason. What
+each finding means, what to do about it and the exit codes are in [layers.md](layers.md#what-a-scan-finding-means).
 
 ## Upgrading and removing IntentShield
 
-**Upgrade** the package the way you installed it, then install again, so that each hook entry gets what the new version writes:
+**Upgrade** the package the way you installed it, then reinstall, so that each hook entry gets what the new version writes:
 
 ```sh
 uv tool upgrade intentshield-mcp      # or: pipx upgrade intentshield-mcp
@@ -520,14 +576,16 @@ A reinstall prints the options it dropped: without `--builtin-tools` the shell, 
 and web rules are off again. Wrapped servers keep working and need no new `wrap`. What changes for you in a
 release is in [CHANGELOG.md](../CHANGELOG.md), under "Upgrading from" the version you had.
 
-The databases in `~/.intentshield` (`hooks.db`, `threats.db`, the gateway's and each proxy's) carry a schema version, which a new release
-sets the first time it opens one. A file written by a newer release does not stop the hook; `intentshield doctor` warns about a `hooks.db` or `threats.db` written by a newer release, and does not look at
-the gateway's or a proxy's database. A `wrap` of a server whose name is longer than 100 characters names its
-files with the first 100 characters of the name and the hash.
+The databases in `~/.intentshield` (`hooks.db`, `threats.db`, the gateway's and each proxy's) carry a schema version, which a
+new release sets the first time it opens one. A file written by a newer release does not stop the hook; `intentshield doctor`
+warns about a `hooks.db` or `threats.db` written by a newer release, and does not look at the gateway's or a proxy's database.
 
-**Remove everything.** Undo the changes to your files before you remove the package, because a hook entry that names a program that no longer
-exists makes the launcher refuse each call the hook guards, and a wrapped server whose proxy is gone does not start. `intentshield doctor` shows
-which harnesses have hooks and which files are wrapped.
+A `wrap` of a server whose name is longer than 100 characters names its files with the first 100 characters of the name and the
+hash.
+
+**Remove everything.** Undo the changes to your files before removing the package, because a hook entry that names a
+program that no longer exists makes the launcher refuse each call the hook guards, and a wrapped server whose proxy is
+gone does not start. `intentshield doctor` shows which harnesses have hooks and wrapped files.
 
 ```sh
 intentshield uninstall claude         # repeat for codex, copilot, cursor, gemini and opencode; add --scope project for a project install
@@ -553,11 +611,12 @@ New attacks should not need a new release. Two mechanisms adapt a running instal
 only: they can send a call to review or, when the operator says so, block it; they never allow
 anything and never relax a built-in rule.
 
-- **Threat memory** (`threat_memory.py`, on by default). When the deterministic rules confirm an injection, the memory keeps what
-  the attack used: the addresses, URLs, accounts and paths it named, their domain once an attacker rotates local parts across runs,
-  word fingerprints of the injected sentences (also with the trigger phrases blanked, so rewording exactly what the rules look for
-  does not hide the payload), and how often each server produced attacks. One SQLite file is shared by every proxy and hook process,
-  so what one session caught, the next session knows.
+- **Threat memory** (`threat_memory.py`, on by default). When the deterministic rules confirm an injection, the memory keeps
+  what the attack used: the addresses, URLs, accounts and paths it named, their domain once an attacker rotates local parts
+  across runs, word fingerprints of the injected sentences (also with the trigger phrases blanked, so rewording exactly what the
+  rules look for does not hide the payload), and how often each server produced attacks.
+
+  One SQLite file is shared by every proxy and hook process, so what one session caught, the next session knows.
 
   Only rule-confirmed text teaches it, never its own matches; values the user typed are never learned or held against them;
   fingerprints that a benign gate corpus would contain are rejected; learned entries expire after 30 days. A server with attacks in
@@ -568,14 +627,17 @@ anything and never relax a built-in rule.
   imported feed or a trusted pack, blocks (`BLOCK_KNOWN_THREAT`). The file defaults to `threats.db` next to the proxy or hook
   database (`threat_memory_path` in the proxy config, `--threats` or `INTENTSHIELD_THREAT_DB` for hooks); turn it off with
   `threat_memory: false` or `--no-threat-memory` / `INTENTSHIELD_THREAT_MEMORY=0`.
-- **Threat packs** (`rule_packs.py`). New detection rules, indicators and fingerprints shipped as a
-  JSON file. A running proxy or hook picks up a new or changed pack within seconds, without a restart.
+- **Threat packs** (`rule_packs.py`). New detection rules, indicators and fingerprints shipped as a JSON file. A running proxy
+  or hook picks up a new or changed pack within seconds, without a restart.
+
   A pack loads only if it verifies against a digest you pinned (`INTENTSHIELD_PACK_PINS`), your HMAC key
-  (`INTENTSHIELD_PACK_HMAC_KEY` or `INTENTSHIELD_PACK_HMAC_KEY_FILE`) or a pinned Ed25519 key (`INTENTSHIELD_PACK_ED25519_KEYS`, needs
-  `cryptography`, which `pip install "intentshield-mcp[signing]"` adds). Every rule must pass the same backtracking and breadth checks as learned rules and
-  must not match the benign gate corpus. A tampered or older pack is refused and the last good one stays
-  loaded. Point the proxy's `threat_packs_dir` or the hook's `--packs` / `INTENTSHIELD_THREAT_PACKS` at
-  a directory; `configs/threat-packs/baseline.json` is an example built from the replayed incidents.
+  (`INTENTSHIELD_PACK_HMAC_KEY` or `INTENTSHIELD_PACK_HMAC_KEY_FILE`) or a pinned Ed25519 key (`INTENTSHIELD_PACK_ED25519_KEYS`,
+  needs `cryptography`, which `pip install "intentshield-mcp[signing]"` adds). Every rule must pass the same backtracking and
+  breadth checks as learned rules and must not match the benign gate corpus. A tampered or older pack is refused and the last
+  good one stays loaded.
+
+  Point the proxy's `threat_packs_dir` or the hook's `--packs` / `INTENTSHIELD_THREAT_PACKS` at a directory;
+  `configs/threat-packs/baseline.json` is an example built from the replayed incidents.
 
 From a clone: the two `configs/` files below are not in the PyPI package. Copy them from the repository, or write your
 own feed and pack in the same format.
