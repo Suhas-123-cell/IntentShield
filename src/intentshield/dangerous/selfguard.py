@@ -9,11 +9,12 @@ import re
 from contextvars import ContextVar
 from dataclasses import replace
 from pathlib import Path
-from typing import Callable, ParamSpec, TypeVar
+from typing import Callable, ParamSpec, TypeVar, cast
 
 from intentshield import winpaths
 
 from .core import (
+    _CALL_PATHS,
     _MAX_DEPTH,
     _PATH_CAP,
     _PATH_CAP_WHY,
@@ -50,6 +51,19 @@ def _own(rule: Callable[_P, _R | None]) -> Callable[_P, _R | None]:
             _note_own()
         return found
     return noted
+
+
+def _once(rule: Callable[_P, _R]) -> Callable[_P, _R]:
+    """``rule`` answers once in a call for the same path (its first argument): a line may name one path thousands of times."""
+    @functools.wraps(rule)
+    def kept(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        call, key = _CALL_PATHS.get(), (rule.__name__, *args, *kwargs.values())
+        if call is None or len(str(args[0])) > _PATH_CAP:   # a path over the limit is noted each time
+            return rule(*args, **kwargs)
+        if key not in call.guards:
+            call.guards[key] = rule(*args, **kwargs)
+        return cast(_R, call.guards[key])
+    return kept
 
 
 _MACHINE_DIR = "/etc/intentshield"   # the rules for every account of the machine
@@ -256,6 +270,17 @@ def _relocated_opencode(path: str, directory: bool = False, whole: bool = True) 
     return False
 
 
+def _named_opencode(path: str) -> bool:
+    """``path`` is the config file that ``OPENCODE_CONFIG`` names, by its name or as that variable."""
+    value = os.environ.get("OPENCODE_CONFIG", "").strip()
+    if not value or "\n" in value:
+        return False
+    if re.fullmatch(r"\$(?:OPENCODE_CONFIG|\{OPENCODE_CONFIG(?::?[-?][^}]*)?\})", path.strip("\"'")):
+        return True
+    written = posixpath.normpath(winpaths.posix(os.path.expanduser(value)).replace("\\", "/"))
+    return written.startswith("/") and not {written.lower(), _real(written).lower()}.isdisjoint(_relocated_spellings(path))
+
+
 def _relocated_settings(path: str) -> bool:
     """``path`` is a hook settings file in a directory that ``CLAUDE_CONFIG_DIR`` or ``CODEX_HOME`` names."""
     moved = _relocated_dirs()
@@ -383,6 +408,7 @@ def _state_dir_taken(path: str, whole: bool) -> bool:
 
 
 @_own
+@_once
 def guard_surface(path: str) -> tuple[str, str] | None:
     """(decision, why) when ``path`` holds the hook settings of a harness, IntentShield's own state (database, API key), its
     programs, its installed package or an MCP client file that runs a server behind its proxy: what an agent would change to
@@ -400,7 +426,7 @@ def guard_surface(path: str) -> tuple[str, str] | None:
         return ASK, "the hook settings of a harness or IntentShield's own state, which is how the guard is switched off"
     if _PROGRAM.search(n) or _SITE_PACKAGE.search(n):
         return ASK, _WHY_PROGRAM
-    if _relocated_settings(p) or _relocated_opencode(p) or _state_file(p):
+    if _relocated_settings(p) or _relocated_opencode(p) or _named_opencode(p) or _state_file(p):
         return ASK, "the hook settings of a harness or IntentShield's own state, which is how the guard is switched off"
     if _plugin_file(p):
         return ASK, _WHY_PLUGIN
@@ -452,7 +478,8 @@ def _takes_github_hooks(p: str, whole: bool) -> bool:
     if posixpath.basename(directory).lower() != ".github" or not (absolute := _absolute(directory)):
         return False
     try:
-        return any(entry.name.lower().endswith(".json") for name in taken for entry in Path(absolute, name).glob("*")
+        return any(entry.name.lower().endswith(".json") for name in taken
+                   for entry in Path(winpaths.on_disk(absolute), name).glob("*")
                    if name == "hooks" or entry.name.lower().startswith("settings"))
     except OSError:
         return False
@@ -482,12 +509,13 @@ def _holds_rules(start: str) -> bool:
     """The rules of a repository lie on the disk below ``start``, in its own ``.intentshield``."""
     directory = _absolute(_PWD_HEAD.sub(".", start))
     try:
-        return bool(directory) and Path(directory, ".intentshield", _RULES_FILE).is_file()
+        return bool(directory) and Path(winpaths.on_disk(directory), ".intentshield", _RULES_FILE).is_file()
     except (OSError, ValueError):
         return False
 
 
 @_own
+@_once
 def guard_dir(path: str, whole: bool = True) -> tuple[str, str] | None:
     """(decision, why) when removing, moving or (recursively) changing ``path`` takes the hook settings with it: the directory
     that holds them (``~/.claude``, ``.codex``, ``.cursor``, ``.gemini``, ``.claude/hooks``), spelled alone (when ``whole``: the

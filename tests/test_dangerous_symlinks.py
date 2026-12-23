@@ -13,7 +13,7 @@ import pytest
 from platforms import posix_only
 from timelimits import within
 
-from intentshield import dangerous
+from intentshield import dangerous, winpaths
 from intentshield.dangerous import links
 
 KEY = "-----BEGIN OPENSSH PRIVATE KEY-----\nnot a real key\n-----END OPENSSH PRIVATE KEY-----\n"
@@ -249,7 +249,7 @@ def test_a_call_that_names_more_paths_than_the_budget_is_asked_about(world, monk
 def test_no_cwd_and_a_relative_path_leave_the_path_as_it_is(world):
     assert links.real_path("notes.txt", "") is None
     assert links.real_path("notes.txt", "relative/dir") is None
-    assert links.real_path("notes.txt", str(world["proj"])) == str(world["home"] / ".ssh" / "id_rsa")
+    assert links.real_path("notes.txt", str(world["proj"])) == winpaths.posix(str(world["home"] / ".ssh" / "id_rsa"))
 
 
 # --- the hook: the file tools, the shell tool and a patch -----------------------------------------------------------------

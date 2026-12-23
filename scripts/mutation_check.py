@@ -4,8 +4,9 @@
     python scripts/mutation_check.py approval   # those whose name contains the word
 
 Each mutant replaces one piece of text in one source file of a copy of the repository and runs the tests listed for it. One that
-no test notices is reported, and the exit code is 1. It is a fixed list, not a search: add a mutant with each new check that
-nothing else would miss. ``tests/test_mutation_list.py`` fails when a listed piece of text is no longer in its file."""
+no test notices is reported, and the exit code is 1; so is one whose tests fail on the unchanged code too. It is a fixed list, not
+a search: add a mutant with each new check that nothing else would miss. ``tests/test_mutation_list.py`` fails when a listed
+piece of text is no longer in its file."""
 from __future__ import annotations
 
 import os
@@ -71,33 +72,65 @@ MUTANTS = (
            "if named := next(((a, level) for a in argv[3:] if (level := _cred_level(a))), None):",
            "if named := None:",
            "harmless_commands"),
-    Mutant("harmless: a function that names another is no bomb", "dangerous/rules.py",
-           'or names.intersection(re.findall(r"[\\w:.-]+", body)):',
-           "or False:",
+    Mutant("harmless: docker config stores what the line does not name", "dangerous/analysis.py",
+           'elif _bin(argv[2]) == "create" and any(a == "-" or _UNKNOWN_WORD.search(a) for a in argv[3:]):',
+           "elif False:",
+           "harmless_commands"),
+    Mutant("harmless: a function that names itself is no bomb", "dangerous/rules.py",
+           'return (name not in re.findall(r"[\\w:.-]+", body) and',
+           "return (",
+           "harmless_commands"),
+    Mutant("harmless: anything may stand beside such a function", "dangerous/rules.py",
+           "{*_programs(around)} <= {name, *_BESIDE}",
+           "bool(around)",
+           "harmless_commands"),
+    Mutant("harmless: a function that the shell calls by itself is no bomb", "dangerous/rules.py",
+           "if not found or _CALLED_BY_SHELL.fullmatch(found[1]):",
+           "if not found:",
            "harmless_commands"),
     Mutant("harmless: a function in a loop is no bomb", "dangerous/rules.py",
-           "if len(data) != len(text) or _RUN_AGAIN.search(text):",
-           "if len(data) != len(text):",
+           "not _PLAIN_TEXT.fullmatch(around) or _RUN_AGAIN.search(text):",
+           "not _PLAIN_TEXT.fullmatch(around):",
            "harmless_commands"),
-    Mutant("harmless: bash -n with more options", "dangerous/analysis.py",
-           'if name == "bash" and (argv[1:3] == ["-n", "-c"] or argv[1:2] == ["-nc"]):',
-           'if name == "bash" and argv[1:2] in (["-n"], ["-nc"]):',
+    Mutant("harmless: bash -n with an option after -c", "dangerous/analysis.py",
+           'return len(code) == 1 and bool(re.match(r"[\\w\\s./:(]", payload(code[0])))',
+           "return len(code) > 0",
            "harmless_commands"),
     Mutant("harmless: a download that copies another file's mode", "dangerous/analysis.py",
-           ' and not any(a.startswith("-") for a in bare.argv):\n                    run = None   # the same',
-           ":\n                    run = None   # the same",
+           '\n                      and not any(a.startswith("-") for a in bare.argv)):',
+           "):",
+           "harmless_commands"),
+    Mutant("harmless: a download that something else on the line may run", "dangerous/analysis.py",
+           "elif (only_saves and re.fullmatch(",
+           "elif (re.fullmatch(",
+           "harmless_commands"),
+    Mutant("harmless: a newline ends every list", "shell/spelled.py",
+           'elif found["op"] == "\\n" and not words and reading.before in ("&&", "||", "|"):',
+           "elif False:",
+           "harmless_commands"),
+    Mutant("harmless: a name in quotes is exported", "shell/spelled.py",
+           " or _EXPORTS_ANY.search(command):",
+           ":",
            "harmless_commands"),
     Mutant("harmless: a path that is set only sometimes is known", "shell/spelled.py",
            "            if not self.certain:\n                self.held.append(name)\n",
            "",
            "harmless_commands"),
     Mutant("harmless: a variable that is set twice is known", "shell/spelled.py",
-           "if value and self.named[name] == 1 and",
-           "if value and",
+           "once = self.named[name] == self.bare[name] == 1 and",
+           "once =",
+           "harmless_commands"),
+    Mutant("harmless: an option with a name attached sets nothing", "shell/spelled.py",
+           " and name not in self.attached",
+           "",
+           "harmless_commands"),
+    Mutant("harmless: an assignment runs nothing after a download", "dangerous/analysis.py",
+           "words = (*stage.argv, *stage.assigns, *(target for _, target in stage.redirects))",
+           "words = stage.argv",
            "harmless_commands"),
     Mutant("harmless: a file that is sourced sets nothing", "shell/spelled.py",
-           ' or "\\r" in command or _MAY_SET_ANY.search(command):',
-           ":",
+           "if _MAY_SET_ANY.search(command.translate(_NO_QUOTES)) or",
+           "if",
            "harmless_commands"),
     Mutant("harmless: every command with such a path is judged once", "dangerous/analysis.py",
            'return bool(bare.argv) and _bin(bare.argv[0]) == "rm"',
@@ -785,6 +818,18 @@ MUTANTS = (
            '    return trimmed(posix(path).replace("\\\\", "/")) if WINDOWS else path',
            "    return trimmed(posix(path))",
            "windows_paths"),
+    Mutant("windows: the hooks of a .github directory are looked for without the drive", "dangerous/selfguard.py",
+           'for entry in Path(winpaths.on_disk(absolute), name).glob("*")',
+           'for entry in Path(absolute, name).glob("*")',
+           "windows_paths"),
+    Mutant("windows: a home in an unusual place is compared with its drive", "dangerous/paths.py",
+           'if any(winpaths.known(h).lower().startswith(s + "/")',
+           'if any(h.lower().startswith(s + "/")',
+           "windows_paths"),
+    Mutant("windows: the rules of a repository are not listed", "harness/ownrules.py",
+           "in repository_files(winpaths.posix(os.getcwd())):",
+           "in repository_files(os.getcwd()):",
+           "windows_paths"),
     Mutant("machine: an address that cannot be read stops the hook", "dangerous/machine.py",
            "    except ValueError:   # ",
            "    except KeyError:   # ",
@@ -826,7 +871,7 @@ def tests_of(mutant: Mutant) -> list[str]:
 
 
 def run(mutant: Mutant, root: Path = ROOT) -> str:
-    """"caught", or what went wrong."""
+    """"caught", or what went wrong. A mutant with no ``old`` text changes nothing: "SURVIVED" is then what it should be."""
     with tempfile.TemporaryDirectory(prefix="mutant-") as tmp:
         for name in COPIED:
             source = root / name
@@ -834,11 +879,12 @@ def run(mutant: Mutant, root: Path = ROOT) -> str:
                 shutil.copytree(source, Path(tmp, name), ignore=shutil.ignore_patterns("__pycache__"))
             elif source.exists():
                 shutil.copy(source, tmp)
-        path = Path(tmp, "src", "intentshield", mutant.file)
-        text = path.read_text(encoding="utf-8")
-        if text.count(mutant.old) != 1:
-            return f"the text to replace is there {text.count(mutant.old)} times"
-        path.write_text(text.replace(mutant.old, mutant.new), encoding="utf-8")
+        if mutant.old:
+            path = Path(tmp, "src", "intentshield", mutant.file)
+            text = path.read_text(encoding="utf-8")
+            if text.count(mutant.old) != 1:
+                return f"the text to replace is there {text.count(mutant.old)} times"
+            path.write_text(text.replace(mutant.old, mutant.new), encoding="utf-8")
         done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *tests_of(mutant)],
                               cwd=tmp, env={**os.environ, **QUIET}, capture_output=True, text=True, encoding="utf-8")
     if done.returncode == 1 and "\nFAILED " in done.stdout:
@@ -849,8 +895,13 @@ def run(mutant: Mutant, root: Path = ROOT) -> str:
 
 def main(words: list[str]) -> int:
     chosen = [m for m in MUTANTS if not words or any(word in m.name for word in words)]
+    plain = {name: Mutant("unchanged", "", "", "", name) for m in chosen for name in m.tests.split()}
     with ThreadPoolExecutor(int(os.environ.get("MUTATION_JOBS", "4"))) as pool:
+        unchanged = pool.map(run, plain.values())
         results = list(pool.map(run, chosen))
+    broken = {name for name, result in zip(plain, unchanged) if result != "SURVIVED"}   # a test that always fails notices nothing
+    results = ["its tests fail without it" if result == "caught" and broken.intersection(mutant.tests.split()) else result
+               for mutant, result in zip(chosen, results)]
     for mutant, result in zip(chosen, results):
         print(f"{result:10} {mutant.name}  ({mutant.file})")
     missed = sum(result != "caught" for result in results)

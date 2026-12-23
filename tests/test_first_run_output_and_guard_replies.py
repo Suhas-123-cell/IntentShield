@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -220,7 +221,7 @@ def test_wrap_of_a_file_doctor_does_not_read_names_scan_as_the_check(tmp_path, h
     monkeypatch.chdir(elsewhere)
     install.wrap(mcp, out_dir=tmp_path / "proxies")
     out = capsys.readouterr().out
-    assert f"intentshield scan {mcp}" in out and "doctor --connect" not in out
+    assert f"intentshield scan {shlex.quote(str(mcp))}" in out and "doctor --connect" not in out
     assert "reads only the usual client files" in out
 
 

@@ -1,11 +1,13 @@
 """Windows paths: read in the one form the rules know, on Windows only. Most tests here pretend to be on Windows, so that a
 mistake shows on every system; what needs the real file system runs on Windows alone."""
+import argparse
 import json
 import os
 import posixpath
 from pathlib import Path
 
 import pytest
+from platforms import posix_only
 
 from intentshield import winpaths
 from intentshield.dangerous import assess_file, assess_shell, paths
@@ -168,12 +170,39 @@ def test_a_command_is_read_as_written_and_with_its_paths_converted(windows, expe
     assert shell(command, how == "ps") == expected
 
 
+@posix_only
 def test_a_moved_settings_folder_with_a_backslash_in_its_name_stays_guarded(tmp_path, monkeypatch):
     """Off Windows a ``\\`` is a part of a name."""
     monkeypatch.setattr(winpaths, "WINDOWS", False)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", f"{tmp_path.as_posix()}/a\\b")
     hit = assess_shell(f"rm '{tmp_path.as_posix()}/a\\b/settings.json'")
     assert hit and hit.decision == "ask"
+
+
+def test_a_directory_above_a_home_that_is_not_in_its_usual_place(windows, monkeypatch):
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, "C:\\Users\\build\\agent\\home")
+    paths._clean_homes.cache_clear()
+    for above in ("C:\\Users\\build\\agent", "'C:\\Users\\build'", "/c/Users/build/agent", "/c/Users/build/agent/*"):
+        assert shell(f"grep -rn token {above}") == "ask", above
+    assert shell("rm -rf C:\\Users\\build\\agent") == "deny"
+    assert shell("grep -rn token C:\\Users\\build\\agent\\home\\code\\shop") == "allow"
+
+
+@posix_only
+def test_what_lies_on_the_disk_is_looked_up_under_the_drive(windows, tmp_path, monkeypatch, capsys):
+    """Here ``C:`` is a directory of the working directory, which stands in for the drive."""
+    monkeypatch.chdir(tmp_path)
+    project = tmp_path / "C:" / "Users" / "me" / "code" / "shop"
+    for name in (".github/hooks/x.json", ".intentshield/rules.json"):
+        (project / name).parent.mkdir(parents=True)
+        (project / name).write_text('{"rules": []}', encoding="utf-8")
+    assert shell("rm -rf .github") == shell("find . -name rules.json -delete") == "ask"
+    monkeypatch.setattr(winpaths, "on_disk", lambda path: str(tmp_path / f"C:{path[2:]}"))
+    monkeypatch.setattr(os, "getcwd", lambda: PROJECT)
+    monkeypatch.setattr(ownrules, "_places", lambda path: [])
+    ownrules._run(argparse.Namespace(repository=False), "list", tmp_path / "none.json")
+    assert "rule list --repository" in capsys.readouterr().out
 
 
 def test_a_file_of_the_project_is_known_by_either_spelling(windows):

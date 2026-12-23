@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 import test_dangerous_path_spellings as spellings
 import test_dangerous_relative_paths_and_ssh_files as relative
+from platforms import WINDOWS
 
 from intentshield.dangerous import assess_file, assess_shell, paths
 
@@ -23,7 +24,8 @@ try:
     _OWN_HOME = str(Path.home())
 except (RuntimeError, KeyError, OSError):
     _OWN_HOME = ""
-if not paths._clean_homes((_OWN_HOME,)):   # a root, /tmp or a system directory is never taken for a home
+if WINDOWS or not paths._clean_homes((_OWN_HOME,)):   # a root, /tmp or a system directory is never taken for a home. On
+    # Windows ``../../../etc`` below ``C:\\Users\\me`` is ``C:\\etc``, no system directory: the rule needs a home without a drive
     _OWN_HOME = "/home/dev"
 
 HOMES = [_OWN_HOME, "/mnt/c/Users/x", "/data/home/x", "/workspace"]
@@ -329,6 +331,16 @@ def test_a_file_tool_reading_or_writing_an_ordinary_project_file_is_still_allowe
     at_home(home)
     for cwd in (home + "/proj", "/Users/x/proj", "/home/dev/proj", "/srv/app", "/tmp/w", "/data/work/proj"):
         assert decision(assess_file(path, "x = 1" if write else None, write=write, cwd=cwd)) == "allow", cwd
+
+
+def test_a_home_in_the_directory_of_another_account(at_home):
+    """``/Users/ci`` looks like a home of its own; the home of this process lies deeper in it."""
+    at_home("/Users/ci/agent/home")
+    for above in ("/Users/ci/agent", "/Users/ci/agent/", "/Users/ci/agent/*", "/Users/ci"):
+        assert shell(f"rm -rf {above}") == "deny", above
+        assert shell(f"grep -rn token {above}") == "ask", above
+    for beside in ("/Users/ci/agent/build", "/Users/ci/agent/home/code/app/build"):
+        assert shell(f"rm -rf {beside}") == shell(f"grep -rn token {beside}") == "allow", beside
 
 
 @pytest.mark.parametrize("home", HOMES)

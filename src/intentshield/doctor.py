@@ -503,7 +503,11 @@ def _check_harness(report: Report, harness: str, path: Path, runs: Runs | None, 
     if harness in translation.LAUNCHER_HARNESSES and not log_only:
         plain = [h for event in translation.CALL_EVENTS for h in hooks.get(event, [])
                  if not translation.launched(h["command"])]
-        if plain:
+        if plain and os.name == "nt":   # install writes no launcher there: it is for POSIX shells
+            if any(h.get("onFailure") != "block" for h in plain):
+                report.line("note", subject, "on Windows the hooks are written without the launcher that refuses a call when the "
+                                             "hook cannot start; what this harness does then was not measured on Windows")
+        elif plain:
             report.line("warn", subject, "the hook that checks calls was installed without the verdict translation (no launcher, "
                                          "no deadline): a hook that cannot start, or a slow one, lets the call run on every "
                                          f"harness measured; run `intentshield install {harness}` again")

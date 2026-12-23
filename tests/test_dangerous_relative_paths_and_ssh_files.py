@@ -96,6 +96,7 @@ def ssh(tmp_path: Path, monkeypatch) -> Path:
     home = tmp_path / "home"
     (home / ".ssh" / "config.d").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))   # what ``~`` is on Windows
     return home / ".ssh"
 
 

@@ -190,7 +190,7 @@ def test_executable_is_found_beside_an_unresolved_interpreter_symlink(tmp_path: 
     (venv / "intentshield-hook").write_text("", encoding="utf-8")
     monkeypatch.setattr(install.sys, "executable", str(venv / "python"))
     monkeypatch.setattr(install.sys, "prefix", str(tmp_path / "venv"))
-    assert install.executable("intentshield-hook") == str(venv / "intentshield-hook")
+    assert Path(install.executable("intentshield-hook")) == venv / "intentshield-hook"
     monkeypatch.setattr(install.shutil, "which", lambda name: None)
     assert install.executable("intentshield-mcp") == "intentshield-mcp"
 

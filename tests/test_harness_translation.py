@@ -420,6 +420,7 @@ def _dead_hook(tmp_path):
     return dead
 
 
+@posix_only
 @pytest.mark.parametrize("version,words", [((0, 28, 2), "runs the call unguarded"), ((0, 29, 7), "runs the call unguarded"),
                                            ((0, 30, 0), "blocks every call"), ((0, 66, 0), "blocks every call"),
                                            (None, "not measured exactly")])

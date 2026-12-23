@@ -8,7 +8,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
-from platforms import has_mode
+from platforms import WINDOWS, has_mode
 from timelimits import limit
 
 from intentshield import harness, install
@@ -86,7 +86,8 @@ def test_codex_block_is_escaped_quoted_and_replaced(tmp_path: Path):
     windows = r"C:\\Users\\a\\Scripts\\intentshield-hook.exe"
     path = install.install("codex", "user", hook=windows, home=home, translate=False)
     command = tomllib.loads(path.read_text(encoding="utf-8"))["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
-    assert shlex.split(command) == [windows, "codex"]  # the TOML string and the shell quoting both round-trip
+    written = windows.replace("\\", "/") if WINDOWS else windows   # there both shells take ``/``
+    assert shlex.split(command) == [written, "codex"]  # the TOML string and the shell quoting both round-trip
     install.install("codex", "user", hook="/opt/my tools/intentshield-hook", home=home, translate=False)
     parsed = tomllib.loads(path.read_text(encoding="utf-8"))
     assert parsed["hooks"]["PreToolUse"][0]["hooks"][0]["command"] == "'/opt/my tools/intentshield-hook' codex"

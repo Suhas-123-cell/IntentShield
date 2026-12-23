@@ -30,25 +30,39 @@ from .writes import written_paths
 # --- the rules ---------------------------------------------------------------------------------------------------
 
 _FORK_BOMB = re.compile(r"([\w:.-]{1,40})\s{0,3}\(\s{0,3}\)\s{0,3}\{[^}]{0,120}?\|\s{0,3}[\w:.-]{1,40}\s{0,3}&?[^}]{0,60}\}")
-_LINE_FUNCTION = re.compile(r"([\w:.-]{1,40})\s{0,3}\(\s{0,3}\)|\bfunction\s{1,5}([\w:.-]{1,40})")
-_PLAIN_BODY = re.compile(r"[\w\s./:=,@%+|;&<>-]*")
-# What may start a function again though its body does not name it: a loop around it, or text that is run.
+_ONE_FUNCTION = re.compile(r"(?:^|[;&\n])[ \t]{0,20}([A-Za-z_][\w-]{0,40})[ \t]{0,20}\([ \t]{0,20}\)[ \t]{0,20}\{\s"
+                           r"([^{}()]{0,1000}[;&\n]\s{0,20})\}[ \t]{0,20}(?=[;&\n]|$)")
+_PLAIN_TEXT = re.compile(r"[\w\s./:=,@%+|;&<>-]*")   # no quote, variable, group, glob or comment
+# What may start a function again though its body does not name it: a loop, or text and files that are run.
 _RUN_AGAIN = re.compile(r"\b(?:while|until|for|select|repeat|watch|xargs|parallel|alias|eval|exec|source|trap|(?:ba|z|da|k)?sh)\b"
                         r"|\./")
+# Functions that a shell calls by itself: for a command that is not there, a signal, a prompt or a changed directory.
+_CALLED_BY_SHELL = re.compile(r"(?:command_not_found|TRAP|precmd|preexec|chpwd|periodic|zsh|zle)[\w-]*")
+_BESIDE = frozenset({"cd", "echo", "ls", "sleep", "true", "wait"})   # what may stand on the line of such a function
+
+
+def _programs(text: str) -> list[str]:
+    """The first word of each command in ``text``, which is plain (``_PLAIN_TEXT``)."""
+    return [part.split()[0] for part in re.split(r"[|;&\n]+", text) if part.strip()]
+
+
+def _runs_once(text: str) -> bool:
+    """The line is one plain function that names neither itself nor a script, with plain calls of it: ``f() { a | b & }; f``."""
+    found = _ONE_FUNCTION.search(text) if len(text) <= 2_000 else None
+    if not found or _CALLED_BY_SHELL.fullmatch(found[1]):
+        return False
+    name, body, around = found[1], found[2], f"{text[:found.start()]}\n{text[found.end():]}"
+    if not _PLAIN_TEXT.fullmatch(body) or not _PLAIN_TEXT.fullmatch(around) or _RUN_AGAIN.search(text):
+        return False
+    return (name not in re.findall(r"[\w:.-]+", body) and {*_programs(around)} <= {name, *_BESIDE}
+            and all(re.fullmatch(r"\w[\w.+-]*", program) for program in _programs(body)))
 
 
 def starts_itself(data: str, text: str) -> bool:
-    """A function that ``_FORK_BOMB`` finds in ``data`` can start itself: its body names a function of the line, or holds what
-    may do so unseen (a variable, a quote, a script), or something on the line runs it over and over. ``f() { a | b & }`` puts
-    one pipe in the background and ends. ``text`` is ``data`` with its quoted parts."""
-    if len(data) != len(text) or _RUN_AGAIN.search(text):
-        return bool(_FORK_BOMB.search(data))
-    names = {name for found in _LINE_FUNCTION.findall(text) for name in found if name}
-    for found in _FORK_BOMB.finditer(data):
-        body = text[text.index("{", found.start()) + 1:found.end() - 1]
-        if not _PLAIN_BODY.fullmatch(body) or names.intersection(re.findall(r"[\w:.-]+", body)):
-            return True
-    return False
+    """A function that ``_FORK_BOMB`` finds in ``data`` may start itself. ``f() { a | b & }; f`` puts one pipe in the background
+    and ends; any other shape counts as a bomb, since a name can reach a function in many ways. ``text`` is ``data`` with its
+    quoted parts."""
+    return bool(_FORK_BOMB.search(data)) and not (len(data) == len(text) and _runs_once(text))
 
 
 # ``:() ( :|:& )`` and ``function f { f|f& }``: a function, in any of its spellings, that starts itself twice

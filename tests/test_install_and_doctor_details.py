@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import io
 import json
+import shlex
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -441,7 +442,7 @@ def test_connect_warns_when_the_proxy_hides_a_tool_of_a_server(tmp_path, home, c
     doctor.doctor(home, tmp_path, home / "hooks.db", connect=True, connect_project=True)
     out = capsys.readouterr().out
     warn = next(line for line in out.splitlines() if line.startswith("warn") and "hides" in line)
-    assert "demo: the proxy hides 1 of its 2 tool(s) (add)" in warn and f"intentshield scan {path}`" in warn
+    assert "demo: the proxy hides 1 of its 2 tool(s) (add)" in warn and f"intentshield scan {shlex.quote(str(path))}`" in warn
     assert "1 warning(s) above" in out
 
 

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from intentshield import dangerous
+from intentshield import dangerous, winpaths
 from intentshield.dangerous import assess_file, assess_shell
 from intentshield.harness import HarnessGuard, handle
 
@@ -99,7 +99,7 @@ def test_a_file_that_only_has_a_similar_name_is_not_the_guard():
 def test_the_running_package_directory_is_the_guard_too(tmp_path: Path, monkeypatch):
     package = tmp_path / "checkout" / "src" / "intentshield"
     package.mkdir(parents=True)
-    monkeypatch.setattr(dangerous.selfguard, "_PACKAGE_DIR", str(package))
+    monkeypatch.setattr(dangerous.selfguard, "_PACKAGE_DIR", winpaths.posix(str(package)))
     assert file_verdict(str(package / "harness.py"), write=True) == "ask"
     assert file_verdict("src/intentshield/harness.py", write=True, cwd=str(tmp_path / "checkout")) == "ask"
     assert verdict("sed -i 's/a/b/' src/intentshield/harness.py", cwd=str(tmp_path / "checkout")) == "ask"

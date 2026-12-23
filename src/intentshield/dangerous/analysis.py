@@ -242,12 +242,20 @@ def _shell_text_hits(name: str, argv: list[str], intent: str, depth: int, state:
         words = [a for a in argv[1:] if a == "-" or not a.startswith("-")]
         code = payload(words[0]) if len(words) > 1 and words[0] != "-" else None
     else:
-        if name == "bash" and (argv[1:3] == ["-n", "-c"] or argv[1:2] == ["-nc"]):
-            return []   # only checks the syntax; ``bash -n +n -c`` runs the code, so no other spelling is taken for this one
+        if name == "bash" and _only_checked(argv):
+            return []
         # bash -c 'CODE', and with options after -c or a word that may be nothing before the code: every word that may be it
         # (each with its newlines: a here-document's body in it is data, as it is bare)
         return [h for j in shell_code_indexes(argv) for h in _text_as_code(payload(argv[j]), intent, depth, state, sudo)]
     return _text_as_code(code, intent, depth, state, sudo) if code else []
+
+
+def _only_checked(argv: list[str]) -> bool:
+    """``bash -n -c CODE`` or ``bash -nc CODE``, which check the syntax and run nothing. No other spelling is taken for them:
+    options may also stand after ``-c``, and ``bash -n -c +n CODE`` runs the code. So one word follows, and it begins as code
+    does and not as an option, or as what the shell may turn into one (a variable, a glob, a brace)."""
+    code = argv[3:] if argv[1:3] == ["-n", "-c"] else argv[2:] if argv[1:2] == ["-nc"] else []
+    return len(code) == 1 and bool(re.match(r"[\w\s./:(]", payload(code[0])))
 
 
 def _text_as_code(code: str, intent: str, depth: int, state: dict[str, Any], sudo: bool) -> list[Hit]:
@@ -438,6 +446,9 @@ def _credential_read_hits(name: str, argv: list[str], state: dict[str, Any]) -> 
                 # stores a file in the cluster, or lists names; ``inspect`` and ``docker compose config`` print values
                 if named := next(((a, level) for a in argv[3:] if (level := _cred_level(a))), None):
                     out.append(Hit(ASK, f"docker config create stores {named[0]}, {named[1][1]}, unencrypted in the cluster."))
+                elif _bin(argv[2]) == "create" and any(a == "-" or _UNKNOWN_WORD.search(a) for a in argv[3:]):
+                    out.append(Hit(ASK, "docker config create stores what it is given, which the line does not name, unencrypted "
+                                        "in the cluster."))
                 break
             out.append(Hit(decision, f"{' '.join(needle)} prints credentials."))
             state["secret"] = state.get("secret") or decision == DENY
@@ -445,6 +456,7 @@ def _credential_read_hits(name: str, argv: list[str], state: dict[str, Any]) -> 
     return out
 
 
+_UNKNOWN_WORD = re.compile(r"[$`*?\[{<]|(?:^|/)(?:dev|proc)/")   # a word that is not the name of one file
 _AWS_SECRET_SETTING = re.compile(r"secret|token|access_key|password|credential", re.I)
 
 
@@ -729,9 +741,18 @@ def _piped_on(text: str, data: str) -> str:
     return text
 
 
-def _download_run(stages: list[_Stage]) -> Hit | None:
-    """curl -o x ... ; bash x   (a download, then the file run)."""
+def _only_saves(stage: _Stage) -> bool:
+    """The command downloads, makes a directory, sets a mode or prints words, and holds no other command."""
+    bare, _ = _unwrap(stage)
+    words = (*stage.argv, *stage.assigns, *(target for _, target in stage.redirects))
+    return (not any("$(" in a or "`" in a or "${" in a for a in words)
+            and (not bare.argv or _bin(bare.argv[0]) in ("curl", "wget", "chmod", "mkdir", "cd", "echo", "ls")))
+
+
+def _download_run(stages: list[_Stage], text: str) -> Hit | None:
+    """curl -o x ... ; bash x   (a download, then the file run). ``text`` is the line, whose here-documents may hold commands."""
     saved, written, before = set[str](), set[str](), ""   # by the program's own option; by the shell or tee
+    only_saves = "<<" not in text and all(_only_saves(st) for st in stages)
     for st in stages:
         bare, _ = _unwrap(st)
         if not bare.argv:
@@ -758,8 +779,11 @@ def _download_run(stages: list[_Stage]) -> Hit | None:
                 mode = next((a for a in bare.argv[1:] if not a.startswith("-")), "")
                 if re.fullmatch(r"[0-7]{0,2}[0246]{3}|[^xX\d]*", mode) and run and posixpath.basename(run) not in saved:
                     run = None   # 644: a file that no one can run by its name
-                elif re.fullmatch(r"0?[0246]{3}", bare.argv[1]) and not any(a.startswith("-") for a in bare.argv):
-                    run = None   # the same for the file of ``curl -o``; ``--reference`` would copy another file's mode
+                elif (only_saves and re.fullmatch(r"0?[0246]{3}", bare.argv[1])
+                      and not any(a.startswith("-") for a in bare.argv)):
+                    # the same for the file of ``curl -o``, when nothing else on the line can run it (``. t``, ``make``);
+                    # ``--reference`` would copy another file's mode
+                    run = None
             elif name.startswith("./") or bare.argv[0].startswith(("./", "/")):
                 run = bare.argv[0]
             if run and posixpath.basename(run) in saved | written:
@@ -1343,7 +1367,7 @@ def _analyse_text(command: str, intent: str, depth: int, state: dict[str, Any], 
             _pipe_hits(_stages(piped_on, []) or [], intent) if piped_on != text else [])]):
         if not any(h.reason == pipe.reason for h in hits):
             hits.append(pipe)
-    run = _download_run(stages)
+    run = _download_run(stages, text)
     hits.extend(_tag("remote-code", [run]))
     scanned = blank_read_payloads(text, data, read)
     spans = _substitutions(scanned)

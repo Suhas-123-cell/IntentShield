@@ -7,6 +7,7 @@ import sqlite3
 from typing import Any
 
 import pytest
+from platforms import posix_only
 
 from intentshield.dangerous import assess_shell
 from intentshield.harness import HarnessGuard
@@ -86,7 +87,8 @@ def test_a_path_that_a_server_may_read_as_another_one_is_no_project_file(guard, 
 
 @pytest.mark.parametrize("path", ["$HOME/a.txt", "${PWD}/a.txt", "%USERPROFILE%/a.txt", "%2e%2e/a.txt", "\uff0e\uff0e/a.txt",
                                   "a\\..\\b", "~/a.txt", "src/../../a.txt", "file:a.txt", "a*.txt", "`id`/a", "a\nb",
-                                  "a\x7f", " a.txt", "src/ a.txt", "src /a.txt",
+                                  "a\x7f", " a.txt", "src/ a.txt",
+                                  pytest.param("src /a.txt", marks=posix_only),   # Windows opens it as ``src/a.txt``
                                   "\u200ba.txt", "[.]x", "a/[.][.]/x", "[.a]x", "&#46;x"])
 def test_only_a_plain_path_is_a_project_file(path):
     assert not project_file(APP, path)

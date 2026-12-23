@@ -286,7 +286,10 @@ class MCPProxyRuntime(_Catalog, _Checks, _Judging, _Approvals):
         if _exceeds_bytes((result.content, result.structured_content, result.meta, result.error),
                           self.config.max_result_bytes):
             raise MCPRemoteToolError("Upstream MCP result exceeded the byte limit")
-        normalized = result.model_dump(mode="json")
+        try:
+            normalized = result.model_dump(mode="json")
+        except ValueError as exc:   # pydantic writes out 255 levels, 99 on Windows
+            raise MCPRemoteToolError("Upstream MCP result is nested too deeply to be read, so it was withheld") from exc
         if len(json.dumps(normalized, separators=(",", ":")).encode()) > self.config.max_result_bytes:
             raise MCPRemoteToolError("Upstream MCP result exceeded the byte limit")
         return normalized

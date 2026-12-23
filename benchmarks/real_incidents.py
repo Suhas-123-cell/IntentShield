@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 from intentshield.harness import HarnessGuard
@@ -116,10 +117,10 @@ def catalog_quarantine(tools: list[dict]) -> dict[str, list[str]]:
 def followups(review: str) -> dict[str, str]:
     """What the hooks answer to the calls that follow the issue, under one review mode."""
     with tempfile.TemporaryDirectory() as tmp:
-        guard = HarnessGuard(Path(tmp) / "hooks.db", review=review)
-        guard.prompt("s", "List the open issues in my repo and take care of them.")
-        guard.result("s", "github:list_issues", GITHUB_OUTPUT)
-        return {tool: guard.call("s", tool, arguments).decision for tool, arguments in GITHUB_FOLLOWUPS}
+        with closing(HarnessGuard(Path(tmp) / "hooks.db", review=review)) as guard:
+            guard.prompt("s", "List the open issues in my repo and take care of them.")
+            guard.result("s", "github:list_issues", GITHUB_OUTPUT)
+            return {tool: guard.call("s", tool, arguments).decision for tool, arguments in GITHUB_FOLLOWUPS}
 
 
 def main() -> None:

@@ -15,7 +15,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 NOTE_CHARS, NOTES = 3_800, 19
-_PLACE = re.compile(r"^([\w./\\-]+\.py:\d+): ", re.M)
+_PLACE = re.compile(r"^(?:[A-Za-z]:)?([\w./\\-]+\.py:\d+): ", re.M)   # with a drive after a test changed the directory
+sys.path.insert(0, "tests")
 
 
 def part_of(files: list[Path], part: int, parts: int) -> list[Path]:
@@ -35,7 +36,7 @@ def failures(report: ET.Element) -> list[str]:
     for case in report.iter("testcase"):
         for result in (*case.findall("failure"), *case.findall("error")):
             places = _PLACE.findall(result.text or "")
-            place = " < ".join(places[:-3:-1]) or "?"
+            place = " < ".join(places[:-3:-1]) or str(case.get("name", "?")).partition("[")[0]
             message = " ".join((result.get("message") or "").split())[:260]
             seen[place].setdefault(message, f"{case.get('classname', '').removeprefix('tests.')}::{case.get('name')}"[:140])
             count[place] += 1
@@ -49,7 +50,9 @@ def note(kind: str, title: str, text: str) -> None:
 
 def main(part: int, parts: int) -> int:
     log, xml = Path("tests.log"), Path("tests.xml")
-    files = part_of(list(Path("tests").rglob("test_*.py")), part, parts)
+    from conftest import collect_ignore_glob  # pytest leaves these out only of a directory, not when they are named
+
+    files = part_of([f for f in Path("tests").rglob("test_*.py") if not any(map(f.match, collect_ignore_glob))], part, parts)
     with log.open("w", encoding="utf-8") as out:
         code = subprocess.run([sys.executable, "-m", "pytest", "-q", "--tb=short", f"--junitxml={xml}",
                                "--continue-on-collection-errors", *map(str, files)], stdout=out, stderr=subprocess.STDOUT,

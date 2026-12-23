@@ -97,6 +97,18 @@ def _user_home(head: str) -> str:
     return posixpath.normpath(spelled) if spelled.startswith("/") else "/Users/" + head[1:]
 
 
+def _above_homes() -> set[str]:
+    """The directory above each home directory, as ``_norm`` spells it and in lower case."""
+    return {above.lower() for h in _homes() if (above := posixpath.dirname(winpaths.known(h))) != "/"}
+
+
+def _in_full(path: str) -> str:
+    """An absolute ``path`` normalised, in lower case and without a glob at its end, or "". ``_norm`` writes ``/Users/ci/agent``
+    as ``~/agent``, which hides that the home of this process may lie in it (``/Users/ci/agent/home``)."""
+    p = winpaths.trimmed(winpaths.posix(path.strip().strip("\"'")))
+    return winpaths.known(_as_written(_GLOB_TAIL.sub("", p))).lower() if p.startswith("/") else ""
+
+
 def _head_home(head: str) -> str:
     """The directory a leading ``~``, ``~name``, ``$HOME`` or ``${HOME:-x}`` stands for, as an absolute path."""
     if len(head) > 1 and head[0] == "~":
@@ -174,13 +186,13 @@ def _protected(path: str) -> bool:
         return True
     if low.startswith("~/") and low[2:] in _HOME_DIRS_LOWER:
         return True
-    return any(low == posixpath.dirname(h).lower() for h in _homes() if posixpath.dirname(h) != "/")   # the directory of homes
+    return not {low, _in_full(path)}.isdisjoint(_above_homes())   # the directory of homes
 
 
 def _protected_candidates() -> tuple[str, ...]:
     """The protected paths as ``_norm`` writes them, in lower case: the roots and system directories, the home directory, the
     folders of the home that ``_HOME_DIRS`` lists, and the directory that holds the homes."""
-    homes = {posixpath.dirname(h).lower() for h in _homes() if posixpath.dirname(h) != "/"}
+    homes = _above_homes()
     return (*(p for p in sorted(_PROTECTED_LOWER) if p != "/"), *(f"~/{d}" for d in sorted(_HOME_DIRS_LOWER)), *sorted(homes))
 
 
@@ -209,10 +221,11 @@ def _home_or_above(path: str) -> bool:
     if n in ("~", "/"):
         return True
     low = n.lower().rstrip("/")
+    spellings = {_in_full(path)} - {""}
     if n.startswith("/"):   # the homes are known by the spelling given and by their real path, so a directory above one is too
-        spellings = {low, winpaths.real(n).lower().rstrip("/")}
-        if any(h.lower().startswith(s + "/") for h in _homes() for s in spellings):
-            return True
+        spellings |= {low, winpaths.known(winpaths.real(n)).lower().rstrip("/")}
+    if any(winpaths.known(h).lower().startswith(s + "/") for h in _homes() for s in spellings):
+        return True
     return low in ("/users", "/home")
 
 

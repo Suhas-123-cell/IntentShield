@@ -12,9 +12,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from platforms import has_mode
 from timelimits import within
 
-from intentshield import dangerous
+from intentshield import dangerous, winpaths
 from intentshield.__main__ import _main
 from intentshield.harness import HarnessGuard, allowlist, handle, ownrules
 from intentshield.harness.builtin import _builtin_call
@@ -244,9 +245,9 @@ def test_the_command_adds_lists_and_removes(home, capsys):
     assert command(capsys, "ask", "tool", "github:delete_*")[0] == 0
     assert "Already a rule, number 3" in command(capsys, "ask", "tool", "github:delete_*")[1]
     shown = command(capsys)[1]
-    assert "terraform apply  # only CI applies" in shown and f"{home}/infra/**" in shown
+    assert "terraform apply  # only CI applies" in shown and f"{winpaths.posix(str(home))}/infra/**" in shown
     file = home / ".intentshield" / "rules.json"
-    assert file.stat().st_mode & 0o777 == 0o600
+    assert has_mode(file, 0o600)
     found = ownrules.for_hook(home / ".intentshield" / "hooks.db")
     assert found is not None and [r.kind for r in found.rules] == ["command", "write", "tool"]
     assert command(capsys, "remove", "1", "3")[0] == 0 and command(capsys, "remove", "9")[0] == 1

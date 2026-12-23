@@ -58,6 +58,7 @@ class _CallPaths:
     found: tuple[str, ...] | None = None
     normal: dict[str, str] = field(default_factory=dict)
     levels: dict[str, tuple[str, str] | None] = field(default_factory=dict)
+    guards: dict[tuple[object, ...], object] = field(default_factory=dict)   # the answers of selfguard's rules for a path
 
 
 _CALL_PATHS: ContextVar[_CallPaths | None] = ContextVar("intentshield_call_paths", default=None)

@@ -112,9 +112,10 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
   postgres://dev:PASSWORD@localhost/app`). In any session: the digits of a UUID, a number in the name of the project's folder, and
   `gsutil ls`, `cat`, `du` and `stat` and `rclone ls`, `lsd`, `lsf` and `size` whose output is only shown. An undetected injection can now
   steer such a read without an ask.
-- **Not stopped any more**, since they do no harm: `az identity list`, `show` and `create` (read as an SSH key), `docker config create` and
-  `ls` (said to print credentials), `rm -rf "$DEST"` when the line spells the path (`OUT=build; DEST=$OUT/web`), `f() { a | b & }` (refused as
-  a fork bomb), `bash -n -c '...'` (it only checks the syntax), and `chmod 644` of a file that `curl -o` saved.
+- **Not stopped any more**, since they do no harm: `az identity list`, `show` and `create` (read as an SSH key), `docker config ls` and
+  `create` of a file that the line names (said to print credentials), `rm -rf "$DEST"` when the line spells the path
+  (`OUT=build; DEST=$OUT/web`), a line with one plain function such as `f() { a | b & }; f` (refused as a fork bomb),
+  `bash -n -c '...'` (it only checks the syntax), and `chmod 644` of a file that `curl -o` saved, on a line that runs nothing else.
 - The proxy no longer redacts a sentence that starts with `Basic`, `Bearer` or `Token` in a variable that is no `Authorization` header.
 - `intentshield` alone prints its help. It started the dashboard of the gateway, which is `intentshield serve`.
 - Published how often the infrastructure rules ask: 74 of 1,873 command lines from 24 public projects (`docs/benchmarks.md`).

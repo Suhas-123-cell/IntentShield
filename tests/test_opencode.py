@@ -708,6 +708,16 @@ def test_other_files_in_the_moved_folder_are_not_held(guard, tmp_path, monkeypat
         assert claude(guard, command) == "allow", command
 
 
+def test_the_config_file_that_a_variable_names_is_held(guard, tmp_path, monkeypatch):
+    named = tmp_path / "conf" / "mine.json"
+    assert claude(guard, f"echo x > {named}") == claude(guard, "echo x > $OPENCODE_CONFIG") == "allow"
+    monkeypatch.setenv("OPENCODE_CONFIG", str(named))
+    for command in (f"echo x > {named}", "echo x > $OPENCODE_CONFIG", 'rm "${OPENCODE_CONFIG}"', f"sed -i s/a/b/ {named}"):
+        assert claude(guard, command) == "ask", command
+    for command in ("cat $OPENCODE_CONFIG", f"echo x > {named.parent}/other.json", "echo x > $OPENCODE_CONFIG_OLD"):
+        assert claude(guard, command) == "allow", command
+
+
 # --- one list of config files for the hook, scan and doctor --------------------------------------------------------------
 
 def test_scan_and_doctor_read_every_file_that_the_hook_reads(home, tmp_path):

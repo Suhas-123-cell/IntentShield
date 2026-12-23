@@ -13,7 +13,9 @@ _MAX = 20_000   # characters; nothing is said of a longer command
 _MOST = 50   # variables
 _LONGEST = 1_000   # characters of one value
 _REFERENCE = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))(:?)")
-_NAME = re.compile(r"(?<![\w$])(?<!\$\{)[A-Za-z_]\w*")   # a name that is not read (``$name``): set, filled or taken away here
+# A name that is not simply read (``$name``, ``${name}``): it may be set, filled or taken away there (``${name::=x}``).
+_NAME = re.compile(r"(?<![\w$])(?!(?<=\$\{)[A-Za-z_]\w*\})[A-Za-z_]\w*")
+_OPTION = re.compile(r"-([A-Za-z]\w*)")   # ``printf -vDEST``: an option may have the name attached
 _READ = r"\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)"
 _PIECE = re.compile(r"[ \t]+(?:\\\n)?"
                     r"|(?P<comment>(?<![^\s;&|])#[^\n]*)"
@@ -21,13 +23,22 @@ _PIECE = re.compile(r"[ \t]+(?:\\\n)?"
                     r"|(?P<redirect>\d?>{1,2}(?:&\d(?![^\s;&|]))?)"
                     rf"|(?P<word>(?:[\w./@%+:,=~^*?!\[\]-]|{_READ}"
                     rf"|'[^']*'|\"(?:[^\"`\\$]|{_READ})*\")+)")
+_NO_QUOTES = str.maketrans("", "", "\"'\\")
 _PART = re.compile(r"'(?P<single>[^']*)'|\"(?P<double>[^\"]*)\"|(?P<bare>[^'\"]+)")
 _PLAIN = re.compile(rf"(?:[\w./@%+:,~-]|{_READ})*")
 _SETS = re.compile(r"([A-Za-z_]\w*)=(.*)", re.S)
 _COMPOUND = frozenset({"if", "then", "else", "elif", "fi", "case", "esac", "while", "until", "for", "select", "function", "do",
                        "done", "time", "coproc", "!", "[["})
-_MAY_SET_ANY = re.compile(r"(?:^|[\s;&|(){}])(?:eval|source|builtin|command|alias|trap)(?=\s)|\bIFS\b"
-                          r"|(?:^|[\n;&|(){}]|\b(?:then|do|else|sudo|time)\s)\s*\.\s")
+# Looked for without quotes and backslashes: the programs of a shell that set a variable whose name they are given as text
+# (``printf -v "${n}ST"``), text or a file that is run, and a program that only a variable names.
+_MAY_SET_ANY = re.compile(r"(?:^|[\s;&|(){}])(?:(?:printf|wait)\s+[-$]|"
+                          r"(?:eval|source|builtin|command|alias|trap|print|read|private|declare|typeset|local|readonly|integer|float|mapfile|readarray|getopts|let|unset|vared|functions|"
+                          r"autoload|getln|pcre\w+|zmodload|zparseopts|zstat|zstyle|zformat|zregexparse|sysread|strftime|"
+                          r"set\s+[-+]A)(?![\w./]))|\bIFS\b|::="
+                          r"|(?:^|[\n;&|()]|[{}]\s|\b(?:then|do|else|sudo|time)\s)[ \t]*+"
+                          r"(?:(?:\w++=[^\s;&|]*+|\d*[<>]{1,2}&?[ \t]*+[^\s;&|]++)[ \t]++){0,9}+(?:\.\s|\$)")
+# ``export "DE"ST=/``: an export whose name is not written plainly
+_EXPORTS_ANY = re.compile(r"\bexport\b(?![ \t]+[A-Za-z_]\w*=(?:\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|\"'()])*[ \t]*(?:[;&|\n)}]|$))")
 # Variables that the shell fills in itself, so that a value given to one is not what it holds later.
 _OF_THE_SHELL = re.compile(r"S?RANDOM|SECONDS|LINENO|(?:OLD)?PWD|E?UID|PPID|SHLVL|REPLY|OPTARG|OPTIND|HOME|EPOCH\w*|BASH\w*|"
                            r"ZSH\w*|FUNCNAME|DIRSTACK|GROUPS|_")
@@ -59,7 +70,9 @@ class _Reading:
     """What is known after each simple command of a line."""
 
     def __init__(self, text: str) -> None:
-        self.named = Counter(_NAME.findall(text))
+        bare = text.translate(_NO_QUOTES)   # ``"DE"ST`` is DEST
+        self.named, self.bare = Counter(_NAME.findall(text)), Counter(_NAME.findall(bare))
+        self.attached = {option[k:] for option in _OPTION.findall(bare) for k in (1, 2, 3)}
         self.last = {found[1] or found[2]: found.start() for found in _REFERENCE.finditer(text)}   # where each is last read
         self.known, self.made = dict[str, str](), set[str]()
         self.before = ""   # what stands between the last command and this one
@@ -68,7 +81,8 @@ class _Reading:
 
     def _set(self, name: str, written: str) -> None:
         value = _value(written, self.known, not self.named["HOME"])
-        if value and self.named[name] == 1 and len(self.known) < _MOST and not _OF_THE_SHELL.fullmatch(name):
+        once = self.named[name] == self.bare[name] == 1 and name not in self.attached
+        if value and once and len(self.known) < _MOST and not _OF_THE_SHELL.fullmatch(name):
             self.known[name] = value
             if "$" in written:
                 self.made.add(name)
@@ -103,7 +117,9 @@ class _Reading:
 
 def spelled_values(command: str) -> dict[str, str]:
     """The variables whose value is made of others and is spelled in full by ``command``, with that value."""
-    if "$" not in command or "=" not in command or len(command) > _MAX or "\r" in command or _MAY_SET_ANY.search(command):
+    if "$" not in command or "=" not in command or len(command) > _MAX or "\r" in command:
+        return {}
+    if _MAY_SET_ANY.search(command.translate(_NO_QUOTES)) or _EXPORTS_ANY.search(command):
         return {}
     reading, words, at = _Reading(command), list[str](), 0
     while at < len(command):
@@ -113,6 +129,8 @@ def spelled_values(command: str) -> dict[str, str]:
         at = found.end()
         if found["word"] or found["redirect"]:
             words.append(found["word"] or ">")   # a redirect: no assignment, whatever stands before it
+        elif found["op"] == "\n" and not words and reading.before in ("&&", "||", "|"):
+            continue   # the list goes on in the next line
         elif found["op"]:
             going_on = reading.command(words, found["op"], at)
             words = []

@@ -4,10 +4,11 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 
 import pytest
-from platforms import posix_only
+from platforms import WINDOWS, posix_only
 from timelimits import within
 
 from intentshield import install
@@ -136,12 +137,12 @@ def test_cwd_changes_the_verdict_of_a_delete_of_the_current_directory(capsys, pr
     assert inside["decision"] == "ask"
     assert outside["decision"] == "deny"
     assert inside["cwd"] == project
-    assert outside["cwd"] == "/"
+    assert outside["cwd"] == os.path.abspath("/")   # with the drive on Windows
 
 
 def test_cwd_changes_the_verdict_of_a_glob_delete(capsys, project):
     assert verdict(capsys, "--cwd", project, "rm -rf *")["decision"] == "ask"
-    assert verdict(capsys, "--cwd", "/etc", "rm -rf *")["decision"] == "deny"
+    assert verdict(capsys, "--cwd", "C:/Windows" if WINDOWS else "/etc", "rm -rf *")["decision"] == "deny"
 
 
 def test_the_default_cwd_is_the_current_directory(capsys, tmp_path: Path, monkeypatch):

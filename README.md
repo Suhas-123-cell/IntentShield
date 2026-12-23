@@ -31,13 +31,13 @@ intentshield demo                  # sample calls through the real hook; nothing
 intentshield check 'rm -rf ~'      # what the shell rules say about one command; it is not run
 intentshield install claude        # the hook, for MCP calls; or codex, copilot, cursor, gemini, opencode
                                    # add --builtin-tools for shell, file and web tools (best effort)
-intentshield wrap .mcp.json        # the proxy, on the file that lists your MCP servers
+intentshield wrap .mcp.json        # the proxy, on your MCP servers' file
 intentshield-mcp-verify --demo --stdio --summary   # optional: checks the proxy against a bundled demo server
 ```
 
-Options of `install`: `--scope project` guards this directory only (not Codex), `--log-only` records what it would block and blocks
-nothing (`intentshield log`), and `--no-infra-rules` with `--builtin-tools` drops the asks before `terraform destroy`,
-`kubectl delete`, `DROP TABLE` and `npm publish`.
+Options of `install`: `--scope project` guards this directory only (not Codex), `--log-only` only records what it would
+block (`intentshield log`), and `--no-infra-rules` with `--builtin-tools` drops the asks before `terraform destroy`,
+`kubectl delete`, `DROP TABLE` and `npm publish`. Claude Code can also load the hooks as a [plugin][guide-harness].
 
 > **PyPI has 0.4.7**, which predates some of this page: see [Unreleased](https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#unreleased).
 
@@ -68,7 +68,7 @@ A *harness* is the agent program you run; a *hook* is a command it runs before e
   2026.10.22. The Cursor IDE was not tested. Copilot CLI (after 0.4.7) was run on 1.0.129 only, with a stub model,
   and OpenCode on 1.19.6 likewise.
 - The PyPI name is `intentshield-mcp`; `intentshield` there is [a different project][pypi-other].
-- `intentshield --help` lists the commands; `intentshield serve` starts the local dashboard on 127.0.0.1:8000 (Ctrl-C stops it).
+- `intentshield --help` lists the commands; `intentshield serve` starts the local dashboard on 127.0.0.1:8000.
 - The package ships no trained model: the optional [learned classifiers][detectors] are trained from a clone. The optional
   [LLM judge][judge] (`--judge`, off by default) sends prompts, arguments and tool text to its provider if hosted.
 - `intentshield-mcp-verify` ends with `PASS 13/13 checks`. It does not check the proxy `wrap` installs; `doctor --connect` starts

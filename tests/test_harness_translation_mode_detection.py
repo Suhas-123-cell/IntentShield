@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 import pytest
+from platforms import posix_only
 from timelimits import limit
 
 from intentshield import translation
@@ -175,6 +176,7 @@ def test_an_unreadable_running_binary_leaves_the_ask_a_refusal_that_says_why(tmp
     assert decision == "deny" and "no version recorded" in why
 
 
+@posix_only
 def test_a_record_for_another_build_than_the_running_one_is_not_trusted(tmp_path, monkeypatch):
     build = _binary(tmp_path, "claude-2.1.200")
     translation.record_version("claude", "2.1.200", str(build), tmp_path)
