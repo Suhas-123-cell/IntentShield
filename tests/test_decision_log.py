@@ -997,6 +997,24 @@ def test_hooks_that_start_together_on_a_damaged_log_move_only_the_damaged_file_a
     assert sum("was damaged" in e for e in errors) == 1
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="no lock file there")
+def test_a_damaged_log_that_another_hook_is_moving_is_left_to_it(tmp_path, monkeypatch, capsys):
+    """A hook that went on after the wait could replace the damaged copy that the other had just moved by the new log."""
+    import fcntl
+
+    path = tmp_path / "decisions.db"
+    path.write_bytes(b"garbage " * 500)
+    monkeypatch.setattr(decisions, "_ASIDE_WAIT", 0.02)
+    with open(tmp_path / "decisions.db.lock", "w", encoding="utf-8") as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        call = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "x"}}
+        denied = {"hookSpecificOutput": {"permissionDecision": "deny", "permissionDecisionReason": "x"}}
+        decisions.record(path, "claude", call, denied, builtin_tools=True)
+        assert path.read_bytes() == b"garbage " * 500 and not list(tmp_path.glob("*.corrupt*"))
+        assert "database is locked" in capsys.readouterr().err, "the row is given up, and that is said"
+    assert decisions._set_aside(path) is True
+
+
 def test_the_new_log_of_another_hook_keeps_its_side_files_when_a_damaged_one_is_moved(tmp_path, monkeypatch):
     """Another hook can start the new log as soon as the damaged file has its new name. Its ``-wal`` and ``-shm`` have the names
     of the old file's, and must not be deleted under it: its row would be lost, and SQLite can damage a file that loses them."""

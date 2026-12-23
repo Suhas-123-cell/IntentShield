@@ -64,7 +64,8 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
 - Hooks that started at the same moment on a new or an older session database could fail with `database is locked` or `disk I/O error`, and the call was
   then refused.
 - With the hook's database in another directory (`--db`), the agent could overwrite that database with a file tool without an ask.
-- A row of the decision log could be lost when several hooks started at the same moment on a new or a damaged log.
+- A row of the decision log could be lost when several hooks started at the same moment on a new or a damaged log. On a very busy
+  machine the copy kept of a damaged log could be replaced by the new one.
 
 ### Changed
 

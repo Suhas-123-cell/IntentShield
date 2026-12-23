@@ -436,10 +436,11 @@ except ImportError:  # Windows: no lock file; the file's identity is still check
 @contextmanager
 def _aside_lock(path: Path) -> Generator[None, None, None]:
     """One hook at a time moves a damaged log: hooks of parallel tool calls start together, and a second one that saw the damage
-    must find the first one's new file healthy instead of moving it. A lock that cannot be had (no ``fcntl``, a directory that
-    cannot be written, another hook that holds it for over a second) leaves the check of the file's identity (``_set_aside``) as
-    the only guard. The lock file is opened without blocking and without following a link, and used only when it is a plain
-    file: a named pipe there would otherwise hold the hook until something reads it."""
+    must find the first one's new file healthy instead of moving it. One that waited for ``_ASIDE_WAIT`` gives its row up: two at
+    once could replace the damaged copy by the new log. Where there is no lock (no ``fcntl``, a directory that cannot be written)
+    the check of the file's identity (``_set_aside``) is the only guard. The lock file is opened without blocking and without
+    following a link, and used only when it is a plain file: a named pipe there would otherwise hold the hook until something
+    reads it."""
     handle: int | None = None
     if fcntl is not None:
         try:
@@ -456,7 +457,8 @@ def _aside_lock(path: Path) -> Generator[None, None, None]:
                     break
                 except OSError:
                     if time.monotonic() >= deadline:
-                        break
+                        os.close(handle)
+                        raise sqlite3.OperationalError("database is locked: another hook is moving the damaged log") from None
                     time.sleep(0.005)
         except OSError:
             pass
@@ -579,7 +581,7 @@ def add_subcommand(sub: Any) -> None:
                    help="the hooks' session database; the log is decisions.db next to it (default ~/.intentshield/hooks.db)")
     p.add_argument("--since", type=_since, default=_since("7d"), metavar="SPAN",
                    help="how far back to read: 30m, 12h, 7d (default 7d; rows are kept for 30 days)")
-    p.add_argument("--harness", choices=("claude", "codex", "cursor", "gemini"), default=None,
+    p.add_argument("--harness", choices=("claude", "codex", "copilot", "cursor", "gemini"), default=None,
                    help="only the rows of one harness")
     p.add_argument("--all", action="store_true", help="also list the calls that were allowed (their text is not kept)")
     p.add_argument("-n", "--limit", type=_count, default=50, metavar="N", help="list the newest N rows (default 50)")
