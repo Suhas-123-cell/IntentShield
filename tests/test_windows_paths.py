@@ -189,7 +189,6 @@ def test_a_directory_above_a_home_that_is_not_in_its_usual_place(windows, monkey
     assert shell("grep -rn token C:\\Users\\build\\agent\\home\\code\\shop") == "allow"
 
 
-@posix_only
 @pytest.mark.parametrize("given", [
     {"action": "command", "pattern": "make deploy", "everywhere": False}, {"action": "read", "path": "C:\\data\\a.csv"}])
 def test_the_allow_list_says_that_windows_has_none(windows, tmp_path, capsys, given):
@@ -197,6 +196,7 @@ def test_the_allow_list_says_that_windows_has_none(windows, tmp_path, capsys, gi
     assert "no allow list is read on Windows" in capsys.readouterr().err and not (tmp_path / "state").exists()
 
 
+@posix_only
 def test_what_lies_on_the_disk_is_looked_up_under_the_drive(windows, tmp_path, monkeypatch, capsys):
     """Here ``C:`` is a directory of the working directory, which stands in for the drive."""
     monkeypatch.chdir(tmp_path)
