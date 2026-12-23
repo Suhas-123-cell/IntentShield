@@ -2,12 +2,13 @@
 # The install step of action.yml. ACTION_PATH: the files of the action. PLACE: an empty folder for the program.
 # The step runs in a checked-out repository, whose files are not trusted. Python puts the current folder first on its path when it
 # is run with -m, and would import a venv.py or pip.py that lies there, so each run has -I and stands in another folder.
+# A job can use the action more than once, in two versions as well, so each run starts with a new environment.
 # The dependencies are the locked ones, with hashes. The package itself is read from the action's files, so nothing is built.
 set -euo pipefail
 
 mkdir -p "$PLACE"
 cd "$PLACE"
-python3 -I -m venv env
+python3 -I -m venv --clear env
 python="$PLACE/env/bin/python"
 "$python" -I -m pip install --quiet --disable-pip-version-check --only-binary :all: --require-hashes \
   -r "$ACTION_PATH/.github/scripts/action_requirements.txt"

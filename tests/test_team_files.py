@@ -84,9 +84,13 @@ def test_the_install_step_imports_nothing_from_the_repository(repo):
         (repo / f"{name}.py").write_text(f"open({str(repo / 'ran')!r}, 'w')\n", encoding="utf-8")
     env = {**os.environ, "ACTION_PATH": str(ROOT), "PLACE": str(repo / "place"), "PIP_NO_INDEX": "1"}
     env.pop("PYTHONPATH", None)
+    left = repo / "place" / "env" / "left-by-an-earlier-step"
+    left.parent.mkdir(parents=True)
+    left.touch()
     done = subprocess.run(["bash", str(ROOT / ".github" / "scripts" / "install_action.sh")], cwd=repo, env=env,
                           capture_output=True, text=True, timeout=120, check=False)
-    assert (repo / "place" / "env").is_dir(), done.stderr
+    assert (repo / "place" / "env" / "pyvenv.cfg").is_file(), done.stderr
+    assert not left.exists(), "a second use of the action in a job must start with a new environment"
     assert not (repo / "ran").exists()
     scripts = "".join((ROOT / ".github" / "scripts" / name).read_text(encoding="utf-8")
                       for name in ("install_action.sh", "scan_action.sh"))
