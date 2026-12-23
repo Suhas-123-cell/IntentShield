@@ -190,7 +190,7 @@ Three more checks run outside the test job: a Docker job builds the image, runs 
 `audit` workflow checks the locked dependencies against the PyPI advisory database on each push and weekly.
 
 The `windows` workflow runs the demo and the tests on Windows after each push to `main`. Windows is not supported yet, so it only
-reports: the number of tests that pass is on the run's summary page, and a failure blocks neither a merge nor a release.
+reports: the number of tests that pass, and why the others fail, are on the run's summary page, and a failure blocks neither a merge nor a release.
 
 Three more run weekly, when started by hand, and on pull requests and pushes that change the code. `uv run python scripts/mutation_check.py` (about 15 seconds) breaks
 the security code in a copy of the tree, one line at a time, and fails if the tests named for that line still pass; add a line to its

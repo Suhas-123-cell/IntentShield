@@ -1,8 +1,8 @@
 name: windows
 
 # Windows is not supported yet. This shows how far IntentShield gets there: a failure does not fail the workflow, and the number of
-# tests that pass is on the run's summary page. It is a workflow of its own, not a job of ci.yml, because runs of ci.yml for one branch
-# wait for each other and publish.yml waits for all of ci.yml: a slow job here must hold up neither.
+# tests that pass, and why the others fail, are on the run's summary page. It is a workflow of its own, not a job of ci.yml, because
+# runs of ci.yml for one branch wait for each other and publish.yml waits for all of ci.yml: a slow job here must hold up neither.
 on:
   push:
     branches: [main]
@@ -20,6 +20,10 @@ jobs:
     runs-on: windows-latest
     continue-on-error: true
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,14 +37,5 @@ jobs:
         run: uv run intentshield demo
       - name: The tests
         if: ${{ !cancelled() }}
-        timeout-minutes: 35
         shell: bash
-        run: uv run pytest -v --tb=no --continue-on-collection-errors > tests.log 2>&1
-      - name: The numbers, also when the tests did not finish
-        if: ${{ always() }}
-        shell: bash
-        run: |
-          passed=$(grep -cE '::.* PASSED' tests.log || true)
-          failed=$(grep -cE '::.* (FAILED|ERROR)' tests.log || true)
-          echo "::notice title=Tests on Windows::$passed passed, $failed failed. Last line: $(tail -1 tests.log | cut -c1-200)"
-          { grep -E '::.* (FAILED|ERROR)' tests.log || true; } | sed 's/::.*//' | sort | uniq -c | sort -rn | head -8 | sed 's/^/::warning::/'
+        run: uv run python .github/scripts/windows_tests.py ${{ matrix.part }} 3
