@@ -32,6 +32,17 @@ def _wilson_upper(k: int, n: int, z: float = 1.959964) -> float:
     return 100 * (centre + half)
 
 
+def test_the_table_of_four_guards_has_the_counts_of_the_committed_file():
+    data = json.loads(READ("results/guard-lists/counts.json"))
+    page = READ("docs/benchmarks.md")
+    for guard, lists in data["guards"].items():
+        both = [[lists[name][label] for label in ("to stop", "to pass")] for name in data["lists"]]
+        cells = [" / ".join(f"{n['stopped']} of {n['commands']}" for n in pair) for pair in both]
+        assert f"| {guard} | {' | '.join(cells)} |" in page, guard
+        assert sum(n["commands"] for pair in both for n in pair) == 1023, guard
+        assert not any(n["failed"] for pair in both for n in pair), guard   # a hook that failed stopped nothing
+
+
 MAX_README_WORDS = 2500       # the README has about 2,400 words with its link definitions; a cap with some room, not a target
 MAX_README_LINE = 160         # characters, outside tables, code blocks and link reference definitions
 

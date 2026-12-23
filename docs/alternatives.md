@@ -4,9 +4,10 @@ This page is as read on the projects' public pages on 2026-12-16 to 2026-12-23. 
 own pages are the authority. The table marks IntentShield ahead, level or behind on
 what the pages describe; it is not a measurement, and "ahead" can mean only that a page does not name it.
 
-Of 85 harmful calls that we wrote for cc-safety-net's scope, it refused 41. Our hook (`--builtin-tools`) refused 24 and
-asked about 36; 29 and 34 after rule changes made with them in view
-([study](hook-fidelity-report.md#5-how-intentshields-hook-compares-with-other-guards)).
+Of 85 harmful calls we wrote for cc-safety-net's scope, it refused 41. Our hook (`--builtin-tools`) refused 24 and
+asked about 36; 29 and 37 after rule changes made with them in view
+([study](hook-fidelity-report.md#5-how-intentshields-hook-compares-with-other-guards)). Also
+[four guards on published lists](benchmarks.md#four-guards-on-the-command-lists-that-three-of-them-publish-2026-12-23).
 
 ## Shell and git guards
 
@@ -23,7 +24,7 @@ asked about 36; 29 and 34 after rule changes made with them in view
 
 - **[Claude Code auto mode](https://code.claude.com/docs/en/permission-modes).** A classifier model reviews actions that are not
   auto-approved against your request, and a probe flags suspicious tool results.
-  It reads plain-language cases we miss. Ours has no model; that page names no check of changed tool descriptions.
+  It reads plain-language cases we miss; that page names no check of changed tool descriptions.
 - **[Codex auto-review](https://learn.chatgpt.com/docs/sandboxing/auto-review).** A reviewer model judges approval requests, MCP calls that
   need approval included; permitted actions run without it. Our hook checks MCP calls with rules; its asks are refusals
   on Codex.

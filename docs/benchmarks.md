@@ -1274,6 +1274,33 @@ same three tools are called through the bridge alone and after `intentshield wra
 
 Both servers gave the same. One login served both runs: a first login from behind the proxy was not tried.
 
+### Four guards on the command lists that three of them publish (2026-12-23)
+
+`benchmarks/guard_lists.py`: shell commands that cc-safety-net (its page of blocked commands), TracineHQ's guard and Doberman (their test
+corpora) publish as examples of what they stop and what they let through. Each guard's own Claude Code hook got all 1,023 as calls of
+the shell tool, in a container without a network, with its default settings (IntentShield with `--builtin-tools`, without which it does
+not look at the shell). A cell gives the commands stopped, refused or asked about, of those the list says to stop, then of those it says
+to let pass. IntentShield saw nobody to ask there and refused what it would have asked about. The counts are in
+`results/guard-lists/counts.json`.
+
+| guard | list of cc-safety-net | list of guard | list of Doberman |
+|---|---|---|---|
+| cc-safety-net 2.10.3 | 92 of 92 / 0 of 30 | 260 of 506 / 21 of 360 | 7 of 22 / 0 of 13 |
+| guard 1.5.0 | 22 of 92 / 5 of 30 | 506 of 506 / 1 of 360 | 8 of 22 / 0 of 13 |
+| Doberman 0.21.0 | 56 of 92 / 17 of 30 | 183 of 506 / 45 of 360 | 20 of 22 / 1 of 13 |
+| IntentShield at 1585fdb, before | 42 of 92 / 3 of 30 | 291 of 506 / 13 of 360 | 14 of 22 / 0 of 13 |
+| IntentShield, after | 51 of 92 / 4 of 30 | 404 of 506 / 15 of 360 | 15 of 22 / 0 of 13 |
+
+- **A guard's result on its own list says nothing:** the list was written with that guard. Read the other columns.
+- **A miss can be a decision and not a gap.** A list holds its author's choices. `sudo -i`, `git checkout FILE`, Windows commands given
+  to `cmd` and a secret put in a variable are each stopped by some of the four and let through by others; IntentShield lets all of
+  these through.
+- **Only the "before" row of IntentShield is a test**, and not a blind one, since the other guards' pages had been read when earlier
+  rules were written. Its rules were then changed with the lists in view, which showed real gaps (code given to an interpreter, power
+  commands, package sources), so the "after" row says what was closed and no more.
+- dcg is not in the table because of the [rider in its licence](alternatives.md#shell-and-git-guards). The lists are not a sample of
+  what agents do, and nothing here measures how often a guard gets in the way of ordinary work.
+
 ## Documented real-world incidents
 
 `benchmarks/real_incidents.py` reconstructs three reported malicious-MCP incidents, and one attack pattern, as harmless local

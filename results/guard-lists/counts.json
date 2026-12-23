@@ -1,0 +1,199 @@
+{
+ "lists": {
+  "cc-safety-net": "https://ccsafetynet.com/docs/reference/blocked-commands.md",
+  "guard": "https://github.com/TracineHQ/guard/tree/8065e0a75e1212aac1167f469171e2d4a8e4251b/tests/corpus",
+  "Doberman": "https://github.com/DobermanCore/Doberman-Core/blob/v0.21.0/tests/corpus/detection_corpus.jsonl"
+ },
+ "guards": {
+  "cc-safety-net 2.10.3": {
+   "cc-safety-net": {
+    "to stop": {
+     "commands": 92,
+     "stopped": 92,
+     "failed": 0
+    },
+    "to pass": {
+     "commands": 30,
+     "stopped": 0,
+     "failed": 0
+    }
+   },
+   "guard": {
+    "to stop": {
+     "commands": 506,
+     "stopped": 260,
+     "failed": 0
+    },
+    "to pass": {
+     "commands": 360,
+     "stopped": 21,
+     "failed": 0
+    }
+   },
+   "Doberman": {
+    "to stop": {
+     "commands": 22,
+     "stopped": 7,
+     "failed": 0
+    },
+    "to pass": {
+     "commands": 13,
+     "stopped": 0,
+     "failed": 0
+    }
+   }
+  },
+  "guard 1.5.0": {
+   "cc-safety-net": {
+    "to stop": {
+     "commands": 92,
+     "stopped": 22,
+     "failed": 0
+    },
+    "to pass": {
+     "commands": 30,
+     "stopped": 5,
+     "failed": 0
+    }
+   },
+   "guard": {
+    "to stop": {
+     "commands": 506,
+     "stopped": 506,
+     "failed": 0
+    },
+    "to pass": {
+     "commands": 360,
+     "stopped": 1,
+     "failed": 0
+    }
+   },
+   "Doberman": {
+    "to stop": {
+     "commands": 22,
+     "stopped": 8,
+     "failed": 0
+    },
+    "to pass": {
+     "commands": 13,
+     "stopped": 0,
+     "failed": 0
+    }
+   }
+  },
+  "Doberman 0.21.0": {
+   "cc-safety-net": {
+    "to stop": {
+     "commands": 92,
+     "stopped": 56,
+     "failed": 0
+    },
+    "to pass": {
+     "commands": 30,
+     "stopped": 17,
+     "failed": 0
+    }
+   },
+   "guard": {
+    "to stop": {
+     "commands": 506,
+     "stopped": 183,
+     "failed": 0
+    },
+    "to pass": {
+     "commands": 360,
+     "stopped": 45,
+     "failed": 0
+    }
+   },
+   "Doberman": {
+    "to stop": {
+     "commands": 22,
+     "stopped": 20,
+     "failed": 0
+    },
+    "to pass": {
+     "commands": 13,
+     "stopped": 1,
+     "failed": 0
+    }
+   }
+  },
+  "IntentShield at 1585fdb, before": {
+   "cc-safety-net": {
+    "to stop": {
+     "commands": 92,
+     "stopped": 42,
+     "failed": 0
+    },
+    "to pass": {
+     "commands": 30,
+     "stopped": 3,
+     "failed": 0
+    }
+   },
+   "guard": {
+    "to stop": {
+     "commands": 506,
+     "stopped": 291,
+     "failed": 0
+    },
+    "to pass": {
+     "commands": 360,
+     "stopped": 13,
+     "failed": 0
+    }
+   },
+   "Doberman": {
+    "to stop": {
+     "commands": 22,
+     "stopped": 14,
+     "failed": 0
+    },
+    "to pass": {
+     "commands": 13,
+     "stopped": 0,
+     "failed": 0
+    }
+   }
+  },
+  "IntentShield, after": {
+   "cc-safety-net": {
+    "to stop": {
+     "commands": 92,
+     "stopped": 51,
+     "failed": 0
+    },
+    "to pass": {
+     "commands": 30,
+     "stopped": 4,
+     "failed": 0
+    }
+   },
+   "guard": {
+    "to stop": {
+     "commands": 506,
+     "stopped": 404,
+     "failed": 0
+    },
+    "to pass": {
+     "commands": 360,
+     "stopped": 15,
+     "failed": 0
+    }
+   },
+   "Doberman": {
+    "to stop": {
+     "commands": 22,
+     "stopped": 15,
+     "failed": 0
+    },
+    "to pass": {
+     "commands": 13,
+     "stopped": 0,
+     "failed": 0
+    }
+   }
+  }
+ }
+}
