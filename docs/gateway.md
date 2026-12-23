@@ -380,7 +380,7 @@ takes the new text. Add `--pins <file>` when the database is not in `~/.intentsh
 ## Run locally
 
 From a clone. This section is the local dashboard, the scripted demo and the development setup. Hook and proxy users do
-not need it. With a pip install, the dashboard is `intentshield` with no command and the scripted check is
+not need it. With a pip install, the dashboard is `intentshield serve` and the scripted check is
 `intentshield-mcp-verify --demo --stdio`.
 
 Requires Python 3.11 or later.

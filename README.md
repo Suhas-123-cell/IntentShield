@@ -67,7 +67,7 @@ A *harness* is the agent program you run; a *hook* is a command it runs before e
   build older than these an ask is a refusal, not a prompt. Cursor was run on one build only, the `cursor-agent` command-line program
   2026.10.22, so its handling is not keyed by version. The Cursor IDE was not tested, and no minimum version was measured.
 - The PyPI name is `intentshield-mcp`; `intentshield` there is [a different project][pypi-other].
-- `intentshield` with no command starts the local dashboard on 127.0.0.1:8000 (Ctrl-C stops it); `intentshield --help` lists the commands.
+- `intentshield --help` lists the commands; `intentshield serve` starts the local dashboard on 127.0.0.1:8000 (Ctrl-C stops it).
 - The package ships no trained model: the optional [learned classifiers][detectors] are trained from a clone. The optional
   [LLM judge][judge] (`--judge`, off by default) sends prompts, arguments and tool text to its provider if hosted.
 - `intentshield-mcp-verify` ends with `PASS 13/13 checks`. It does not check the proxy `wrap` installs; `doctor --connect` starts

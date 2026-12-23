@@ -21,7 +21,7 @@ harness: [layers.md](layers.md#what-each-layer-sees-and-stops).
 
 | command | what it does |
 |---|---|
-| `intentshield` | `install`, `uninstall`, `wrap`, `unwrap`, `scan`, `doctor`, `log`, `allow`, `check`, `demo`, `wrap-hook` and `serve` (the local dashboard and API, which is what the bare command runs); `log` prints the decision log, `allow` edits the allow list, `check` judges one command |
+| `intentshield` | `install`, `uninstall`, `wrap`, `unwrap`, `scan`, `doctor`, `log`, `allow`, `check`, `demo`, `wrap-hook` and `serve` (the local dashboard and API); `log` prints the decision log, `allow` edits the allow list, `check` judges one command |
 | `intentshield-hook <harness>` | the hook: a harness runs it before each tool call and it answers allow, ask or deny |
 | `intentshield-wrap-hook` | the same as `intentshield wrap-hook`: runs another guard's hook under the fail-closed launcher |
 | `intentshield-mcp` | the gateway; with `--transparent`, the proxy that `wrap` puts in front of an MCP server |
