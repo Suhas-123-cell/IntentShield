@@ -7,6 +7,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
+from platforms import has_mode
 
 from intentshield import credentials, harness, install, scan
 from intentshield import judge as judge_module
@@ -399,7 +400,7 @@ def test_pins_that_cannot_be_read_are_reported_and_kept(tmp_path: Path, capsys):
 def test_pins_are_saved_atomically_and_privately(tmp_path: Path):
     path = tmp_path / "d" / "pins.json"
     scan.save_pins(path, {"k": "h"})
-    assert json.loads(path.read_text(encoding="utf-8")) == {"k": "h"} and path.stat().st_mode & 0o777 == 0o600
+    assert json.loads(path.read_text(encoding="utf-8")) == {"k": "h"} and has_mode(path, 0o600)
     assert [p.name for p in path.parent.iterdir()] == ["pins.json"]
 
 
@@ -469,7 +470,7 @@ def test_judge_key_storage_keeps_comments_and_other_lines_and_is_private(tmp_pat
     env.chmod(0o644)
     install.ensure_judge_key("groq", tmp_path, api_key="gsk_new")
     assert env.read_text(encoding="utf-8") == "# my keys\nOTHER=1\n\nGROQ_API_KEY=gsk_new\n# end\n"
-    assert env.stat().st_mode & 0o777 == 0o600
+    assert has_mode(env, 0o600)
     install.ensure_judge_key("gemini", tmp_path, api_key="g-key")
     assert env.read_text(encoding="utf-8").endswith("# end\nGEMINI_API_KEY=g-key\n")
     assert [p.name for p in env.parent.iterdir()] == [".env"]

@@ -7,6 +7,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from platforms import posix_only
 
 from intentshield import __main__ as cli
 from intentshield import install
@@ -25,6 +26,7 @@ def _normalize(command: str, data):
     return json.loads(json.dumps(data).replace(command, "intentshield-hook"))
 
 
+@posix_only
 @pytest.mark.parametrize("harness,example", [("claude", "claude-settings.json"), ("cursor", "cursor-hooks.json"),
                                              ("gemini", "gemini-settings.json")])
 def test_installed_hooks_match_the_shipped_examples(tmp_path: Path, harness: str, example: str):
@@ -36,6 +38,7 @@ def test_installed_hooks_match_the_shipped_examples(tmp_path: Path, harness: str
     assert written == json.loads((ROOT / "configs" / "harness" / example).read_text(encoding="utf-8"))
 
 
+@posix_only
 def test_codex_block_matches_the_shipped_example(tmp_path: Path):
     home = tmp_path / "home"
     (home / ".codex").mkdir(parents=True)

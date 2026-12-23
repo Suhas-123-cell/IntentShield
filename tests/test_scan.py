@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from platforms import WINDOWS
 from test_mcp_guardrail import Fixture, call, runtime
 
 from intentshield import credentials, scan
@@ -146,7 +147,7 @@ def test_discovery_reads_each_clients_config_and_claude_codes_project_scope(tmp_
 def test_a_credential_in_a_config_is_reported_masked_and_a_readable_file_too(tmp_path: Path):
     path = _config(tmp_path, {"GITHUB_TOKEN": TOKEN}, mode=0o644)
     findings = scan.scan(scan.discover(tmp_path, tmp_path, [path]), connect=False)
-    assert {f.rule for f in findings} == {"hardcoded_credential", "config_readable"}
+    assert {f.rule for f in findings} == {"hardcoded_credential", *([] if WINDOWS else ["config_readable"])}
     assert all(TOKEN not in f.message for f in findings)
     path.chmod(0o600)
     assert {f.rule for f in scan.scan(scan.discover(tmp_path, tmp_path, [path]), connect=False)} == {

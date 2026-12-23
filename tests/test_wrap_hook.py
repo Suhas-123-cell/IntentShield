@@ -12,6 +12,7 @@ import sys
 import time
 
 import pytest
+from platforms import WINDOWS
 from timelimits import limit
 
 from intentshield import translation, wrap_hook
@@ -238,7 +239,7 @@ def test_wrapped_command_has_the_shim_the_guard_and_the_launcher():
                                         on_empty="allow")
     assert command.startswith("intentshield wrap-hook --harness claude --version 2.1.316 --deadline 2 --hook-timeout 3 "
                               "--on-empty allow -- pnpm dlx block-no-verify")
-    assert command.endswith(translation.LAUNCHER)
+    assert command.endswith("block-no-verify" if WINDOWS else translation.LAUNCHER)
 
 
 def test_the_cli_runs_end_to_end_and_exits_zero_with_a_reply(tmp_path):

@@ -35,6 +35,9 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
   `~/.copilot`) is asked about, on every harness, like those of the others.
 - `find . -name rules.json -delete` in a repository with rules of its own is asked about.
 - `git rm` of a harness's hook settings, or of IntentShield's rules in a repository, is asked about.
+- PowerShell: a write, copy, move or link of a guarded file (`Set-Content ~/.claude/settings.json`, `Copy-Item x ~/.bashrc`, `> $PROFILE`), a
+  read or delete through `[IO.File]`, `Get-ChildItem ~ -Recurse | Remove-Item`, and a file that is downloaded and then started are held as
+  their POSIX forms are. All were allowed ([rules](docs/rules.md#what-the-parser-reads)).
 - Code given to an interpreter is read for the commands it starts, the folders it deletes and the files it opens, on the command line
   and in a here-document: `python3 -c "import os; os.system('rm -rf ~')"`, `perl -e 'system ...'`, `node -e "...execSync(...)"`,
   `awk 'BEGIN{system(...)}'` and `python3 - <<'EOF'`. All were allowed ([rules](docs/rules.md#programs-that-run-programs)).

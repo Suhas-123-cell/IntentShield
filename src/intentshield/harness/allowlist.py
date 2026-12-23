@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from intentshield import dangerous
+from intentshield import dangerous, winpaths
 from intentshield.shell.reading import _unwrapped
 
 from .text import _private_dir, _show
@@ -108,7 +108,7 @@ def _fixed_dir(pattern: str) -> str | None:
 
 def _too_wide(fixed: str) -> bool:
     """A pattern whose ``*`` starts at the root, at the home directory or above it reaches every dot-file of the home."""
-    homes = {posixpath.normpath(str(Path.home())), os.path.realpath(str(Path.home()))}
+    homes = {posixpath.normpath(winpaths.home()), winpaths.real(winpaths.home())}
     return fixed == "/" or any(home == fixed or home.startswith(fixed.rstrip("/") + "/") for home in homes)
 
 
@@ -152,9 +152,10 @@ def _command_text(command: str) -> str:
 def _below(cwd: str, where: str) -> bool:
     if not where:
         return True
+    cwd = winpaths.posix(cwd)
     if not cwd.startswith("/"):
         return False
-    here, top = os.path.realpath(cwd), os.path.realpath(where)
+    here, top = winpaths.real(cwd), winpaths.real(where)
     return here == top or here.startswith(top.rstrip("/") + "/")
 
 
@@ -164,8 +165,9 @@ def _spellings(path: str, cwd: str) -> list[str] | None:
     from): such a call is not relaxed."""
     if not path or len(path) > MAX_TEXT or any(c in path for c in "*?[\n\r\x00"):
         return None
+    path, cwd = winpaths.of_file(path), winpaths.posix(cwd)
     if path == "~" or path.startswith("~/"):
-        path = str(Path.home()) + path[1:]
+        path = winpaths.home() + path[1:]
     elif path.startswith("~"):
         return None
     if not path.startswith("/"):
@@ -417,12 +419,13 @@ def add_subcommand(sub: Any) -> None:
 def _absolute(path: str) -> str:
     """A path as the list keeps it: ``~`` and a relative path made absolute, in its plain form, with a ``/**`` at the end
     kept."""
+    path = winpaths.of_file(path)
     tail = "/**" if path.endswith("/**") and len(path) > 3 else ""
     body = path[:-3] if tail else path
     if body == "~" or body.startswith("~/"):
-        body = str(Path.home()) + body[1:]
+        body = winpaths.home() + body[1:]
     if not body.startswith("/"):
-        body = posixpath.join(os.getcwd(), body)
+        body = posixpath.join(winpaths.posix(os.getcwd()), body)
     return posixpath.normpath(body) + tail
 
 
@@ -434,7 +437,7 @@ def _resolved(pattern: str) -> str:
     body = pattern[:-3] if tail else pattern
     fixed = body if tail and "*" not in body else _fixed_dir(body) or posixpath.dirname(body)
     try:
-        real = os.path.realpath(fixed)
+        real = winpaths.real(fixed)
     except (OSError, ValueError):
         return ""
     return "" if real == fixed else real.rstrip("/") + body[len(fixed.rstrip("/")):] + tail

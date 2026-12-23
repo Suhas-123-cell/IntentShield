@@ -6,6 +6,7 @@ verifier) need the packages the normal install brings."""
 from __future__ import annotations
 
 import contextlib
+import errno
 import importlib
 import os
 import sys
@@ -43,6 +44,11 @@ def guarded(run: Callable[[], Any]) -> Any:
         raise SystemExit(2) from None
 
 
+def _reader_gone(exc: OSError) -> bool:
+    """A write to a pipe that nobody reads any more. Windows calls it an invalid argument."""
+    return isinstance(exc, BrokenPipeError) or os.name == "nt" and exc.errno == errno.EINVAL
+
+
 class _KeepsGoingOnClosedPipe:
     """stdout of a command whose reader has gone (``intentshield install claude | head -1``). The first write that fails puts
     /dev/null in place of the pipe, so that the command finishes what it was doing (an install is not cut off half way) and
@@ -58,14 +64,18 @@ class _KeepsGoingOnClosedPipe:
     def write(self, text: str) -> int:
         try:
             return self._stream.write(text)
-        except BrokenPipeError:
+        except OSError as exc:
+            if not _reader_gone(exc):
+                raise
             self._discard()
             return len(text)
 
     def flush(self) -> None:
         try:
             self._stream.flush()
-        except BrokenPipeError:
+        except OSError as exc:
+            if not _reader_gone(exc):
+                raise
             self._discard()
             with contextlib.suppress(OSError, ValueError):
                 self._stream.flush()  # what was buffered goes to /dev/null now

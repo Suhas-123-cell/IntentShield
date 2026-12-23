@@ -65,7 +65,7 @@ def check_manifest(root: Path) -> list[str]:
             problems.append(f"missing {rel}")
         elif hashlib.sha256(path.read_bytes()).hexdigest() != entry["sha256"]:
             problems.append(f"sha256 mismatch {rel}")
-    on_disk = {str(p.relative_to(root)) for p in root.glob("*/*.jsonl")}
+    on_disk = {p.relative_to(root).as_posix() for p in root.glob("*/*.jsonl")}
     problems += [f"not in manifest {rel}" for rel in sorted(on_disk - set(manifest["files"]))]
     return problems
 

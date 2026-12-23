@@ -179,7 +179,7 @@ def test_a_record_for_another_build_than_the_running_one_is_not_trusted(tmp_path
     build = _binary(tmp_path, "claude-2.1.200")
     translation.record_version("claude", "2.1.200", str(build), tmp_path)
     monkeypatch.setattr(translation, "probe_and_record", lambda *a, **k: None)
-    chain = [("ttys001", f"{tmp_path}/other/claude")]    # the running binary is not the recorded one
+    chain = [("ttys001", f"{tmp_path.as_posix()}/other/claude")]    # the running binary is not the recorded one
     sem = _interactive_claude((2, 1, 200), tmp_path, chain)
     decision, why = sem.ask_reply("shell")
     assert decision == "deny" and "not the build whose version was recorded" in why

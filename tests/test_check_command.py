@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 import pytest
+from platforms import posix_only
 from timelimits import within
 
 from intentshield import install
@@ -400,6 +401,7 @@ def test_a_default_install_says_that_the_hook_does_not_check_shell_commands(caps
     assert "intentshield install claude --builtin-tools" in out
 
 
+@posix_only
 def test_the_allow_list_relaxes_an_ask_as_the_hook_does_and_says_which_entry(capsys, work):
     _install(work, builtin_tools=True)
     _allow("git push --force-with-lease origin *")

@@ -36,7 +36,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from intentshield import dangerous
+from intentshield import dangerous, winpaths
 from intentshield.dangerous.variables import _braces
 
 from . import allowlist
@@ -227,7 +227,7 @@ class OwnRules:
 def _spelled(pattern: str) -> list[str]:
     """A path pattern as it is written and with its links followed, both in lower case."""
     real = allowlist._resolved(pattern)
-    leads = "" if "*" in pattern else os.path.realpath(pattern)
+    leads = "" if "*" in pattern else winpaths.real(pattern)
     found = (pattern, real, real.removeprefix("/private"), leads, leads.removeprefix("/private"))
     return [p.lower() for p in dict.fromkeys(found) if p]
 
@@ -286,7 +286,9 @@ def load(path: Path, repository: bool = False) -> tuple[list[Rule], str]:
         values = [fields.get(k, "") for k in ("decision", "kind", "pattern", "reason", "dir")]
         if not all(isinstance(v, str) for v in values) or set(fields) - {"decision", "kind", "pattern", "reason", "dir"}:
             return [], f"{path}: rule {number} is not written as `intentshield rule add` writes one"
-        rule = replace(Rule(*values), number=number if repository else 0)
+        decision, kind, pattern, reason, where = values
+        rule = Rule(decision, kind, winpaths.of_file(pattern) if kind in ("read", "write") else pattern, reason,
+                    winpaths.posix(where), number=number if repository else 0)
         if why := problem(rule, repository):
             return [], f"{path}: rule {number} is not read, because {why}"
         rules.append(rule)
@@ -315,7 +317,7 @@ def repository_files(*directories: str) -> list[Path]:
     above it. The one in the user's home is not a repository's."""
     found: list[Path] = []
     for directory in dict.fromkeys(d for d in directories if d.startswith("/") and len(d) <= MAX_DIRECTORY):
-        for above in (path := Path(os.path.realpath(directory)), *path.parents):
+        for above in (path := Path(os.path.realpath(winpaths.on_disk(directory))), *path.parents):
             if (file := above / REPOSITORY_FILE) not in found and os.path.lexists(file):
                 found.append(file)
     return found
@@ -323,7 +325,7 @@ def repository_files(*directories: str) -> list[Path]:
 
 def _repository_rules(file: Path) -> tuple[list[Rule], str]:
     rules, why = load(file, repository=True)
-    top = file.parent.parent
+    top = winpaths.posix(str(file.parent.parent))
     return [replace(r, pattern=posixpath.normpath(f"{top}/{r.pattern}"), written=r.pattern) if r.kind in ("read", "write") else r
             for r in rules], why
 
@@ -494,7 +496,7 @@ def _run(args: argparse.Namespace, action: str, path: Path) -> int:
     if args.kind in ("read", "write") and pattern:
         pattern = allowlist._absolute(pattern)
         if args.repository:   # kept from the repository's directory on, so that it holds in every checkout
-            top = str(path.parent.parent)
+            top = winpaths.posix(str(path.parent.parent))
             if not pattern.startswith(top + "/"):
                 return _fail("not added, because the path is not in this repository.")
             pattern = pattern[len(top) + 1:]
@@ -505,7 +507,7 @@ def _run(args: argparse.Namespace, action: str, path: Path) -> int:
         return _fail("not added, because it names no server: write SERVER:TOOL, such as 'github:delete_*'.")
     if args.here and (args.kind != "command" or args.repository):
         return _fail("--here is for a command rule of your own.")
-    rule = Rule(action, args.kind, pattern, args.reason.strip(), os.getcwd() if args.here else "")
+    rule = Rule(action, args.kind, pattern, args.reason.strip(), winpaths.posix(os.getcwd()) if args.here else "")
     if args.repository:
         rule = replace(rule, number=len(rules) + 1)
     if why := problem(rule, args.repository):

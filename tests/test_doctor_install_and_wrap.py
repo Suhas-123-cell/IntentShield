@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 import pytest
+from platforms import posix_only
 from timelimits import limit
 
 from intentshield import doctor, install
@@ -55,6 +56,7 @@ def _doctor(home: Path, cwd: Path, capsys) -> tuple[int, str]:
 
 # --- hooks-11: a hook whose interpreter is gone -------------------------------------------------------------
 
+@posix_only
 def test_doctor_fails_a_hook_executable_with_a_dead_shebang(tmp_path: Path, home: Path, capsys):
     cwd = tmp_path / "work"
     cwd.mkdir()
@@ -76,6 +78,7 @@ def test_doctor_passes_a_hook_executable_whose_interpreter_exists(tmp_path: Path
     assert _doctor(home, cwd, capsys)[0] == 0
 
 
+@posix_only
 def test_doctor_fails_an_env_shebang_for_a_program_that_is_not_on_path(tmp_path: Path, home: Path, capsys):
     cwd = tmp_path / "work"
     cwd.mkdir()
@@ -85,6 +88,7 @@ def test_doctor_fails_an_env_shebang_for_a_program_that_is_not_on_path(tmp_path:
     assert rc == 1 and "no-such-interpreter-xyz" in out
 
 
+@posix_only
 @pytest.mark.parametrize("body", [
     "\'\'\'exec\' \"/nonexistent dir/venv/bin/python\" \"$0\" \"$@\"\n\' \'\'\'\nprint(1)\n",
     "exec /nonexistent/venv/bin/python -m intentshield \"$@\"\n",

@@ -92,6 +92,7 @@ Every module in `src/intentshield/` is listed once, grouped by the layer it belo
 | Gemini adapter | `model_gateway.py` | Sends a proposal request to Gemini, normalizes exactly one known native function call, supports a safe no-action, rejects malformed responses. |
 | Logging and rate limit | `logs.py`, `ratelimit.py` | JSON decision logs without arguments; in-memory per-client token bucket. |
 | Environment files | `envfile.py` | Loads `~/.intentshield/.env` whole and the nearest `.env` without letting a repository's file choose what runs or who may approve. |
+| Windows paths | `winpaths.py` | Brings `C:\Users\me`, `C:/Users/me` and Git Bash's `/c/Users/me` to the one form the rules read, and back where the disk is asked. Changes nothing on macOS and Linux. |
 | Offline evaluation | `evaluation.py` | `intentshield-eval`: 111 synthetic cases against four defenses with Wilson intervals. |
 | Local intent classifier | `intent_classifier.py`, `intent_training.py` | Optional DeBERTa action-family prediction with abstention, local artifact verification and lazy loading; the fine-tuning CLI that records metadata, file hashes and qualification. |
 
@@ -205,6 +206,7 @@ Notes on the table above:
 | | `dangerous/rules.py` | The rules of one command: git, rm, find, disks, modes, persistence, what a command sends over the network. |
 | | `dangerous/selfguard.py` | The guard's own surface: the hook settings, the directories that hold them, and the state a command must not delete or switch off. |
 | | `dangerous/powershell.py` | PowerShell cmdlets rewritten as the POSIX commands they mean. |
+| | `dangerous/cmdlets.py` | What a PowerShell cmdlet, a .NET file call or a `>` means as a POSIX command line. |
 | | `dangerous/infra.py` | Asks for commands that delete cloud resources, cluster workloads, container volumes or database rows, or publish a package (on with `--builtin-tools`; `--no-infra-rules`), and the SQL reader. |
 | | `dangerous/infra_words.py` | What the infrastructure rules share: the server a line reaches, a command's words and options, the two kinds of ask. |
 | | `dangerous/infra_cloud.py` | Infrastructure as code, clusters, containers and the clouds' command lines. |
@@ -582,6 +584,7 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_dangerous_wrappers.py` | programs that run another program (`sudo`, `flock`, `taskset`, `ssh host`, `find -exec` and the rest of the list in `dangerous`) do not hide what they run: a deny behind a wrapper is the same deny |
 | `test_dangerous_added_wrappers.py` | `dangerous/`: a program that is read as a wrapper is still given its words as an ordinary program (a key it names asks as before), a `;` word, `osascript` scripts, the options of the programs added as wrappers and a variable set from `$HOME` |
 | `test_dangerous_symlinks.py` | `dangerous/`: a symbolic link is followed for a path that exists (shell rules, file tools, `apply_patch`); the aliases of `/tmp`, `/var` and `/etc`, a home behind a link, loops, dangling links and the budget of paths |
+| `test_windows_paths.py` | `winpaths.py`: paths with a drive letter in file tools, Git Bash and PowerShell commands, the project and the user's rules. It pretends to be on Windows, so it runs on every system. |
 | `test_dangerous_reach.py` | `dangerous/`: `ln -s` of a protected directory, a search of the home or above it, and a `find` or `xargs` that runs a reader, judged by its name test |
 | `test_dangerous_equivalence.py` | `dangerous/`: every documented deny target in many spellings through many readers, writers and deleters gets one verdict; a seeded random check that a wrapper is never weaker than the command it runs; credential files named with a glob |
 | `test_dangerous_powershell.py` | the PowerShell tool is read as the POSIX commands its cmdlets mean (`Remove-Item -Recurse -Force`, `Get-Content` of a credential file, an `Invoke-WebRequest` upload, a download run with `Invoke-Expression`); other cmdlets are not read, and the tests say so |

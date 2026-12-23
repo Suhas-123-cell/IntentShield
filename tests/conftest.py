@@ -11,6 +11,16 @@ _JUDGE_KEYS = ("GEMINI_API_KEY", "GROQ_API_KEY", "GOOGLE_API_KEY")
 _KEYS_AT_START = {name: os.environ.get(name) for name in _JUDGE_KEYS}
 
 
+# The hook-fidelity study and the papers' numbers were measured on macOS and Linux, with POSIX shells: their scripts run there.
+collect_ignore_glob = ["test_hook_fidelity*.py", "test_paper_numbers.py"] if os.name == "nt" else []
+
+
+def pytest_make_parametrize_id(val: object) -> str | None:
+    """A test of a very long command is not named by all of it: pytest puts the name in an environment variable, and one of more
+    than 32,767 characters is an error on Windows."""
+    return f"{val[:60]!r}... ({len(val)} characters)" if isinstance(val, str) and len(val) > 2000 else None
+
+
 @pytest.fixture(autouse=True)
 def _isolate_environment(monkeypatch, tmp_path):
     """Keep a developer's .env, home directory and exported secrets out of the tests, and every

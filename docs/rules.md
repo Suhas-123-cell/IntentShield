@@ -795,13 +795,18 @@ intentshield rule remove 2
 - **PowerShell** gets the POSIX reading above (a native program such as `git`, `curl.exe` or `dd`, and the POSIX aliases `rm`, `cat`
   and `curl`, are read as they are) and a reading of the cmdlets that correspond to the rules:
   - `Remove-Item` (`ri`, `rd`, `del`, `erase`) with `-Recurse` and `-Force` of a root, the home directory or a system directory,
-    also as `$HOME`, `$env:USERPROFILE`, `C:\`, `C:\Windows` and `C:\Users\name`;
+    also as `$HOME`, `$env:USERPROFILE`, `C:\`, `C:\Windows` and `C:\Users\name`, and of what `Get-ChildItem` lists before it in a pipe;
   - `Get-Content` (`gc`, `type`) of a credential file;
+  - a write, copy, move or link of a file that the rules guard: `Set-Content`, `Add-Content`, `Out-File`, `Tee-Object`,
+    `Clear-Content`, `New-Item`, `Copy-Item`, `Move-Item`, `Rename-Item`, their aliases, and `>`. PowerShell's own profile and the
+    Startup folder of Windows count as start-up files;
+  - the .NET calls of `[IO.File]` and `[IO.Directory]` that read, write, copy, move or delete;
+  - a file saved with `-OutFile`, `Start-BitsTransfer` or `DownloadFile` and then started in the same command;
   - `Invoke-WebRequest` or `Invoke-RestMethod` (`iwr`, `irm`) that uploads a file with `-InFile` or from a pipe;
   - a download run with `Invoke-Expression` (`iex`), in a pipe or around it; and `pwsh -Command` or `-EncodedCommand`, also as `-c`, `-e`, `-ec`, `/c` and `/e`.
 
-  Parameters may be cut short as PowerShell accepts it (`-r`, `-fo`). Other cmdlets are **not read**: `Set-Content`, `Out-File` and
-  `Copy-Item` to a startup file, `Start-Process`, .NET calls such as `[IO.File]::Delete`, and scripts.
+  Parameters may be cut short as PowerShell accepts it (`-r`, `-fo`). The rest is **not read**: script files, the registry
+  (`Set-ItemProperty`, `reg add`), scheduled tasks and services, other .NET calls, and a path built from variables or `Join-Path`.
 - A tool name that starts with `mcp__` but is not of the form `mcp__SERVER__TOOL` (`mcp__`, `mcp__srv`) is refused; one with an
   empty server or tool part (`mcp__srv__`, `mcp____x`) is read as a call and checked like any MCP call. Also refused: a Gemini CLI tool
   named like an MCP tool (`mcp_...`) that has no `mcp_context`; the reply says what was wrong.
@@ -897,7 +902,7 @@ verdict stricter:
 - Arguments of an MCP tool under a name other than the ones listed above, and what an MCP server does on its own.
 - Arguments under a key that is not a spelling of `tool_input` (`x_tool_input`): the call cannot be told from one with no arguments.
 - A tool name or arguments under keys that are no spelling of `tool_name` and `tool_input` (`tool`, `name`, `input`, `args`) in an event whose name no harness documents: the event is not read as a call.
-- PowerShell cmdlets other than the ones listed above, and .NET calls.
+- PowerShell cmdlets and .NET calls other than the ones listed above.
 
 ## Known limits
 

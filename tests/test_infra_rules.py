@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 import pytest
+from platforms import posix_only
 from timelimits import limit
 
 from intentshield import __main__ as top
@@ -722,6 +723,7 @@ def test_with_no_one_to_ask_a_grave_ask_is_refused_and_a_plain_one_is_dropped(tm
                 "--review", "never")[0] == "allow"
 
 
+@posix_only
 def test_the_allow_list_relaxes_a_plain_ask_of_the_pack_and_never_a_grave_one(tmp_path, proj, monkeypatch, capsys):
     allowlist.save(tmp_path / ".intentshield" / "allow.json", [
         Entry("command", "kubectl delete deployment *"), Entry("command", "terraform destroy *"),
@@ -856,6 +858,7 @@ def test_the_install_command_line_takes_the_option(tmp_path, monkeypatch, capsys
     assert not code and "--builtin-tools --no-infra-rules" in out
 
 
+@posix_only
 def test_the_allow_command_says_which_option_a_rule_belongs_to_and_refuses_a_grave_one(tmp_path, proj, monkeypatch, capsys):
     monkeypatch.chdir(proj)
     file = str(tmp_path / ".intentshield" / "allow.json")

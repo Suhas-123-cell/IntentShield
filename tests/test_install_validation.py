@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from platforms import has_mode
 
 from intentshield import __main__ as cli
 from intentshield import install, scan, translation, wrap_hook
@@ -386,12 +387,12 @@ def fresh_home(tmp_path, monkeypatch) -> Path:
 def test_wrap_creates_the_state_directory_private(fresh_home, tmp_path):
     mcp = _mcp(tmp_path, {"a": {"command": "npx", "args": ["x"]}})
     install.wrap(mcp, proxy="/opt/is/bin/intentshield-mcp", allow_ephemeral=True)
-    assert _mode(fresh_home / ".intentshield") == 0o700
+    assert has_mode(fresh_home / ".intentshield", 0o700)
 
 
 def test_install_creates_the_state_directory_private(fresh_home, tmp_path):
     install.install("claude", home=fresh_home, hook="/opt/is/bin/intentshield-hook")
-    assert _mode(fresh_home / ".intentshield") == 0o700
+    assert has_mode(fresh_home / ".intentshield", 0o700)
 
 
 def test_a_proxy_database_and_its_catalog_and_threat_memory_create_it_private(fresh_home):
@@ -399,27 +400,27 @@ def test_a_proxy_database_and_its_catalog_and_threat_memory_create_it_private(fr
     from intentshield.threat_memory import ThreatMemory
 
     Storage(fresh_home / ".intentshield" / "proxies" / "x.db")
-    assert _mode(fresh_home / ".intentshield") == 0o700
+    assert has_mode(fresh_home / ".intentshield", 0o700)
     other = fresh_home.parent / "other-home"
     other.mkdir()
     ThreatMemory(other / ".intentshield" / "threats.db")
-    assert _mode(other / ".intentshield") == 0o700
+    assert has_mode(other / ".intentshield", 0o700)
     third = fresh_home.parent / "third-home"
     third.mkdir()
     translation.private_dir(third / ".intentshield" / "tools")
-    assert _mode(third / ".intentshield") == 0o700
+    assert has_mode(third / ".intentshield", 0o700)
 
 
 def test_the_hook_creates_it_private_and_an_existing_loose_one_is_tightened(fresh_home):
     from intentshield.harness import HarnessGuard
 
     HarnessGuard(fresh_home / ".intentshield" / "hooks.db").close()
-    assert _mode(fresh_home / ".intentshield") == 0o700
+    assert has_mode(fresh_home / ".intentshield", 0o700)
     loose = fresh_home.parent / "loose-home" / ".intentshield"
     loose.mkdir(parents=True)
     loose.chmod(0o755)
     HarnessGuard(loose / "hooks.db").close()
-    assert _mode(loose) == 0o700
+    assert has_mode(loose, 0o700)
 
 
 def test_a_directory_that_is_not_the_state_directory_is_just_created(tmp_path):

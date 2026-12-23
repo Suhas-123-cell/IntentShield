@@ -71,18 +71,19 @@ class Report:
         self.remote = 0  # HTTP and SSE servers that no proxy covers
         self.verbose = verbose
         self._home = str(home) if home else ""
-        homes = {self._home, os.path.realpath(self._home)} - {""} if home else set()
+        homes = {self._home, home.as_posix(), os.path.realpath(self._home)} - {""} if home else set()
         # ``~`` replaces the home directory only where a path starts: a path that merely contains it (the same directory by
         # its resolved name, ``/private`` before ``/var/...``) stays whole.
+        rest = r")[\\/]([^\s'\"`]*)" if os.name == "nt" else ")/()"
         self._home_prefix = (re.compile(r"(?<![\w/.~-])(?:" + "|".join(re.escape(h) for h in sorted(homes, key=len, reverse=True))
-                                        + ")/") if homes else None)
+                                        + rest) if homes else None)
         self._seen: set[tuple[str, str, str, str]] = set()
 
     def line(self, level: str, subject: str, message: str, command: str = "") -> None:
         """One line of the report. The same line is printed and counted once (two hook commands can name one program). A path in
-        the home directory is written ``~/...``, and a note (a fact about a harness that IntentShield already works around) is
-        printed only with ``--verbose``: it is counted either way. ``command`` is added as it is, so that what the user is told
-        to run can be copied."""
+        the home directory is written ``~/...`` (on Windows too: both of its shells take ``/``), and a note (a fact about a
+        harness that IntentShield already works around) is printed only with ``--verbose``: it is counted either way.
+        ``command`` is added as it is, so that what the user is told to run can be copied."""
         if (level, subject, message, command) in self._seen:
             return
         self._seen.add((level, subject, message, command))
@@ -92,7 +93,7 @@ class Report:
         if level == "note" and not self.verbose:
             return
         text = f"{level:<4} {subject}: {message}"
-        print((self._home_prefix.sub("~/", text) if self._home_prefix else text) + command)
+        print((self._home_prefix.sub(lambda m: "~/" + m[1].replace("\\", "/"), text) if self._home_prefix else text) + command)
 
 
 def _hooks(harness: str, path: Path) -> dict[str, list[dict[str, Any]]]:
@@ -139,8 +140,9 @@ class Runs:
         """The latest hook run of the harness, inside ``project`` for a project's settings file. A database that
         has no per-directory rows yet (older hooks) answers for the harness as a whole."""
         if project is not None and any(h == harness for h, _, _ in self.dirs):
-            root = str(project).rstrip("/") + "/"
-            return max((t for h, cwd, t in self.dirs if h == harness and (cwd + "/").startswith(root)), default=None)
+            root = os.path.join(project, "")
+            return max((t for h, cwd, t in self.dirs
+                        if h == harness and os.path.join(os.path.normpath(cwd), "").startswith(root)), default=None)
         return self.events.get(harness)
 
 
@@ -178,7 +180,10 @@ def _dead_interpreter(program: str) -> str:
     the runner's hookRunner.js is byte-identical across 0.29.0 to 0.29.7 and across 0.30.0 to 0.30.1. The Gemini documentation
     says other exit codes only warn, so it is wrong for 0.30.0 and later. Bash on macOS only; a hook that exits 126 with no
     output at all is allowed on every release. The hooks ``intentshield install`` writes run behind a launcher that turns the
-    exit code into a refusal (translation.launcher), so this check matters for hooks installed without it."""
+    exit code into a refusal (translation.launcher), so this check matters for hooks installed without it. Windows starts no
+    script by its first line: pip and uv make an ``.exe`` there."""
+    if os.name == "nt":
+        return ""
     try:
         with open(program, "rb") as handle:
             head = handle.read(4096)

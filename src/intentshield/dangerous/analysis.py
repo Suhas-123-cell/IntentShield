@@ -10,7 +10,7 @@ from contextvars import ContextVar
 from dataclasses import replace
 from typing import Any
 
-from intentshield import shell
+from intentshield import shell, winpaths
 from intentshield.shell import decoding
 from intentshield.shell.heredocs import find_heredocs
 from intentshield.shell.lexical import _STDIN_FILES, env_glob_name
@@ -1439,6 +1439,17 @@ def assess_shell(command: str, intent: str = "", powershell: bool = False, cwd: 
     infrastructure and database commands (``infra``)."""
     if not command or not command.strip():
         return None
+    cwd, homes = winpaths.posix(cwd), tuple(map(winpaths.posix, homes))
+    found = _assess_readings(command, intent, powershell, cwd, homes, infra_rules)
+    if (spelled := winpaths.in_text(command)) != command and (found is None or found.decision != DENY):
+        # ``C:\\x`` read as ``/c/x``: a reading of its own, because a ``\\`` may also be an escape (``"C:\\"" ; rm ... #"``)
+        found = max((found, _assess_readings(spelled, winpaths.in_text(intent), powershell, cwd, homes, infra_rules)), key=_held)
+    return found
+
+
+def _assess_readings(command: str, intent: str, powershell: bool, cwd: str, homes: tuple[str, ...],
+                     infra_rules: bool) -> Hit | None:
+    """The strictest verdict over the ways to read one spelling of a command."""
     differ: list[bool] = []
     token = QUOTES_DIFFER.set(differ)
     try:
@@ -1540,6 +1551,7 @@ def assess_file(path: str, content: Any = None, write: bool = False, intent: str
     """The verdict on a file read or write by a built-in tool. ``cwd``: the directory a relative ``path`` is read from.
     ``homes``: as for ``assess_shell``. ``erase``: the tool deletes or moves what ``path`` names (an MCP server's
     ``delete_directory``, the source of ``move_file``), so it is judged as ``rm -r`` and ``mv`` of that path are."""
+    path, cwd, homes = winpaths.opened(path), winpaths.posix(cwd), tuple(map(winpaths.posix, homes))
     token, home_token, seen = _WORKDIR.set(cwd), _CALL_PATHS.set(_CallPaths(tuple(homes))), links.start()
     caps: list[str] = []
     own: list[bool] = []

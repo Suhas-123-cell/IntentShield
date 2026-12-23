@@ -8,6 +8,8 @@ import re
 from typing import Any
 from unicodedata import normalize
 
+from intentshield import winpaths
+
 # What an MCP tool's arguments are called when it takes a command, a path or the text it writes (they are read with the rules
 # for the harness's own tools), and the words of a tool name that mean it only lists names or changes the file.
 _COMMAND_ARGUMENTS = frozenset({"command", "cmd"})
@@ -88,15 +90,16 @@ def project_file(cwd: str, path: str) -> bool:
     """``path`` is a file or folder of the project in ``cwd`` that is not named as a secret: as it is written, and as the links on
     the way lead. False for a home directory or a system folder as ``cwd``, and for a path with ``..`` or with a character that a
     server may read as something else (``$HOME``, ``%2e``, a wide full stop, ``[.]env``)."""
+    cwd, path = winpaths.posix(cwd), winpaths.of_file(path)
     if not cwd.startswith("/") or not path.isprintable() or normalize("NFKC", path) != path or ".." in path.split("/"):
         return False
     if _READ_OTHERWISE.search(path) or re.search(r"[\[\]]", _ROUTE.sub("", path)):
         return False
-    root, home = os.path.realpath(cwd), os.path.realpath(os.path.expanduser("~"))
-    if root == home or _NO_PROJECT.fullmatch(root) or _NO_PROJECT.fullmatch(posixpath.normpath(cwd)):
+    root, home = winpaths.real(cwd), winpaths.real(winpaths.posix(os.path.expanduser("~")))
+    if root == home or any(_NO_PROJECT.fullmatch(winpaths.known(place)) for place in (root, posixpath.normpath(cwd))):
         return False
     written = posixpath.normpath(posixpath.join(cwd, path))
-    for base, place in ((posixpath.normpath(cwd), written), (root, os.path.realpath(written))):
+    for base, place in ((posixpath.normpath(cwd), written), (root, winpaths.real(written))):
         if not place.startswith(base + "/") or _private_name(place[len(base) + 1:]):
             return False
     return True
@@ -104,7 +107,7 @@ def project_file(cwd: str, path: str) -> bool:
 
 def library_id(argument: str, value: str) -> bool:
     """``value`` is an id in the shape of ``/vercel/next.js`` in an argument that takes an id, and no file of this machine."""
-    return bool(_ID_ARGUMENT.search(argument) and _LIBRARY_ID.fullmatch(value) and not os.path.lexists(value)
+    return bool(_ID_ARGUMENT.search(argument) and _LIBRARY_ID.fullmatch(value) and not os.path.lexists(winpaths.on_disk(value))
                 and value.split("/")[1].lower() not in _SYSTEM_ROOTS and not _private_name(value[1:]))
 
 

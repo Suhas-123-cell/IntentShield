@@ -9,7 +9,7 @@ import shlex
 import sys
 from typing import TYPE_CHECKING, Any
 
-from intentshield import dangerous, translation
+from intentshield import dangerous, translation, winpaths
 
 from . import copilot
 from .builtin import _builtin_call, _builtin_local, _builtin_result, _builtin_source, _builtin_target
@@ -175,9 +175,10 @@ def _event_homes(event: dict[str, Any]) -> tuple[str, ...]:
     found: list[str] = []
     env = event.get("env")
     if isinstance(env, dict):
-        found.extend(v for k in ("HOME", "USERPROFILE") if isinstance(v := env.get(k), str) and v.startswith("/"))
+        found.extend(home for k in ("HOME", "USERPROFILE")
+                     if isinstance(v := env.get(k), str) and (home := winpaths.posix(v)).startswith("/"))
     transcript = event.get("transcript_path")
-    if isinstance(transcript, str) and (match := _CONFIG_DIR.match(transcript)):
+    if isinstance(transcript, str) and (match := _CONFIG_DIR.match(winpaths.posix(transcript))):
         found.append(match[1])
     return tuple(dict.fromkeys(found))
 
@@ -185,13 +186,14 @@ def _event_homes(event: dict[str, Any]) -> tuple[str, ...]:
 def _call_dir(event: dict[str, Any]) -> str:
     """The directory a call runs in: the event's ``cwd``, or for a shell tool the directory the call names (Codex's ``workdir``,
     Gemini's ``dir_path``), which is read from ``cwd`` when it is relative. A relative path of the command is read from here."""
-    cwd = str(event.get("cwd") or "")
+    cwd = winpaths.posix(str(event.get("cwd") or ""))
     tool = event.get("tool_name")
     if isinstance(tool, str) and _BUILTIN.get(tool, ("",))[0] == "shell":
         arguments = _as_dict(event.get("tool_input"))
         for key in ("workdir", "dir_path"):
             where = arguments.get(key)
             if isinstance(where, str) and where.strip() and not where.startswith("~"):
+                where = winpaths.of_file(where)
                 joined = posixpath.join(cwd, where) if cwd.startswith("/") else where
                 return posixpath.normpath(joined) if joined.startswith("/") else cwd
     return cwd

@@ -235,7 +235,7 @@ def test_a_version_file_of_the_wrong_shape_is_treated_as_absent(tmp_path, conten
     (home / ".intentshield").mkdir(parents=True)
     (home / ".intentshield" / translation.CACHE_NAME).write_text(content, encoding="utf-8")
     assert translation.recorded_version("claude", home)[0] is None
-    translation.record_version("claude", "2.1.316", "/bin/sh", home)
+    translation.record_version("claude", "2.1.316", sys.executable, home)
     assert translation.recorded_version("claude", home)[0] == (2, 1, 316)
     (home / ".intentshield" / translation.CACHE_NAME).write_text(content, encoding="utf-8")
     doctor.doctor(home, tmp_path, home / ".intentshield" / "hooks.db")   # does not raise

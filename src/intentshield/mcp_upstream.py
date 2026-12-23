@@ -258,7 +258,7 @@ def _connection_failure(exc: BaseException, config: MCPUpstreamConfig) -> str:
     if config.transport == "stdio":
         command = config.command or ""
         if isinstance(leaf, FileNotFoundError):
-            return (f"the command {command!r} does not exist" if os.path.sep in command
+            return (f"the command {command!r} does not exist" if os.path.sep in command or "/" in command
                     else f"the command {command!r} was not found on PATH")
         if isinstance(leaf, PermissionError):
             return f"the command {command!r} cannot be run (permission denied)"

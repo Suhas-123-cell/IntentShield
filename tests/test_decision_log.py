@@ -17,6 +17,7 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from platforms import has_mode, posix_only
 from timelimits import limit
 
 from intentshield import __main__ as top
@@ -306,7 +307,7 @@ def test_the_log_is_private_versioned_and_forgets_old_rows(tmp_path):
     log.add(harness="claude", session="s", cwd="/w", event="PreToolUse", tool="Bash", kind="shell", decision="allow")
     log.close()
     path = tmp_path / "state" / "decisions.db"
-    assert path.stat().st_mode & 0o077 == 0
+    assert has_mode(path, 0, 0o077)
     with closing(sqlite3.connect(path)) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == decisions.SCHEMA_VERSION == 3
     log = DecisionLog(path, clock=lambda: now[0])
@@ -862,7 +863,7 @@ def test_a_damaged_log_is_moved_aside_once_and_a_new_one_started(tmp_path, home,
     err = capsys.readouterr().err
     assert err.count("\n") == 1 and "damaged" in err and "decisions.db.corrupt" in err
     assert (tmp_path / "decisions.db.corrupt").read_bytes() == bytes(range(256)) * 20
-    assert [r["decision"] for r in rows(tmp_path)] == ["deny"] and path.stat().st_mode & 0o077 == 0
+    assert [r["decision"] for r in rows(tmp_path)] == ["deny"] and has_mode(path, 0, 0o077)
     decisions.record(path, "claude", event, reply)
     assert capsys.readouterr().err == "" and len(rows(tmp_path)) == 2
 
@@ -971,6 +972,7 @@ decisions.record(sys.argv[1], "claude", event, reply)
 """
 
 
+@posix_only
 @pytest.mark.parametrize("round_", range(3))
 def test_hooks_that_start_together_on_a_damaged_log_move_only_the_damaged_file_and_lose_no_row(tmp_path, round_):
     path = tmp_path / "decisions.db"

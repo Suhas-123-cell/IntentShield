@@ -8,6 +8,7 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+from platforms import has_mode
 
 from intentshield import install
 from intentshield.judge import Judge
@@ -87,7 +88,7 @@ def test_install_stores_a_custom_judges_key_and_url(tmp_path: Path, monkeypatch)
     lines = env.read_text(encoding="utf-8").splitlines()
     assert "INTENTSHIELD_JUDGE_URL=https://llm.example/v1/chat/completions" in lines
     assert "INTENTSHIELD_JUDGE_API_KEY=c-key" in lines
-    assert env.stat().st_mode & 0o777 == 0o600
+    assert has_mode(env, 0o600)
     with pytest.raises(ValueError, match="custom only"):
         install.ensure_judge_key("groq", tmp_path, api_key="gsk", judge_url="https://llm.example/v1")
 

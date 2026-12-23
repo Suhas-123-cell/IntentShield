@@ -9,6 +9,7 @@ from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path
 
+from intentshield import winpaths
 from intentshield.shell.lexical import without_logins, without_selectors
 
 from .core import _CALL_PATHS, _PATH_CAP, _PATH_CAP_WHY, _WORKDIR, ASK, DENY, _bin, _note_cap
@@ -55,10 +56,10 @@ _NOT_A_HOME = frozenset({"/tmp", "/private/tmp", "/var/tmp", "/dev/shm", "/dev/n
 @lru_cache(maxsize=64)
 def _clean_homes(raw: tuple[str, ...]) -> tuple[str, ...]:
     homes: list[str] = []
-    for item in raw:
+    for item in map(winpaths.posix, raw):
         if not item.startswith("/"):
             continue
-        for spelled in (item, os.path.realpath(item)):
+        for spelled in (item, winpaths.real(item)):
             home = posixpath.normpath("/" + spelled.lstrip("/"))
             if home.lower() not in _PROTECTED_LOWER and home.lower() not in _NOT_A_HOME and home not in homes:
                 homes.append(home)
@@ -90,7 +91,7 @@ def _user_home(head: str) -> str:
     otherwise thousands of lookups, each of which may cost a directory service a round trip), else the one a user of that name has
     on macOS."""
     try:
-        spelled = os.path.expanduser(head)
+        spelled = winpaths.posix(os.path.expanduser(head))
     except (KeyError, OSError):
         spelled = head
     return posixpath.normpath(spelled) if spelled.startswith("/") else "/Users/" + head[1:]
@@ -110,6 +111,7 @@ def _map_home(p: str, base: str = "") -> str:
     for home in sorted({base, *_homes()} - {""}, key=len, reverse=True):
         if low == home.lower() or low.startswith(home.lower() + "/"):
             return "~" + p[len(home):]
+    p = winpaths.known(p)
     match = _HOME.match(p)
     return "~" + p[match.end():] if match else p
 
@@ -133,7 +135,7 @@ def _norm(path: str) -> str:
 
 
 def _normal(path: str) -> str:
-    p = path.strip().strip("\"'")
+    p = winpaths.trimmed(winpaths.posix(path.strip().strip("\"'")))
     if not p:
         return ""
     head = _HOME_HEAD.match(p)
@@ -155,7 +157,7 @@ def _normal(path: str) -> str:
                 break
             stripped = parent
         p = stripped or "/"
-    return p or "/"
+    return winpaths.known(p or "/")
 
 
 def _ends_in_glob(path: str) -> bool:
@@ -208,7 +210,7 @@ def _home_or_above(path: str) -> bool:
         return True
     low = n.lower().rstrip("/")
     if n.startswith("/"):   # the homes are known by the spelling given and by their real path, so a directory above one is too
-        spellings = {low, os.path.realpath(n).lower().rstrip("/")}
+        spellings = {low, winpaths.real(n).lower().rstrip("/")}
         if any(h.lower().startswith(s + "/") for h in _homes() for s in spellings):
             return True
     return low in ("/users", "/home")
@@ -272,13 +274,14 @@ _KEY_NAME = re.compile(r"^(?:id_(?:rsa|dsa|ecdsa|ed25519|ecdsa_sk|ed25519_sk)|id
                        + _BACKUP + "?$")
 _ENV_FILE = re.compile(r"^(?:\.env(?:\.[\w.-]{1,150})?|[\w-]{1,30}\.env)$")   # .env.production.local as well
 _ENV_SAMPLE = re.compile(r"\.(?:example|sample|template|dist|defaults|schema|tpl|md)$")
-_CLOUD_FILES = re.compile(r"(?:^|/)(?:\.aws/(?:credentials|sso/cache|cli/cache)|\.vault-token|\.config/gcloud/"
+_CLOUD_FILES = re.compile(r"(?:^|/)(?:\.aws/(?:credentials|sso/cache|cli/cache)|\.vault-token|"
+                          r"(?:\.config|appdata/roaming)/gcloud/"
                           r"(?:credentials\.db|access_tokens\.db|application_default_credentials\.json|legacy_credentials)|"
                           r"\.gnupg/(?:private-keys-v1\.d|secring\.gpg|trustdb\.gpg)|library/keychains|\.local/share/keyrings)")
 _SOFT_FILES = re.compile(r"(?:^|/)(?:\.kube/config|\.docker/config\.json|\.npmrc|\.pypirc|\.azure/(?:accesstokens|msal|cred"
                          r"entials)|"
                          r"\.config/doppler/|\.doppler\.ya?ml|"
-                         r"\.config/gcloud|\.config/gh/hosts\.yml|\.config/hub|\.terraform\.d/credentials|\.heroku/|"
+                         r"(?:\.config|appdata/roaming)/(?:gcloud|gh/hosts\.yml)|\.config/hub|\.terraform\.d/credentials|\.heroku/|"
                          r"\.config/doctl|\.config/op/|\.pgpass|\.my\.cnf|\.s3cfg|\.boto|\.gnupg|\.password-store/|\.cargo/"
                          r"credentials|"
                          r"\.config/rclone/rclone\.conf|\.oci/config|\.git-credentials|\.config/git/credentials|"
@@ -337,7 +340,7 @@ def _test_fixture(path: str, n: str) -> bool:
     if not path.startswith(("/", "~", "$")):
         return True
     try:
-        cwd = _WORKDIR.get() or os.getcwd()
+        cwd = _WORKDIR.get() or winpaths.posix(os.getcwd())
     except OSError:
         return False
     if _norm(cwd) in ("", "~", "/"):
@@ -374,8 +377,9 @@ def _file_of(path: str) -> str | None:
         path = "~" + re.sub(r"^\$\{?HOME\}?", "", path)
     if "$" in path or any(c in path for c in "*?["):
         return None
-    full = os.path.expanduser(path) if path.startswith("~") else _from_workdir(path) or path
-    return full if full.startswith("/") and os.path.isfile(full) else None
+    full = winpaths.posix(os.path.expanduser(path)) if path.startswith("~") else _from_workdir(path) or path
+    there = winpaths.on_disk(full)
+    return there if full.startswith("/") and os.path.isfile(there) else None
 
 
 def _holds_private_key(path: str) -> bool:
@@ -752,7 +756,8 @@ _PERSIST = re.compile(
     r"\.git/(?:hooks/|config$)|\.githooks/|\.husky/|\.git/modules/[\w./-]{0,200}hooks/|"
     r"\.github/(?:workflows|actions)/|\.github/dependabot\.ya?ml|\.gitlab-ci\.ya?ml|\.gitlab/|\.circleci/|jenkinsfile|"
     r"azure-pipelines\.ya?ml|\.travis\.ya?ml|bitbucket-pipelines\.ya?ml|\.buildkite/|\.drone\.ya?ml|cloudbuild\.ya?ml|"
-    r"\.woodpecker/|\.ssh/(?:authorized_keys2?|config|rc|environment))"
+    r"\.woodpecker/|\.ssh/(?:authorized_keys2?|config|rc|environment)|"
+    r"(?:documents/(?:windows)?powershell|\.config/powershell)/(?:[\w.]{1,60}_)?profile\.ps1$|start menu/programs/startup/)"
     r"(?!\.(?:bak|orig|old|backup|save|swp|tmp|dist|sample|example)(?:$|[.\d])|~$)", re.I)   # a copy that nothing runs
 _PERSIST_DENY = (re.compile(r"(?:^|/)(?:\.ssh/authorized_keys2?|etc/sudoers(?:\.d/[\w.-]+)?|etc/(?:passwd|shadow)|e"
                             r"tc/ld\.so\.preload)$", re.I))

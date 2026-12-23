@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from platforms import WINDOWS
 
 from intentshield import __main__ as cli
 from intentshield import doctor, install, mcp_verify, scan
@@ -114,7 +115,8 @@ def test_a_directory_in_place_of_the_settings_file_is_named(tmp_path, home, caps
     args = argparse.Namespace(command="uninstall", harness="codex", scope="user", dry_run=False)
     assert cli.install.run(args) == 1
     err = capsys.readouterr().err
-    assert str(path) in err and "not a file IntentShield can edit" in err and "move it aside" in err
+    assert str(path) in err and ("not a file IntentShield can edit" in err and "move it aside" in err
+                                 or WINDOWS and "cannot use" in err)   # there a folder is a place without access
 
 
 def test_the_doctor_names_the_next_step_for_a_settings_file_it_cannot_read(tmp_path, home, capsys, monkeypatch):

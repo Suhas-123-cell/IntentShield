@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from platforms import posix_only
 
 from intentshield import __main__ as cli
 from intentshield import doctor, install, scan, wrap_hook
@@ -184,6 +185,7 @@ def test_scan_names_the_cause_when_a_server_cannot_be_started(tmp_path):
 
 # --- wrap-hook --print-entry --------------------------------------------------------------------------------------------------
 
+@posix_only
 def test_print_entry_gives_the_hook_command_with_the_absolute_path_of_the_launcher(capsys, monkeypatch):
     monkeypatch.setattr(install, "executable", lambda name: f"/opt/is bin/{name}")
     wrap_hook.main(["--harness", "claude", "--hook-timeout", "5", "--print-entry", "--", "pnpm", "dlx", "block-no-verify"])
@@ -194,7 +196,7 @@ def test_print_entry_gives_the_hook_command_with_the_absolute_path_of_the_launch
 
 def test_print_entry_keeps_a_guard_given_as_one_shell_string_as_it_is(capsys):
     wrap_hook.main(["--harness", "gemini", "--print-entry", "--", "node /x/guard.js --strict"])
-    assert " -- node /x/guard.js --strict " in capsys.readouterr().out
+    assert " -- node /x/guard.js --strict " in capsys.readouterr().out.replace("\n", " ")
 
 
 def test_print_entry_quotes_the_words_of_a_guard_given_as_words(capsys):
@@ -203,7 +205,7 @@ def test_print_entry_quotes_the_words_of_a_guard_given_as_words(capsys):
 
 
 def test_wrapped_command_accepts_a_list():
-    assert " -- pnpm dlx 'a b' " in wrap_hook.wrapped_command("claude", ["pnpm", "dlx", "a b"])
+    assert " -- pnpm dlx 'a b' " in wrap_hook.wrapped_command("claude", ["pnpm", "dlx", "a b"]) + " "
 
 
 # --- the hook shown without a harness -------------------------------------------------------------------------------------
@@ -332,7 +334,7 @@ def test_doctor_says_what_it_checks_and_what_it_does_not_start(capsys):
 def test_doctor_reads_codex_toml_and_vscode_files_too(tmp_path, home, capsys):
     toml = home / ".codex" / "config.toml"
     toml.parent.mkdir(parents=True)
-    toml.write_text(f'[mcp_servers.demo]\ncommand = "{sys.executable}"\nargs = ["-m", "x"]\n', encoding="utf-8")
+    toml.write_text(f'[mcp_servers.demo]\ncommand = {json.dumps(sys.executable)}\nargs = ["-m", "x"]\n', encoding="utf-8")
     install.wrap(toml, out_dir=home / ".intentshield" / "proxies", proxy=_proxy(tmp_path))
     vscode = tmp_path / ".vscode" / "mcp.json"
     vscode.parent.mkdir()

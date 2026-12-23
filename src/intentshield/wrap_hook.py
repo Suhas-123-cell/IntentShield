@@ -201,6 +201,17 @@ def decide(harness: str, event: dict[str, Any], code: int, stdout: str, stderr: 
     return translation.native_reply(harness, "deny", reason), "deny", ""
 
 
+def _kill(proc: subprocess.Popen[str]) -> None:
+    """End the guard and what it started."""
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, check=True, timeout=5)
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
+    except (OSError, subprocess.SubprocessError):
+        proc.kill()
+
+
 def run_guard(argv: list[str], raw: str, deadline: float | None) -> tuple[int | None, str, str, str]:
     """(exit code, stdout, stderr, problem): the guard run with ``raw`` on stdin, in its own process group so that a guard that
     outlives the deadline is killed with its children. ``problem`` is non-empty when it could not be started or timed out
@@ -214,10 +225,7 @@ def run_guard(argv: list[str], raw: str, deadline: float | None) -> tuple[int | 
     try:
         out, err = proc.communicate(raw, timeout=deadline)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
-            proc.kill()
+        _kill(proc)
         proc.communicate()
         return None, "", "", f"the guard did not answer within {deadline:g} s"
     return proc.returncode, out, err, ""

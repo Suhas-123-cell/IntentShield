@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import json
 import os
+import shlex
 import sys
 import tempfile
 from pathlib import Path
@@ -165,7 +166,7 @@ def test_accept_asks_which_of_two_proxies_is_meant(home: Path, capsys):
     before = [path.read_text(encoding="utf-8") for path in paths]
     assert scan_command("--accept", "notes") == 2
     err = capsys.readouterr().err
-    assert all(f"--accept notes --pins {path}" in err for path in paths)
+    assert all(f"--accept notes --pins {shlex.quote(str(path))}" in err for path in paths)
     assert [path.read_text(encoding="utf-8") for path in paths] == before
 
 

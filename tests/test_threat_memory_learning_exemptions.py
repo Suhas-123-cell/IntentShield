@@ -4,10 +4,9 @@ from __future__ import annotations
 import asyncio
 import io
 import json
-import os
-import stat
 from pathlib import Path
 
+from platforms import has_mode
 from test_mcp_guardrail import Fixture, call, runtime
 
 from intentshield import harness
@@ -147,7 +146,7 @@ def test_trusted_pack_block_and_argument_rules_take_effect(tmp_path: Path, monke
 def test_memory_and_hook_databases_are_readable_by_the_owner_only(tmp_path: Path):
     HarnessGuard(tmp_path / "hooks.db", threats=tmp_path / "threats.db")
     for name in ("hooks.db", "threats.db"):
-        assert stat.S_IMODE(os.stat(tmp_path / name).st_mode) & 0o077 == 0
+        assert has_mode(tmp_path / name, 0, 0o077)
 
 
 class Clock:

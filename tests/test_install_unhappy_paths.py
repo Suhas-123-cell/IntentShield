@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from platforms import posix_only
 
 from intentshield import install
 from intentshield.install import cli, records, wrapping
@@ -127,6 +128,7 @@ def test_a_home_that_cannot_be_written_is_named_with_what_to_do(home: Path, caps
     assert not (home / ".claude" / "settings.json").exists()
 
 
+@posix_only
 def test_a_read_only_home_on_a_real_file_system(home: Path, capsys, monkeypatch):
     if os.geteuid() == 0:
         pytest.skip("root can write to a read-only directory")

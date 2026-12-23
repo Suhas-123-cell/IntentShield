@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import pytest
+from platforms import WINDOWS, has_mode
 
 from intentshield import doctor, harness, install
 from intentshield.harness import HarnessGuard, handle
@@ -357,15 +358,15 @@ def test_a_credential_the_user_gave_is_still_the_users_and_one_they_did_not_give
 def test_the_state_directory_is_private(tmp_path):
     state = tmp_path / ".intentshield"
     HarnessGuard(state / "hooks.db").close()
-    assert state.stat().st_mode & 0o777 == 0o700
+    assert has_mode(state, 0o700)
     loose = tmp_path / "home2" / ".intentshield"
     loose.mkdir(parents=True)
     loose.chmod(0o755)
     HarnessGuard(loose / "hooks.db").close()
-    assert loose.stat().st_mode & 0o777 == 0o700
+    assert has_mode(loose, 0o700)
     other = tmp_path / "elsewhere"
     HarnessGuard(other / "hooks.db").close()
-    assert other.stat().st_mode & 0o077  # a directory the caller chose is left at the default
+    assert WINDOWS or other.stat().st_mode & 0o077  # a directory the caller chose is left at the default
 
 
 # --- a tool name that starts like an MCP tool and is not one ---------------------------------------------------------------

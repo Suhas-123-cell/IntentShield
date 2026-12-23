@@ -14,6 +14,8 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from intentshield import winpaths
+
 _ARGUMENTS = {"path": "file_path", "file_text": "content", "old_str": "old_string", "new_str": "new_string"}
 _FILE_TOOLS = frozenset({"Read", "Write", "Edit"})
 _TYPED_INTO_A_SHELL = frozenset({"write_bash", "write_powershell"})
@@ -35,8 +37,9 @@ def _config_files(cwd: str) -> list[Path]:
     """Where Copilot CLI reads MCP servers: the user's file, and the two of a project, from ``cwd`` up to the repository's top."""
     home = os.environ.get("COPILOT_HOME", "").strip()
     files = [Path(os.path.expanduser(home) if home else Path.home() / ".copilot") / "mcp-config.json"]
-    if cwd.startswith("/"):
-        for directory in (Path(cwd), *Path(cwd).parents)[:40]:
+    if (cwd := winpaths.posix(cwd)).startswith("/"):
+        here = Path(winpaths.on_disk(cwd))
+        for directory in (here, *here.parents)[:40]:
             files += [directory / ".mcp.json", directory / ".github" / "mcp.json"]
             if (directory / ".git").exists():
                 break

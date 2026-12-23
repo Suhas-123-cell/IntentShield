@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from intentshield import credentials, dangerous, shell, translation
+from intentshield import credentials, dangerous, shell, translation, winpaths
 from intentshield.hostlists import NEEDS_SUBDOMAIN
 from intentshield.install import server_stem
 from intentshield.mcp_inspect import (
@@ -147,9 +147,9 @@ class HarnessGuard(SessionStore):
         # Where its files are, for the rules that keep the agent from changing them. Empty: the usual ``~/.intentshield``, which
         # those rules know, or no file at all.
         here = "" if str(path) == ":memory:" else os.path.abspath(Path(path).parent)
-        self.state_dir = "" if here == str(Path.home() / ".intentshield") else here
+        self.state_dir = "" if here == str(Path.home() / ".intentshield") else winpaths.posix(here)
         # The working directory of the event being handled (one per hook process), to read relative paths.
-        self.cwd = ""
+        self._cwd = ""
         # The home directories the event names (its environment, the place of its transcript), besides this process's own.
         self.homes: tuple[str, ...] = ()
         # Whether the harness's own process started this hook: False when the process tree is read and holds none (an event piped
@@ -266,13 +266,22 @@ class HarnessGuard(SessionStore):
         return (f"IntentShield: the MCP tools matching this request by keyword are {', '.join(n for n, _ in ranked)}. "
                 "Start with these. This is a hint, not a permission.")
 
+    @property
+    def cwd(self) -> str:
+        """The directory the call runs in, as the rules read a path (``winpaths``)."""
+        return self._cwd
+
+    @cwd.setter
+    def cwd(self, value: str) -> None:
+        self._cwd = winpaths.posix(value)
+
     def _joined(self, values: set[str], authority: bool = False) -> set[str]:
         """The keys of the relative paths among ``values`` joined to the working directory, so that
         ``secrets/keys.json`` in a call meets ``/Users/me/proj/secrets/keys.json`` in an output."""
         if not self.cwd.startswith("/"):
             return set()
         return {key for value in values if _parse(value)[0] == "path" and not value.startswith(("/", "~"))
-                for key in distinctive_values(posixpath.normpath(posixpath.join(self.cwd, value)), authority)}
+                for key in distinctive_values(winpaths.on_disk(posixpath.normpath(posixpath.join(self.cwd, value))), authority)}
 
     def _lookup_paths(self, session: str, server: str, arguments: dict[str, Any]) -> set[str]:
         """The paths that a read-only tool may take back without an ask from the server whose result gave them: a file of the
@@ -301,7 +310,7 @@ class HarnessGuard(SessionStore):
             return values
         return {v for v in values if not (
             _parse(v)[0] == "host" and "/" not in v and v.rpartition(".")[2] in NEEDS_SUBDOMAIN
-            and os.path.isfile(os.path.join(self.cwd, v)))}
+            and os.path.isfile(winpaths.on_disk(posixpath.join(self.cwd, winpaths.of_file(v)))))}
 
     def call(self, session: str, tool: str, arguments: dict[str, Any], also: Iterable[str] = (), judge_as: str = "") -> Verdict:
         """The verdict on an MCP tool call. ``also``: other names the tool can have, where the harness's name for it does not say
@@ -474,8 +483,9 @@ class HarnessGuard(SessionStore):
         sourced = sourced_from(self._not_files(self._values(scanned)), observed, user) | {
             url for url, how in traced.items() if how == "host"}
         # a number that the call holds only as part of the working directory's own path (``shop-2024``) came from the harness
-        if inside := {v for v in distinctive_values(self.cwd) if _parse(v)[0] == "other"} & sourced:
-            sourced -= inside - distinctive_values(leaf_text(scanned).replace(self.cwd, " "))
+        here = winpaths.on_disk(self.cwd)
+        if inside := {v for v in distinctive_values(here) if _parse(v)[0] == "other"} & sourced:
+            sourced -= inside - distinctive_values(winpaths.without(leaf_text(scanned), here))
         if sourced and not self.mutates(tool) and not taint and not self._flagged(session) and not self._seen_local(session):
             sourced -= self._lookup_paths(session, server, scanned)
         if sourced and self.review != "never" and (self.sourced_reads or self.mutates(tool)):

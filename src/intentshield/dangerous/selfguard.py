@@ -11,6 +11,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Callable, ParamSpec, TypeVar
 
+from intentshield import winpaths
+
 from .core import (
     _MAX_DEPTH,
     _PATH_CAP,
@@ -62,7 +64,7 @@ _SITE_PACKAGE = re.compile(r"(?:^|/)(?:site|dist)-packages/(?:intentshield(?:/|$
                            r"intentshield_mcp-[\w.]+\.(?:dist|egg)-info(?:/|$))", re.I)
 _CLIENT_FILES = frozenset({".mcp.json", "mcp.json", ".claude.json", "claude_desktop_config.json", "settings.json",
                            "mcp-config.json"})
-_PACKAGE_DIR = posixpath.normpath(str(Path(__file__).resolve().parents[1]))
+_PACKAGE_DIR = posixpath.normpath(winpaths.posix(str(Path(__file__).resolve().parents[1])))
 _WHY_PROGRAM = "IntentShield's own program or installed package, which is how the guard is switched off"
 _WHY_CLIENT = "an MCP client file that sends its servers through the IntentShield proxy, which is how the proxy is bypassed"
 _SELF_FILES = re.compile(r"(?:^|[;&|(\n]\s{0,5})(?:sudo\s+)?(?:rm|mv|unlink|chmod|chown|truncate|shred|rmdir)\b[^;&|\n]{0,200}"
@@ -144,9 +146,9 @@ def _absolute(path: str) -> str:
     """``path`` as an absolute path (a relative one from the call's working directory), or "" when it cannot be told."""
     if path.startswith(("~", "$")):
         home = _norm(path)
-        return str(Path.home()) + home[1:] if home.startswith("~") else ""
+        return winpaths.home() + home[1:] if home.startswith("~") else ""
     try:
-        base = _WORKDIR.get() or os.getcwd()
+        base = _WORKDIR.get() or winpaths.posix(os.getcwd())
     except OSError:
         return ""
     return posixpath.normpath(posixpath.join(base, path))
@@ -155,7 +157,7 @@ def _absolute(path: str) -> str:
 def _wrapped_client_file(path: str) -> bool:
     """The file exists and holds a server that starts the transparent proxy."""
     try:
-        with open(path, "rb") as handle:
+        with open(winpaths.on_disk(path), "rb") as handle:
             text = handle.read(1_000_000).decode("utf-8", "replace").lower()
     except OSError:
         return False
@@ -176,7 +178,7 @@ _RELOCATING_WORD = re.compile(r"^\$(?:\{(" + "|".join(_RELOCATING) + r")\}|(" + 
 def _real(path: str) -> str:
     """``path`` with its symbolic links followed (``/tmp`` is ``/private/tmp`` on macOS), or as it is when that cannot be done."""
     try:
-        return os.path.realpath(path).replace("\\", "/")
+        return winpaths.real(path).replace("\\", "/")
     except (OSError, ValueError):
         return path
 
@@ -189,7 +191,7 @@ def _relocated_dirs() -> tuple[str, ...]:
     for name in _RELOCATING:
         value = os.environ.get(name, "").strip()
         if value and "\n" not in value:
-            written = posixpath.normpath(os.path.expanduser(value).replace("\\", "/"))
+            written = posixpath.normpath(winpaths.posix(os.path.expanduser(value)).replace("\\", "/"))
             found += [written, _real(written)]
     return tuple(dict.fromkeys(d.lower() for d in found if d.startswith("/") and d.strip("/")))
 
@@ -201,7 +203,7 @@ def _relocated_spellings(path: str) -> tuple[str, ...]:
     named = _RELOCATING_WORD.match(path)
     if named:
         value = os.environ.get(named[1] or named[2], "").strip()
-        path = os.path.expanduser(value).replace("\\", "/") + path[named.end():] if value else path
+        path = winpaths.posix(os.path.expanduser(value)).replace("\\", "/") + path[named.end():] if value else path
     absolute = _absolute(path)
     return tuple(dict.fromkeys(p.lower() for p in (absolute, _real(absolute)))) if absolute else ()
 
@@ -239,7 +241,8 @@ def _state_dir_taken(path: str, whole: bool) -> bool:
         parent, _, last = spelled.rpartition("/")
         if any(c in last for c in "*?["):
             if parent in places and (apart and _ends_in_glob(spelled) or any(
-                    fnmatch.fnmatchcase(name, last) and (apart or os.path.lexists(posixpath.join(_STATE_DIR.get(), name)))
+                    fnmatch.fnmatchcase(name, last)
+                    and (apart or os.path.lexists(winpaths.on_disk(posixpath.join(_STATE_DIR.get(), name))))
                     for name in _STATE_FILES)):
                 return True
         elif spelled in places and apart and whole:

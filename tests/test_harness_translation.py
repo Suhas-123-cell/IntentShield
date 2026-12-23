@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from platforms import posix_only
 from timelimits import limit
 
 from intentshield import doctor, harness, install, translation
@@ -252,6 +253,7 @@ def test_a_home_that_cannot_be_written_leaves_the_version_unrecorded_and_does_no
     assert translation.recorded_version("claude", blocked)[0] is None
 
 
+@posix_only
 def test_an_ask_is_still_answered_when_the_version_cannot_be_recorded(monkeypatch, tmp_path):
     blocked = tmp_path / "file"
     blocked.write_text("x", encoding="utf-8")
@@ -273,6 +275,7 @@ def _sh(command: str) -> subprocess.CompletedProcess:
     return subprocess.run(["/bin/sh", "-c", command], capture_output=True, text=True, timeout=20)
 
 
+@posix_only
 def test_the_launcher_turns_every_failure_into_exit_2_with_a_reason(tmp_path):
     ok = tmp_path / "ok"
     ok.write_text("#!/bin/sh\necho '{\"ok\": 1}'\n", encoding="utf-8")
@@ -347,6 +350,7 @@ def test_the_deadline_does_not_touch_events_that_are_not_calls(tmp_path):
 
 
 # ------------------------------------------------------------------------------------------------ install and doctor
+@posix_only
 @pytest.mark.parametrize("harness_name", ["claude", "codex", "gemini"])
 def test_install_puts_the_launcher_on_the_hooks_that_check_calls_only(harness_name):
     command = install.hook_command(harness_name, "/opt/bin/hook", deadline=30)
@@ -375,6 +379,7 @@ def test_installed_commands_are_still_recognised_as_ours(tmp_path):
         install.hook_command("claude", "/opt/bin/hook", deadline=0)
 
 
+@posix_only
 def test_install_translate_default_and_opt_out(tmp_path):
     home = tmp_path / "home"
     path = install.install("claude", "user", hook="/opt/bin/intentshield-hook", home=home)
@@ -385,6 +390,7 @@ def test_install_translate_default_and_opt_out(tmp_path):
     assert "--deadline" not in path.read_text(encoding="utf-8")
 
 
+@posix_only
 def test_the_translated_hook_still_runs_under_a_posix_shell_when_the_guard_breaks(tmp_path):
     """The hook the installer writes, run the way a harness runs it, with the interpreter gone."""
     dead = tmp_path / "intentshield-hook"
@@ -426,6 +432,7 @@ def test_doctor_words_the_gemini_dead_interpreter_by_the_measured_boundary(tmp_p
     assert words in out and "FAIL" in out
 
 
+@posix_only
 def test_doctor_says_the_launcher_makes_a_dead_interpreter_a_refusal(tmp_path, capsys, monkeypatch):
     dead = _dead_hook(tmp_path)
     home = _hook_file("claude", tmp_path, install.hook_command("claude", str(dead), deadline=30))

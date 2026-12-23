@@ -8,6 +8,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from platforms import has_mode
 from timelimits import limit
 
 from intentshield import harness, install
@@ -243,7 +244,7 @@ def test_install_with_a_hosted_judge_asks_for_the_key_once_and_the_hook_reads_it
                            ask=lambda prompt: asked.append(prompt) or "gsk_test_key")
     assert asked and "never printed" in asked[0]
     env = home / ".intentshield" / ".env"
-    assert env.read_text(encoding="utf-8") == "GROQ_API_KEY=gsk_test_key\n" and (env.stat().st_mode & 0o777) == 0o600
+    assert env.read_text(encoding="utf-8") == "GROQ_API_KEY=gsk_test_key\n" and has_mode(env, 0o600)
     command = json.loads(path.read_text(encoding="utf-8"))["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
     assert command == "intentshield-hook claude --judge groq"
     # A second install does not ask again; ollama never asks.

@@ -13,6 +13,7 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from platforms import posix_only
 from timelimits import limit
 
 from intentshield import storage, threat_memory
@@ -174,6 +175,7 @@ def test_newer_schema_names_the_version_only_when_it_is_newer(tmp_path: Path):
     assert newer_schema(tmp_path / "not-a-db", 1) is None
 
 
+@posix_only
 def test_a_path_with_odd_characters_is_read(tmp_path: Path):
     path = tmp_path / "a b#c?d" / "v.db"
     path.parent.mkdir()

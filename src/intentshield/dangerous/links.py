@@ -12,12 +12,13 @@ a path leaves the path as it was. The reading is bounded: one file system call p
 paths in one call, and past that the call is asked about."""
 from __future__ import annotations
 
-import os
 import posixpath
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
+
+from intentshield import winpaths
 
 from .core import _PATH_CAP
 from .paths import _HOME_HEAD, _head_home, _norm
@@ -100,7 +101,7 @@ def _absolute(cwd: str) -> str | None:
 def _spelled(arg: str, cwd: str) -> str | None:
     """``arg`` as an absolute path, not yet normalised (a ``..`` stays, since it is made on the real directory), or None when it
     is not a path that can be read here: a flag, an address, a word with a variable in it."""
-    path = arg.strip().strip("\"'")
+    path = winpaths.posix(arg.strip().strip("\"'"))
     if not path or path.startswith("-") or "://" in path or "\x00" in path or len(path) > _PATH_CAP:
         return None
     head = _HOME_HEAD.match(path)
@@ -120,9 +121,9 @@ def _resolve(spelled: str, keep_last: bool = False) -> str:
     parts = spelled.split("/")
     cut = next((i for i, part in enumerate(parts) if _GLOB_CHARS & set(part)), len(parts))
     if keep_last and cut == len(parts) and parts[-1] not in ("", ".", ".."):
-        return os.path.realpath("/".join(parts[:-1]) or "/").rstrip("/") + "/" + parts[-1]
+        return winpaths.real("/".join(parts[:-1]) or "/").rstrip("/") + "/" + parts[-1]
     head = "/".join(parts[:cut]) or "/"
-    real = os.path.realpath(head)
+    real = winpaths.real(head)
     tail = "/".join(parts[cut:])
     return real.rstrip("/") + "/" + tail if tail else real
 

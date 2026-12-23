@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import shlex
 from pathlib import Path
 
 import pytest
@@ -133,14 +134,14 @@ def test_a_database_that_is_not_one_is_refused_with_its_name_and_a_way_out(tmp_p
     db.write_text("not a database", encoding="utf-8")
     _run_hook(monkeypatch, db, {"hook_event_name": "PreToolUse", "session_id": "s", "tool_name": "Bash", "tool_input": {"command": "ls"}})
     err = capsys.readouterr().err
-    assert "hook failed" in err and str(db) in err and f"mv {db} {db}.old" in err and "session state only" in err
+    assert "hook failed" in err and str(db) in err and f"mv {shlex.quote(str(db))} {shlex.quote(str(db) + '.old')}" in err and "session state only" in err
 
 
 def test_a_directory_in_the_place_of_the_database_gets_the_same_hint(tmp_path, monkeypatch, capsys):
     db = tmp_path / "hooks.db"
     db.mkdir()
     _run_hook(monkeypatch, db, {"hook_event_name": "PreToolUse", "session_id": "s", "tool_name": "Bash", "tool_input": {"command": "ls"}})
-    assert f"mv {db} {db}.old" in capsys.readouterr().err
+    assert f"mv {shlex.quote(str(db))} {shlex.quote(str(db) + '.old')}" in capsys.readouterr().err
 
 
 def test_a_locked_database_is_not_told_to_be_moved(tmp_path, monkeypatch, capsys):

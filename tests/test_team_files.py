@@ -12,6 +12,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from platforms import posix_only
 
 from intentshield.__main__ import _main
 
@@ -55,6 +56,7 @@ def test_the_pre_commit_entry_runs_and_picks_the_config_files(repo, capsys):
         assert not re.search(files[1], path), path
 
 
+@posix_only
 @pytest.mark.skipif(not shutil.which("bash"), reason="no bash")
 @pytest.mark.parametrize("files, fail_on, code", [
     ("good.json", "warning", 0), ("good.json\nbad one.json\n", "warning", 1), ("bad one.json", "error", 0),
@@ -77,6 +79,7 @@ def test_the_step_of_the_action(repo, files, fail_on, code):
         assert "pipe_to_shell" in {result["ruleId"] for run in runs for result in run["results"]}
 
 
+@posix_only
 @pytest.mark.skipif(not shutil.which("bash") or not shutil.which("python3"), reason="no bash or python3")
 def test_the_install_step_imports_nothing_from_the_repository(repo):
     """``python -m venv`` in a checkout would import a ``venv.py`` that a pull request adds. No network: pip fails here."""

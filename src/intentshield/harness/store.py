@@ -9,6 +9,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
+from intentshield import winpaths
 from intentshield.storage import OPEN_ATTEMPTS, OPEN_PAUSE, Migration, add_column, migrate, passing, use_wal
 
 from .text import _no_surrogates, _private_dir, _window
@@ -203,7 +204,7 @@ class SessionStore:
                             "last = excluded.last", (harness, now))
             if self.cwd:
                 self.db.execute("INSERT INTO harness_dirs VALUES (?, ?, ?) ON CONFLICT(harness, cwd) DO UPDATE SET "
-                                "last = excluded.last", (harness, self.cwd, now))
+                                "last = excluded.last", (harness, winpaths.on_disk(self.cwd), now))
 
     def flag(self, session: str) -> None:
         """Marks the session as if an output had tried to instruct the agent: a result nobody could read."""

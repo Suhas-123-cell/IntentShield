@@ -31,11 +31,12 @@ _COPILOT_TIMEOUT = 60   # seconds, over the hook's own deadline: Copilot CLI run
 def executable(name: str) -> str:
     """The absolute path of a console script installed in this environment (a venv, pipx or uvx
     environment), else the bare name for PATH lookup. ``sys.executable`` is not resolved: in a uv
-    venv it is a symlink to an interpreter that has no scripts beside it."""
+    venv it is a symlink to an interpreter that has no scripts beside it. On Windows it is written with ``/``, which needs no
+    quotes in Git Bash or in PowerShell unless there is a space in it."""
     for directory in (Path(sys.executable).parent, Path(sys.prefix) / "bin", Path(sys.prefix) / "Scripts"):
         for candidate in (directory / name, directory / f"{name}.exe"):
             if candidate.exists():
-                return str(candidate)
+                return candidate.as_posix() if os.name == "nt" else str(candidate)
     return shutil.which(name) or name
 
 
@@ -127,7 +128,7 @@ def hook_command(harness: str, hook: str = _HOOK, review: str | None = None, jud
                  deadline: float | None = None, log_only: bool = False, infra_rules: bool = True) -> str:
     """The shell command the harness runs on every event. Every piece is quoted and validated:
     the harness hands the string to a shell."""
-    command = f"{shlex.quote(hook)} {harness}"
+    command = f"{shlex.quote(hook.replace(chr(92), '/') if os.name == 'nt' else hook)} {harness}"
     if review:
         if review not in ("tainted", "always", "never"):
             raise ValueError(f"--review must be tainted, always or never, not {review!r}")

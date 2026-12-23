@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 
 import pytest
+from platforms import posix_only
 from timelimits import within
 
 from intentshield import dangerous
@@ -177,6 +178,7 @@ def test_a_home_that_is_behind_a_link_reads_as_the_same_home(world, monkeypatch)
         assert ask("cat README.md", str(world["proj"])) == "allow"
 
 
+@posix_only
 def test_the_macos_links_into_private_do_not_make_a_project_a_system_path(world, monkeypatch):
     """/tmp, /var and /etc are links into /private on macOS: a path through one is in the place it was written in."""
     real = world["tmp"] / "private" / "tmp"

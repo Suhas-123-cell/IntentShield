@@ -91,10 +91,11 @@ def test_numbers_that_are_finite_are_written_back_as_they_were(tmp_path, home):
 
 
 def test_doctor_only_reads_a_settings_file_with_such_a_number(tmp_path, home, capsys):
+    command = f"{Path(_hook(tmp_path)).as_posix()} claude"
     path = home / ".claude" / "settings.json"
     path.parent.mkdir()
     path.write_text('{"c": 1e400, "disableAllHooks": true, "hooks": {"PreToolUse": [{"matcher": "mcp__.*", "hooks": '
-                    f'[{{"type": "command", "command": "{_hook(tmp_path)} claude"}}]}}]}}}}', encoding="utf-8")
+                    f'[{{"type": "command", "command": {json.dumps(command)}}}]}}]}}}}', encoding="utf-8")
     doctor.doctor(home, tmp_path, home / ".intentshield" / "hooks.db")
     out = capsys.readouterr().out
     assert "cannot be rewritten" not in out and "switched off: disableAllHooks is true" in out
