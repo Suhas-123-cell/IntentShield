@@ -287,7 +287,7 @@ def test_the_readme_says_where_an_ask_is_a_prompt_and_where_it_is_a_refusal_and_
     assert "Cursor was run on one build only, the `cursor-agent` command-line program 2026.10.22" in flat
     assert "The Cursor IDE was not tested" in flat
     assert "Cursor was not measured" not in flat
-    assert "Copilot CLI (after 0.4.7) was run on 1.0.129 only, with a stub model" in flat
+    assert "Copilot CLI was run on 1.0.129 only, with a stub model" in flat
 
 
 def test_the_readme_engineering_line_is_no_more_than_the_architecture_page_counts():

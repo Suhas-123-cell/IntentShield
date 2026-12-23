@@ -29,7 +29,7 @@ Needs Python 3.11+ and [uv][uv] (or `pipx`).
 uv tool install intentshield-mcp   # or: pipx install intentshield-mcp
 intentshield demo                  # sample calls through the real hook; nothing runs, no settings change
 intentshield check 'rm -rf ~'      # what the shell rules say about one command; it is not run
-intentshield install claude        # the hook, for MCP calls; or codex, cursor, gemini (after 0.4.7: copilot, opencode)
+intentshield install claude        # the hook, for MCP calls; or codex, copilot, cursor, gemini, opencode
                                    # add --builtin-tools for shell, file and web tools (best effort)
 intentshield wrap .mcp.json        # the proxy, on your MCP servers' file
 intentshield-mcp-verify --demo --stdio --summary   # optional: checks the proxy against a bundled demo server
@@ -38,9 +38,6 @@ intentshield-mcp-verify --demo --stdio --summary   # optional: checks the proxy 
 Options of `install`: `--scope project` guards this directory only (not Codex), `--log-only` only records what it would
 block (`intentshield log`), and `--no-infra-rules` with `--builtin-tools` drops the asks before `terraform destroy`,
 `kubectl delete`, `DROP TABLE` and `npm publish`. Claude Code can also load the hooks as a [plugin][guide-harness].
-
-> **PyPI has 0.4.7**, without Windows, `rule`, `copilot`, `opencode`, `wrap --http` and the plugin:
-> see [Unreleased](https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#unreleased).
 
 What you should see:
 - `demo` prints an `allow`, an `ask` and a `deny` with the rule's reason, then a `deny` for an MCP call, and exits 0.
@@ -66,7 +63,7 @@ A *harness* is the agent program you run; a *hook* is a command it runs before e
   which leaves a temporary path behind.
 - Verdict handling was measured on Claude Code 2.0.41 to 2.1.316, Codex CLI 0.131.0 to 0.166.0 and Gemini CLI 0.24.5 to 0.66.0; on a
   build older than these an ask is a refusal, not a prompt. Cursor was run on one build only, the `cursor-agent` command-line program
-  2026.10.22. The Cursor IDE was not tested. Copilot CLI (after 0.4.7) was run on 1.0.129 only, with a stub model,
+  2026.10.22. The Cursor IDE was not tested. Copilot CLI was run on 1.0.129 only, with a stub model,
   and OpenCode on 1.19.6 likewise.
 - The PyPI name is `intentshield-mcp`; `intentshield` there is [a different project][pypi-other].
 - `intentshield --help` lists the commands; `intentshield serve` starts the local dashboard on 127.0.0.1:8000.
@@ -136,7 +133,7 @@ The first and third figures come from small sets written for this repository; th
 - **What an ask looks like.** A prompt on Claude Code 2.1.85 or later in an interactive session, and on Copilot CLI; a refusal on Codex
   CLI and in any headless run, as on OpenCode; on Cursor and Gemini CLI a prompt only for shell commands, with options ([per harness][asks]).
 - **An ask you keep getting:** `intentshield allow` lets a command or file you name pass; never a refused one ([allow list][allow]).
-- **Your own rules** (after 0.4.7): `intentshield rule deny command 'terraform apply'`; also `ask`, MCP tools, files and ready-made sets ([how][own]).
+- **Your own rules:** `intentshield rule deny command 'terraform apply'`; also `ask`, MCP tools, files and ready-made sets ([how][own]).
 - **Records:** the hooks keep a decision log (`intentshield log`). A proxy and the gateway keep an audit database
   ([stored locally](#what-is-stored-locally)).
 - **Tests:** over 20,000 test cases ([count and platforms][testing]).
@@ -173,7 +170,7 @@ uv tool uninstall intentshield-mcp; rm -r ~/.intentshield         # last
 
 Give `install` the options you used before: leaving out `--builtin-tools`, `--no-infra-rules` or `--log-only` undoes it.
 
-From an earlier 0.4.x, see the upgrade notes for [0.4.5][upgrade-045], [0.4.4][upgrade-044] and
+Upgrade notes: from [0.4.7][upgrade-047], [0.4.6][upgrade-046], [0.4.5][upgrade-045], [0.4.4][upgrade-044] and
 [0.4.3][upgrade-043]. Full steps: [guide][upgrading].
 
 ## Results
@@ -241,6 +238,8 @@ model on macOS. Every count and caveat: [report][report].
 [contributing]: https://github.com/Suhas-123-cell/IntentShield/blob/main/CONTRIBUTING.md
 [changelog]: https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md
 [citation]: https://github.com/Suhas-123-cell/IntentShield/blob/main/CITATION.cff
+[upgrade-047]: https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#upgrading-from-047
+[upgrade-046]: https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#upgrading-from-046
 [upgrade-045]: https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#upgrading-from-045
 [upgrade-044]: https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#upgrading-from-044
 [upgrade-043]: https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#upgrading-from-043

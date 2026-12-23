@@ -36,6 +36,18 @@ def test_the_values_the_guard_knows_are_those_of_bash():
     assert compared > 50 and not wrong, wrong[:3]
 
 
+@posix_only
+@pytest.mark.skipif(not shutil.which("bash"), reason="bash gives the values to compare with")
+def test_the_variables_the_guard_calls_forgotten_are_empty_in_bash(monkeypatch):
+    every = differential.value_lines(7, 1_500)
+    with ThreadPoolExecutor(4) as pool:
+        compared, wrong = differential.wrongly_forgotten(every, pool)
+        assert compared > 50 and not wrong, wrong[:3]
+        # a guard that calls every variable forgotten is found out: the comparison reads what bash prints
+        monkeypatch.setattr("intentshield.shell.spelled.forgotten_names", lambda text: {"OUT", "DEST", "TOP"})
+        assert differential.wrongly_forgotten(every[:300], pool)[1]
+
+
 def test_the_guard_allows_only_the_known_lines_and_those_bash_does_not_run():
     """The weekly job runs the lines in bash. Here the guard alone reads them: what it allows is what is listed, or a line whose
     marker bash does not run (a home that is not expanded, a program that is not there, a syntax error)."""

@@ -6,26 +6,28 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-23
+
 Added: hooks for GitHub Copilot CLI and OpenCode, a Claude Code plugin, your own rules (also for a repository), and the proxy in front
 of HTTP servers.
-Changed: `--builtin-tools` asks about more kinds of command (listed next) and about fewer harmless ones.
+Changed: `--builtin-tools` asks about more kinds of command (listed under Upgrading) and about fewer harmless ones.
 Security: the shell reader follows text, variables, functions and code that it did not; upgrade for it.
 Fixed: refusals when several hooks started at the same moment.
 
-### New asks and refusals
+### Upgrading from 0.4.7
 
-Expect these with `--builtin-tools`, also for hooks that are already installed:
+Nothing to run: installed hooks and wrapped servers keep working. If you started the dashboard with `intentshield` alone, that is
+`intentshield serve` now. Expect new asks and refusals with `--builtin-tools`, also for hooks that are already installed:
 
 - Commands on the machine as a whole: a reboot, a kill of every process, the firewall turned off, another source for packages (also
   in `.npmrc` or `pip.conf`), and the credentials that a cloud machine is given ([rules](docs/rules.md#the-machine-as-a-whole)).
-- `rm -rf .git`, `git stash drop` and `clear`, `git worktree remove --force`, `rclone purge` and `delete`, and a change of owner or
-  mode that opens a key to others.
+- `rm -rf .git`, `git stash drop` and `clear`, `git worktree remove --force`, and a change of owner or mode that opens a key to others.
 - A download saved with `>` or `tee` and then run, `$(curl URL)` as a command, `curl URL |` that goes on in the next line, a group
-  that is piped (`{ curl URL; } | sh`), and `gsutil cat`, `rclone cat` or `aws s3 cp ... -` piped into a shell.
+  that is piped (`{ curl URL; } | sh`), and `aws s3 cp ... -` piped into a shell.
 - The command in a git setting (`git -c alias.x='!...' x`), `git log --output=FILE` as a write, and a read of a whole disk.
-- `rm` of a variable that the line sets only in the background, in a pipe or in a `( )`: it is empty afterwards.
+- `rm` of a variable that the line assigns (`D=x`) only in the background, in a pipe or in a `( )`: it is empty afterwards.
 - A read of Copilot CLI's credential files, of `~/.cursor/mcp.json` and other clients' MCP settings, and of `~/.mcp-auth`.
-- A change to the plugins, hooks and settings of Copilot CLI and OpenCode, and `git rm` or `find -delete` of hook settings or rules.
+- A change to the plugins, hooks and settings of Copilot CLI and OpenCode, and `git rm` of hook settings or rules.
 - Refused: `rm -rf $(echo /)`, `parallel 'rm -rf {}' ::: /` and `ncat --exec=/bin/sh`.
 
 For everyone: a call that leaves with more than 200,000 characters after a secret file was read, and an MCP argument with more than

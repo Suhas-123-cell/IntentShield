@@ -1,6 +1,6 @@
 {
   "name": "intentshield",
-  "version": "0.4.7",
+  "version": "0.5.0",
   "description": "Asks about or refuses dangerous tool calls. Install the program first: pipx install intentshield-mcp",
   "author": {
     "name": "Suhas-123-cell"

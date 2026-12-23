@@ -517,6 +517,10 @@ def _locked(path: Path, create: bool) -> Generator[None, None, None]:
 def run(args: argparse.Namespace) -> int:
     path = Path(args.file).expanduser() if getattr(args, "file", None) else default_path()
     action = args.action or "list"
+    if winpaths.WINDOWS and action not in ("list", "remove"):
+        print("intentshield allow: not added, because no allow list is read on Windows: it names no file owner to check. "
+              "Your own ask and deny rules (`intentshield rule`) are read.", file=sys.stderr)
+        return 1
     try:
         with _locked(path, create=action != "list"):
             return _run(args, action, path)

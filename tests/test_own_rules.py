@@ -539,11 +539,13 @@ def test_the_agent_is_asked_before_every_form_of_the_command_that_changes_a_rule
         assert (verdict.decision == "allow") is (action == "list"), action
 
 
+@posix_only   # there is no allow list on Windows
 @pytest.mark.parametrize(("kind", "rule_text", "entry", "option"), [
     ("command", ("set", "git"), "git rebase main", ""), ("command", ("set", "git"), "git rebase *", ""),
     ("command", ("deny", "command", "make deploy"), "make deploy", ""),
     ("command", ("ask", "command", "make docs", "--repository"), "make docs", " --repository"),
-    ("write", ("ask", "write", "infra/**"), "infra/a.tf", "")])
+    ("write", ("ask", "write", "infra/**"), "infra/a.tf", ""), ("write", ("ask", "write", "infra/**"), "infra/**", ""),
+    ("write", ("ask", "write", "infra/**"), "infra/sub/**", "")])
 def test_the_allow_list_does_not_take_what_a_rule_of_yours_holds(home, capsys, kind, rule_text, entry, option):
     (home / "work" / ".git").mkdir(parents=True)
     os.chdir(home / "work")   # the fixture goes back
@@ -556,6 +558,19 @@ def test_the_allow_list_does_not_take_what_a_rule_of_yours_holds(home, capsys, k
     with pytest.raises(SystemExit) as end:
         _main(["allow", "command", "make lint"])
     assert not end.value.code and "Added to the allow list" in capsys.readouterr().out
+
+
+@posix_only
+def test_the_allow_list_takes_a_directory_of_which_a_rule_holds_only_a_part(home, capsys):
+    (home / "work").mkdir(exist_ok=True)
+    os.chdir(home / "work")   # the fixture goes back
+    for part in ("infra/*", "infra/live/**", "infra/a.tf"):
+        assert command(capsys, "ask", "write", part)[0] == 0
+    with pytest.raises(SystemExit) as end:
+        _main(["allow", "write", "infra/**"])
+    assert not end.value.code and "Added to the allow list" in capsys.readouterr().out
+    db, work = home / ".intentshield" / "hooks.db", home / "work"
+    assert ownrules.rule_for(db, "write", str(work / "infra" / "a.tf"), str(work)), "the rule still holds its part"
 
 
 def test_a_set_that_does_not_fit_changes_nothing(home, capsys):

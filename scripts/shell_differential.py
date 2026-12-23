@@ -351,9 +351,12 @@ def wrongly_forgotten(every: list[str], pool: ThreadPoolExecutor) -> tuple[int, 
     last = {line: line.rsplit("USE ", 1)[1] for line in every}
     said = [line for line, name in last.items() if name in forgotten_names(re.sub(r"USE (\w+)", r'rm -rf "$\1"', line))]
     # the last use alone is printed: a job in the background may print later than what stands after it
-    alone = [re.sub(r"USE (\w+)(?!$)", r': "$\1"', line) for line in said]
-    return len(said), [f"{last[line]} is {rows[-1][1:]} in bash and forgotten for the guard: {line!r}"
-                       for line, rows in zip(said, pool.map(printed, alone)) if rows and not rows[-1].endswith("=<>")]
+    alone = [re.sub(r"USE (\w+)\b(?!$)", r': "$\1"', line) for line in said]
+    # only rows that begin with ``@`` are values: a message of bash's own may come after them (``f |& cat`` without an ``f``)
+    values = [(line, [row for row in rows if row.startswith("@")]) for line, rows in zip(said, pool.map(printed, alone))]
+    seen = [(line, rows[-1]) for line, rows in values if rows]
+    wrong = [f"{row[1:]} in bash and forgotten for the guard: {line!r}" for line, row in seen if not row.endswith("=<>")]
+    return len(seen), wrong
 
 
 def wrong_values(every: list[str], pool: ThreadPoolExecutor) -> tuple[int, list[str]]:

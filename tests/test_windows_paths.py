@@ -11,7 +11,7 @@ from platforms import posix_only
 
 from intentshield import winpaths
 from intentshield.dangerous import assess_file, assess_shell, paths
-from intentshield.harness import ownrules, sensitive
+from intentshield.harness import allowlist, ownrules, sensitive
 
 PROJECT = "C:\\Users\\me\\code\\shop"
 
@@ -190,6 +190,13 @@ def test_a_directory_above_a_home_that_is_not_in_its_usual_place(windows, monkey
 
 
 @posix_only
+@pytest.mark.parametrize("given", [
+    {"action": "command", "pattern": "make deploy", "everywhere": False}, {"action": "read", "path": "C:\\data\\a.csv"}])
+def test_the_allow_list_says_that_windows_has_none(windows, tmp_path, capsys, given):
+    assert allowlist.run(argparse.Namespace(file=str(tmp_path / "state" / "allow.json"), **given)) == 1
+    assert "no allow list is read on Windows" in capsys.readouterr().err and not (tmp_path / "state").exists()
+
+
 def test_what_lies_on_the_disk_is_looked_up_under_the_drive(windows, tmp_path, monkeypatch, capsys):
     """Here ``C:`` is a directory of the working directory, which stands in for the drive."""
     monkeypatch.chdir(tmp_path)

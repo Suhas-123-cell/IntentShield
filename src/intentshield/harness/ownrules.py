@@ -383,11 +383,12 @@ def for_hook(db: str | Path, *directories: str) -> OwnRules | None:
 
 
 def rule_for(db: str | Path, kind: str, text: str, cwd: str) -> Rule | None:
-    """The rule that a hook with this database would apply to one command, or to a read or a write of one path."""
+    """The rule that a hook with this database would apply to one command, or to a read or a write of one path. ``DIR/**`` stands
+    for everything below the directory, so a rule for ``DIR/*`` alone does not hold it."""
     if (own := for_hook(db, cwd)) is None:
         return None
     if kind != "command":
-        return own.file(text, kind == "write", cwd)
+        return own.file(f"{text[:-3]}/*/*" if text.endswith("/**") else text, kind == "write", cwd)
     ran: list[tuple[str, ...]] = []
     token = dangerous.COMMANDS.set(ran)
     try:

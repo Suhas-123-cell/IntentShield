@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "intentshield-mcp"
-version = "0.4.7"
+version = "0.5.0"
 description = "Local, rule-based checks that allow, hold for confirmation or block each MCP tool call, through hooks for Claude Code, Codex CLI, Copilot CLI, Cursor, Gemini CLI and OpenCode or an MCP proxy"
 readme = "README.md"
 license = "Apache-2.0"

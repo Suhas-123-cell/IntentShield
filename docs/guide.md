@@ -1,7 +1,5 @@
 # Running IntentShield: hooks, proxy and scan
 
-> Describes main; the PyPI release 0.4.7 differs: see [CHANGELOG.md#unreleased](../CHANGELOG.md#unreleased).
-
 This guide covers what the [README](../README.md) leaves out: guarding an agent harness with hooks and the
 transparent proxy, what to do when the guard blocks something legitimate, scanning the servers you already use, wrapping a
 third-party hook, and threat memory. Messages and fixes are in [troubleshooting.md](troubleshooting.md). The gateway, dashboard, REST API and production settings are in
@@ -93,8 +91,7 @@ directory, which for Claude Code is `.claude/settings.local.json`; `--review alw
 For a manual install the same entries are in `configs/harness/` of a repository clone (`install --dry-run` prints them); they
 call `intentshield-hook` by name, so put the install's `bin` on the harness's `PATH`.
 
-**As a Claude Code plugin.** Install the package first; the plugin holds only the hooks of `install claude --builtin-tools`, and
-the `doctor` of 0.4.7 does not see it.
+**As a Claude Code plugin.** Install the package first; the plugin holds only the hooks of `install claude --builtin-tools`.
 Then run `claude plugin marketplace add Suhas-123-cell/IntentShield` and `claude plugin install intentshield@intentshield`. Use it
 or `install`, not both; `claude plugin uninstall intentshield@intentshield` removes it. Not tried on Windows.
 
@@ -533,7 +530,7 @@ intentshield scan --no-connect     # read the configs only; start no server
 intentshield scan --format sarif   # for GitHub code scanning; also --format json
 ```
 
-For a repository, the same check runs before each commit and in CI, without starting a server. Both need a version after 0.4.7:
+For a repository, the same check runs before each commit and in CI, without starting a server. `<version>` is the tag `v0.5.0` or a later one:
 
 ```yaml
 # .pre-commit-config.yaml
