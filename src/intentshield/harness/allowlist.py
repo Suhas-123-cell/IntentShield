@@ -574,6 +574,15 @@ def _run(args: argparse.Namespace, action: str, path: Path) -> int:
               "without a `*` covers that one path, not the files below it. Name one file, or a directory below your home "
               "directory with `/**` at the end.", file=sys.stderr)
         return 1
+    from . import ownrules
+
+    if rule := ownrules.rule_for(path.with_name("hooks.db"), action, pattern, cwd):
+        whose, option = ("a rule of this repository", " --repository") if rule.number else ("your own rule", "")
+        print(f"intentshield allow: not added, because {whose} ('{_show(rule.written or rule.pattern, 400)}') "
+              f"{'refuses' if rule.decision == 'deny' else 'asks about'} it, and the allow list relaxes none of those. "
+              f"`intentshield rule list{option}` prints them; `intentshield rule remove N{option}` takes one off.",
+              file=sys.stderr)
+        return 1
     works, note = _effect(action, pattern, cwd)
     if not works:
         print(f"intentshield allow: not added, because {note}.", file=sys.stderr)

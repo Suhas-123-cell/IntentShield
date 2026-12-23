@@ -413,11 +413,13 @@ def test_cursor_s_workspace_roots_name_the_repository(repository, home, event):
 # name: (commands that the set holds, commands beside them that it does not)
 SET_CASES = {
     "git": (["git checkout -- app.py", "git checkout HEAD -- app.py", "git checkout .", "git restore app.py",
-             "git -C sub restore .", "git --no-pager branch -D old", "git branch -df old", "git rebase -i main",
+             "git -C sub restore .", "git --no-pager branch -D old", "git branch -df old", "git branch -d -f old",
+             "git rebase -i main",
              "git commit --amend --no-edit", "git push origin --delete old", "git push origin :old", "cd sub && git tag -d v1",
              "git tag --delete v1"],
             ["git checkout main", "git checkout -b new", "git branch -d old", "git commit -m 'git rebase'",
-             "git push origin main", "git status", "git tag v1", "git log --grep rebase", "git show restore"]),
+             "git push origin main", "git status", "git tag v1", "git log --grep rebase", "git show restore",
+             "git --no-pager show restore"]),
     "root": (["sudo -i", "sudo ls", "su - postgres", "doas ls", "ls && sudo -u www ls", "nohup sudo ls", "timeout 5 sudo ls",
               "time sudo ls", "env X=1 sudo ls", "X=1 sudo ls", "echo a | xargs sudo ls", "bash -c 'nice sudo ls'"],
              ["ls", "echo sudo", "man sudo", "nohup ls"]),
@@ -429,13 +431,16 @@ SET_CASES = {
                    ["docker ps", "docker build .", "docker compose up -d", "docker logs web", "docker logs exec",
                     "kubectl get pods", "docker compose logs run"]),
     "packages": (["npm install left-pad", "npm --prefix web i", "npm ci", "npx cowsay hi", "nohup npx cowsay hi",
+                  "uv run --with httpx python", "conda install jq",
                   "pip install requests", "pip3.12 install requests", "python3 -m pip install requests", "uv add httpx",
+                  "uv sync",
                   "uv tool install ruff", "cargo +nightly install ruff", "yarn workspace web add x", "go get example.com/x",
                   "brew install jq", "sudo apt-get install -y jq"],
                  ["npm test", "npm run install", "npm run build", "pip list", "uv run pytest", "go build ./...", "brew list",
                   "cargo build"]),
     "publish": (["git push", "git -C sub push origin main", "git $OPTIONS push", "gh pr create --fill", "gh pr new",
-                 "npm publish", "docker push me/app", "twine upload dist/*", "poetry publish"],
+                 "gh repo create x --public", "gh gist create f", "npm publish", "docker push me/app", "twine upload dist/*",
+                 "poetry publish"],
                 ["git commit -m x", "git pull", "git stash push", "npm run publish", "gh pr view 3", "npm pack",
                  "docker build ."]),
 }
@@ -474,6 +479,9 @@ def test_the_command_adds_a_set_changes_it_and_takes_it_off(home, capsys):
     assert code == 0 and f"Added {git + root} rules: the hook asks about local changes" in said
     assert len(saved()) == 1 + git + root
     assert {"decision": "ask", "kind": "command", "pattern": "sudo *", "set": "root"} in saved()
+    assert "Nothing to add: the hook asks about a command as another user already" in command(capsys, "set", "root")[1]
+    assert len(saved()) == 1 + git + root
+    assert ", ".join(list(rulesets.SETS)[:-1]) in re.sub(r"\s+", " ", command(capsys, "set", "--help")[1])
     assert command(capsys, "set", "git", "--deny")[0] == 0
     assert len(saved()) == 1 + git + root and {r["decision"] for r in saved() if r.get("set") == "git"} == {"deny"}
     code, said = command(capsys, "set", "git")   # the short form must not turn refusals into asks
@@ -482,7 +490,8 @@ def test_the_command_adds_a_set_changes_it_and_takes_it_off(home, capsys):
     assert command(capsys, "set", "root", "--remove")[0] == 0
     assert saved() == [{"decision": "deny", "kind": "command", "pattern": "make deploy"}]
     assert command(capsys, "ask", "command", "make docs", "--reason", "rule set git")[0] == 0
-    assert "Removed 0 rules" in command(capsys, "set", "git", "--remove")[1] and len(saved()) == 2
+    assert "No rule of git is there" in command(capsys, "set", "git", "--remove")[1] and len(saved()) == 2
+    assert command(capsys, "set", "--remove")[0] == 1
     code, said = command(capsys, "set", "gti")
     assert code == 1 and "no set gti; the sets are git, root" in said
 
@@ -528,6 +537,25 @@ def test_the_agent_is_asked_before_every_form_of_the_command_that_changes_a_rule
     for action in of:
         verdict = judge.shell("s", "builtin:Bash", f"intentshield rule {action} git --remove")
         assert (verdict.decision == "allow") is (action == "list"), action
+
+
+@pytest.mark.parametrize(("kind", "rule_text", "entry", "option"), [
+    ("command", ("set", "git"), "git rebase main", ""), ("command", ("set", "git"), "git rebase *", ""),
+    ("command", ("deny", "command", "make deploy"), "make deploy", ""),
+    ("command", ("ask", "command", "make docs", "--repository"), "make docs", " --repository"),
+    ("write", ("ask", "write", "infra/**"), "infra/a.tf", "")])
+def test_the_allow_list_does_not_take_what_a_rule_of_yours_holds(home, capsys, kind, rule_text, entry, option):
+    (home / "work" / ".git").mkdir(parents=True)
+    os.chdir(home / "work")   # the fixture goes back
+    assert command(capsys, *rule_text)[0] == 0
+    with pytest.raises(SystemExit) as end:
+        _main(["allow", kind, entry])
+    shown = capsys.readouterr()
+    assert end.value.code == 1 and "the allow list relaxes none of those" in shown.err and "Added" not in shown.out
+    assert f"`intentshield rule remove N{option}`" in shown.err and not (home / ".intentshield" / "allow.json").exists()
+    with pytest.raises(SystemExit) as end:
+        _main(["allow", "command", "make lint"])
+    assert not end.value.code and "Added to the allow list" in capsys.readouterr().out
 
 
 def test_a_set_that_does_not_fit_changes_nothing(home, capsys):

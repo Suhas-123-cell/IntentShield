@@ -131,6 +131,11 @@ def _same(pattern: str, word: str) -> bool:
                                                   and fnmatch.fnmatchcase(word.partition("=")[0], pattern))
 
 
+# Options before a subcommand that take no value: the word after one is no value of it (``git --no-pager stash push``).
+_FLAGS = frozenset({"--no-pager", "--paginate", "--bare", "--no-replace-objects", "--literal-pathspecs", "--no-optional-locks",
+                    "--silent", "--quiet", "--verbose", "--debug", "--tls", "--offline", "--yes", "--no-cache"})
+
+
 def _subcommands(wanted: list[str], words: list[str]) -> int | None:
     """Where ``words`` go on after the subcommands that ``wanted`` starts with (``compose exec`` of ``docker compose exec *``), or
     None when the call has others. An option may stand before each with one word, its value: ``git -C dir push``. A variable may
@@ -138,7 +143,8 @@ def _subcommands(wanted: list[str], words: list[str]) -> int | None:
     at = 0
     for want in itertools.takewhile(lambda w: not w.startswith("-") and "*" not in w, wanted):
         while at < len(words) and not _same(want, words[at]):
-            if not words[at].startswith(("-", "+", "$")) and not (at and words[at - 1].startswith(("-", "$"))):
+            valued = at and words[at - 1].startswith(("-", "$")) and words[at - 1] not in _FLAGS
+            if not words[at].startswith(("-", "+", "$")) and not valued:
                 return None
             at += 1
         at += 1
@@ -376,6 +382,21 @@ def for_hook(db: str | Path, *directories: str) -> OwnRules | None:
     return OwnRules(tuple(rules), tuple(problems)) if rules or problems else None
 
 
+def rule_for(db: str | Path, kind: str, text: str, cwd: str) -> Rule | None:
+    """The rule that a hook with this database would apply to one command, or to a read or a write of one path."""
+    if (own := for_hook(db, cwd)) is None:
+        return None
+    if kind != "command":
+        return own.file(text, kind == "write", cwd)
+    ran: list[tuple[str, ...]] = []
+    token = dangerous.COMMANDS.set(ran)
+    try:
+        dangerous.assess_shell(text, cwd=cwd)
+    finally:
+        dangerous.COMMANDS.reset(token)
+    return own.command(ran, cwd)
+
+
 def _save(path: Path, rules: list[Rule]) -> None:
     rows = [rule.row() for rule in rules]
     allowlist.write_private(path, json.dumps({"version": VERSION, "rules": rows}, indent=2, ensure_ascii=True) + "\n")
@@ -465,7 +486,7 @@ def add_subcommand(sub: Any) -> None:
     remove.add_argument("numbers", nargs="+", type=int, metavar="N")
     ready = actions.add_parser("set", parents=[common], help="add a ready-made set of rules, such as `git` or `packages`",
                                description="Adds a ready-made set of command rules that ask. Without a name it prints the sets.")
-    ready.add_argument("names", nargs="*", metavar="NAME")
+    ready.add_argument("names", nargs="*", metavar="NAME", help="git, root, network, containers, packages or publish")
     ready.add_argument("--deny", action="store_true", help="refuse those commands and do not ask")
     ready.add_argument("--remove", action="store_true", help="take the rules of the set off")
 
@@ -521,6 +542,8 @@ def run(args: argparse.Namespace) -> int:
         if unknown := [name for name in args.names if name not in rulesets.SETS]:
             return _fail(f"no set {_show(unknown[0], 80)}; the sets are {', '.join(rulesets.SETS)}.")
         if not args.names:
+            if args.remove or args.deny:
+                return _fail(f"name the set; the sets are {', '.join(rulesets.SETS)}.")
             print(rulesets.listing())
             return 0
     try:

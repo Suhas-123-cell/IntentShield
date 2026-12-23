@@ -11,7 +11,8 @@ from .ownrules import MAX_RULES, Rule
 SETS: dict[str, tuple[str, tuple[str, ...]]] = {
     "git": ("local changes that are thrown away and history that is rewritten", (
         "git checkout -- *", "git checkout .", "git restore *", "git branch -D *", "git branch -df *", "git branch -fd *",
-        "git branch --delete --force *", "git tag -d *", "git tag --delete *", "git commit --amend", "git rebase *",
+        "git branch -d -f *", "git branch -f -d *", "git branch --delete --force *", "git tag -d *", "git tag --delete *",
+        "git commit --am*", "git rebase *",
         "git push --delete *", "git push -d *", "git push :*", "git filter-branch *", "git filter-repo *",
         "git reflog expire *", "git update-ref -d *")),
     "root": ("a command as another user", ("sudo *", "su *", "doas *", "pkexec *", "run0 *")),
@@ -25,15 +26,18 @@ SETS: dict[str, tuple[str, tuple[str, ...]]] = {
         "docker-compose exec *", "docker-compose down *", "podman run *", "podman exec *", "podman rm *", "podman rmi *",
         "kubectl exec *")),
     "packages": ("a package that is installed, added or run from a registry", (   # the lock file's packages too: npm ci
-        "npm install *", "npm i *", "npm add *", "npm ci *", "npm exec *", "npx *", "pnpm install *", "pnpm i *",
-        "pnpm add *", "pnpm dlx *", "yarn install *", "yarn add *", "yarn global add *", "yarn workspace * add *",
+        "npm install *", "npm i *", "npm in *", "npm it *", "npm add *", "npm ci *", "npm exec *", "npx *",
+        "pnpm install *", "pnpm i *", "pnpm add *", "pnpm dlx *", "yarn install *", "yarn add *", "yarn global add *",
+        "yarn workspace * add *",
         "yarn dlx *", "bun install *", "bun i *", "bun add *", "bunx *", "pip* install *", "pipx run *",
         "python* -m pip install *", "py -m pip install *",
-        "uv add *", "uv pip install *", "uv tool install *", "uv tool run *", "uvx *", "poetry add *", "poetry install *",
-        "cargo add *", "cargo install *", "gem install *", "go get *", "go install *", "brew install *", "apt install *",
-        "apt-get install *", "dnf install *", "yum install *", "apk add *")),
+        "uv add *", "uv sync *", "uv pip install *", "uv tool install *", "uv tool run *", "uv run --with *", "uvx *",
+        "poetry add *", "conda install *",
+        "poetry install *", "cargo add *", "cargo install *", "gem install *", "go get *", "go install *", "brew install *",
+        "apt install *", "apt-get install *", "dnf install *", "yum install *", "apk add *")),
     "publish": ("work that goes to others", (
-        "git push *", "gh pr create *", "gh pr new *", "gh pr merge *", "gh release create *", "npm publish *",
+        "git push *", "gh pr create *", "gh pr new *", "gh pr merge *", "gh release create *", "gh release upload *",
+        "gh repo create *", "gh gist create *", "npm publish *",
         "pnpm publish *", "yarn publish *", "yarn npm publish *", "bun publish *", "twine upload *", "uv publish *",
         "poetry publish *", "cargo publish *", "gem push *", "docker push *", "docker image push *", "docker compose push *",
         "podman push *")),
@@ -50,14 +54,17 @@ def changed(present: list[Rule], names: list[str], decision: str, remove: bool) 
     names = list(dict.fromkeys(names))
     left = [rule for rule in present if rule.set not in names]
     if remove:
-        return left, f"Removed {len(present) - len(left)} rules of {', '.join(names)}"
+        gone = len(present) - len(left)
+        return left, f"Removed {gone} rules of {', '.join(names)}" if gone else f"No rule of {', '.join(names)} is there"
     if decision == "ask" and (refused := next((r.set for r in present if r.set in names and r.decision == "deny"), "")):
         raise ValueError(f"the set {refused} is there and refuses; take it off first (`--remove`) to be asked")
     new = [rule for name in names for rule in rules(name, decision)]
     if len(left) + len(new) > MAX_RULES:
         raise ValueError(f"with this set there would be more than {MAX_RULES} rules")
-    does = "asks about" if decision == "ask" else "refuses"
-    return [*left, *new], f"Added {len(new)} rules: the hook {does} {'; '.join(SETS[name][0] for name in names)}"
+    does = f"the hook {'asks about' if decision == 'ask' else 'refuses'} {'; '.join(SETS[name][0] for name in names)}"
+    if set(new) <= set(present):
+        return present, f"Nothing to add: {does} already"
+    return [*left, *new], f"Added {len(new)} rules: {does}"
 
 
 def listing() -> str:

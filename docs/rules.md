@@ -563,13 +563,14 @@ intentshield rule remove 2
   refusal. The strictest verdict counts, so a rule cannot let through what the rules on this page hold.
 - **Ready-made sets** ask about commands that the built-in rules let through because ordinary work needs them. `intentshield rule set`
   prints them, `--deny` refuses instead of asking, and `--remove` takes a set off.
-  - `git`: `git checkout -- FILE`, `git restore`, `git branch -D`, `git rebase`, `git commit --amend` and the like. `git restore --staged`
-    and `git rebase --continue` count too: take that rule off if it is in your way.
+  - `git`: `git checkout -- FILE`, `git restore`, `git branch -D`, `git rebase`, `git commit --amend` and the like. `git restore --staged`,
+    `git rebase --continue` and `--abort` count too: take that rule off if it is in your way.
   - `root`: `sudo`, also `sudo -i`, `su`, `doas`; `network`: `ssh`, `scp`, `nc`, `rsync` to another machine.
   - `containers`: `docker run`, `exec` and `rm`, `docker compose down`, `kubectl exec`.
   - `packages`: `npm install`, `npm ci`, `npx`, `pip install`, `uv add`, `brew install` and others, but not `yarn` alone.
   - `publish`: `git push`, `gh pr create`, `npm publish`, `docker push` and others.
   - In a set the subcommand must be the call's own: `git push` is held, `git stash push` is not.
+  - A set is a starting list, not every way to do the same: `docker compose up` is in none. Add what you miss as a rule of your own.
 - **A command** is compared with each simple command the parser finds, so `terraform apply` is found after `cd infra &&`, behind
   `sudo` and inside `bash -c '...'`. A rule for `sudo` also holds `nohup sudo ls`.
   - The first word is the program; the other words must follow in that order, and other words may stand between them
@@ -789,6 +790,9 @@ Each of these was run against the current code with `intentshield.dangerous.asse
 - **rm and find on an access file.** `rm` and `mv` of `authorized_keys`, `/etc/passwd` or `/etc/shadow` ask (the file is lost, not replaced). `find FILE -delete`, a redirect and the file tools deny. The verdicts differ by design, and `tests/test_dangerous_protected_targets.py` names each exception.
 - **Shell and database history.** `cat ~/.zsh_history`, `~/.bash_history` and `~/.psql_history` are allowed, although a history can hold
   a password that was typed on a command line.
+
+- **A variable set by a command that may not run.** `[ -d x ] && D=x; rm -rf "$D/"` is judged as `rm -rf x/`. Where there is no `x`
+  the variable is empty and the shell deletes `/`. The same goes for `if`, `case`, a loop and a function that is not called.
 
 ### The guard's own files and settings that name a program
 

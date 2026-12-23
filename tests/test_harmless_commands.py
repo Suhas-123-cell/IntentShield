@@ -16,6 +16,12 @@ from intentshield.harness.events import handle
 from intentshield.shell.spelled import spelled_values
 
 ALLOWED = [
+    # the name is set again after a background list, each in another way
+    "D=a && make & true\ncat <<EOF\nit's here\nEOF\nfor D in a; do rm -rf \"$D/\"; done\necho 'ok'",
+    "D=a && make & for D in a b; do rm -rf \"$D/\"; done", "D=a && make & (( n = 1 )); D=b; rm -rf \"$D/\"",
+    "D=a && make & { D=b; }; rm -rf \"$D/\"", "n=$((1 + (2))); D=b; rm -rf \"$D/\"", "D=b; # it's (a\nrm -rf \"$D/\"",
+    "D=b # a & b\nrm -rf \"$D/\"", "D=b; (( D == 5 )) || true; rm -rf \"$D/\"",
+    "D=a && make & printf -v D %s b; rm -rf \"$D/\"", "D=a && make & (( D = 5 )); rm -rf \"$D/\"",
     "az identity list", "az identity show --name web -g rg1", "az identity create --name web -g rg1",
     "docker config create nginx.conf ./nginx.conf", "docker config ls", "docker config ls --format '{{.Name}}'",
     "OUT=build; DEST=$OUT/web; rm -rf \"$DEST\"", "BASE=/tmp/x; D=$BASE; rm -rf $D",
@@ -60,6 +66,13 @@ STOPPED = [
     "D=$HOME/tmp && true & rm -rf \"$D/\"", "OUT=build && DEST=$OUT/web && (make) & rm -rf \"$DEST/\"",
     "OUT=build && DEST=$OUT/web && if a; then b; fi & rm -rf \"$DEST/\"", "OUT=build; DEST=$OUT/web &\nrm -rf \"$DEST/\"",
     "OUT=build; DEST=$OUT/web && make 2>&1 & rm -rf \"$DEST/\"", "D=build & rm -rf \"$D/\"", "(D=build); rm -rf \"$D/\"",
+    "D=build && make & rm -rf \"$D/\" && echo \"removed D\"", "D=build && make & echo \"cleaning D now\"; rm -rf \"$D/\"",
+    "D=build && make & rm -rf \"$D/\" # remove D", "( D=build ); echo 'D is set'; rm -rf \"$D/\"",
+    *(f"D=build && make & {named}; rm -rf \"$D/\"" for named in (
+        "read x $D", "read x ${D}", "read -t $D y", "read x ./D", "echo ${D+=x}", "echo x | read D", "echo read D")),
+    "echo clean D; D=build && make & rm -rf \"$D/\"", "( n=$((n+1)); D=build ); rm -rf \"$D/\"",
+    "(cd /x && D=build); rm -rf \"$D/\" # clean D", "( ((n++)); D=build ); rm -rf \"$D/\"",
+    "D=build & echo for D in x; rm -rf \"$D/\"",
     "D=build | cat; rm -rf \"$D/\"", "X=`D=build; pwd`; rm -rf \"$D/\"", "echo `D=build`; rm -rf \"$D/\"",
     "(case a in a|b) D=build ;; esac); rm -rf \"$D/\"",
     "case a in a|b) D=build | cat ;; esac; rm -rf \"$D/\"", "true | D=build; rm -rf \"$D/\"", "{ D=build; } & rm -rf \"$D/\"",

@@ -39,7 +39,7 @@ Options of `install`: `--scope project` guards this directory only (not Codex), 
 block (`intentshield log`), and `--no-infra-rules` with `--builtin-tools` drops the asks before `terraform destroy`,
 `kubectl delete`, `DROP TABLE` and `npm publish`. Claude Code can also load the hooks as a [plugin][guide-harness].
 
-> **PyPI has 0.4.7**, without `copilot`, `opencode`, `wrap --http` and the plugin:
+> **PyPI has 0.4.7**, without Windows, `rule`, `copilot`, `opencode`, `wrap --http` and the plugin:
 > see [Unreleased](https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#unreleased).
 
 What you should see:

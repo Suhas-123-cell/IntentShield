@@ -334,10 +334,21 @@ def _reaches_history(path: str) -> bool:
     return any(c in last for c in "*?[") and ("g" in last or above in ("", ".")) and _names_history(last)
 
 
+_FIND_ACTIONS = frozenset({"-exec", "-execdir", "-ok", "-okdir", "-delete"})
+
+
+def _left_out(args: list[str], at: int) -> bool:
+    """Whether a ``find`` only leaves out what its test at ``at`` names: ``-name .git -prune -o ...``."""
+    until = next((k for k in range(at, len(args)) if args[k] == "-prune" or args[k] in _FIND_ACTIONS), len(args))
+    after = next((a for a in args[until + 1:] if a not in (")", "\\)")), "-o")
+    return args[until:until + 1] == ["-prune"] and after in ("-o", "-or", ",", "-false")
+
+
 def _finds_history(starts: list[str], args: list[str], cwd: str | None) -> str | None:
     """Where a ``find`` that deletes names ``.git`` itself (``find . -name .git -exec rm -rf {} +``)."""
-    names = [args[k + 1] for k, a in enumerate(args[:-1]) if a in ("-name", "-iname") and args[k - 1:k] not in (["!"], ["-not"])]
-    if "-prune" in args or not any("g" in name and _names_history(name) for name in names):
+    names = [args[k + 1] for k, a in enumerate(args[:-1])
+             if a in ("-name", "-iname") and args[k - 1:k] not in (["!"], ["-not"]) and not _left_out(args, k)]
+    if not any("g" in name and _names_history(name) for name in names):
         return None
     spared = any(_names_history(args[k + 2]) for k, a in enumerate(args[:-2])
                  if a in ("!", "-not") and args[k + 1] in ("-name", "-iname"))

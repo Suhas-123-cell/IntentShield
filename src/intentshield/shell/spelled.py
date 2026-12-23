@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from collections import Counter
 
+from .heredocs import find_heredocs
+
 _MAX = 20_000   # characters; nothing is said of a longer command
 _MOST = 50   # variables
 _LONGEST = 1_000   # characters of one value
@@ -151,24 +153,49 @@ def spelled_values(command: str) -> dict[str, str]:
     return {name: value for name, value in reading.known.items() if name in reading.made}
 
 
-_TOKEN = re.compile(r"(?P<quoted>'[^']*'|\"(?:[^\"\\]|\\.)*\"|\\.|(?<![^\s;&|(])#[^\n]*|\$?\(\()"
-                    r"|(?P<redirect>[<>]&|&>|>\|)|(?P<join>&&|\|\||\|&?)(?:\s|#[^\n]*)*|(?P<op>[&;\n()`]|(?<!\S)[{}](?=[\s;&|)]|$))"
+_TOKEN = re.compile(r"(?P<quoted>'[^']*'|\"(?:[^\"\\]|\\.)*\"|\\.|(?<![^\s;&|(])#[^\n]*)"
+                    r"|(?P<redirect>[<>]&|&>|>\|)|(?P<join>&&|\|\||\|&?)(?:\s|#[^\n]*)*|(?P<op>\(\(|[&;\n()`]|(?<!\S)[{}](?=[\s;&|)]|$))"
                     r"|(?P<case>(?<![\w$./-])(?:case|esac)(?![\w=./-]))"
                     r"|(?P<set>(?<![\w$./:@%+=-])(?:export[ \t]+)?(?P<name>[A-Za-z_]\w*)=)", re.S)
 
 
-# A name that stands alone may be set there: ``for D in``, ``read D``, ``D+=x``, ``${D:=x}``.
-_SET_OTHERWISE = re.compile(r"(?<![\w$./-])(?<!\$\{)([A-Za-z_]\w*)(?![\w=./-])|\$\{([A-Za-z_]\w*):?=")
+# Where a name is given a value without ``NAME=``: ``for D in``, ``read -r D``, ``printf -v D``; ``D+=x``, ``${D:=x}``. The same
+# name in quotes, in a comment or as a word of any other command (``echo "removed D"``) sets nothing.
+_GIVES = re.compile(r"(?:^|[\n;&(){}`]|\|\||(?<![\w$./-])(?:if|then|elif|else|while|until|do|time|builtin|command|!)[ \t])"
+                    r"[ \t]*+"
+                    r"(?:\w++=[^\s;&|]*+[ \t]++){0,9}+(?:(?:for|select|printf[ \t]++-v)[ \t]++(?P<one>[A-Za-z_]\w*+)(?![=./-])|"
+                    r"(?:read|mapfile|readarray|getopts)[ \t](?P<names>[^\n;&|()<>]*+))")
+_ADDS = re.compile(r"(?<![\w$./{'-])([A-Za-z_]\w*)\+=|\$\{([A-Za-z_]\w*):?=")
+_COUNTS = re.compile(r"\(\([ \t]*+([A-Za-z_]\w*+)[ \t]++[-+*/%]?=(?!=)")   # ``(( D = 5 ))``
+_HIDDEN = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"|\\.|(?<![^\s;&|(])#[^\n]*", re.S)
 
 
-_OPENED = {"(": ")", "{": "}", "`": "`"}
+def _given(text: str) -> set[str]:
+    """The names that ``text`` gives a value in another way than by ``NAME=``."""
+    def shown(found: re.Match[str]) -> str:   # a quote stays part of its word; in double quotes only ``${D:=x}`` sets a variable
+        if found[0][0] in "#\\":
+            return "'" if found[0][0] == "\\" and found[0] != "\\\n" else " "
+        return f"'{' '.join(m[0] for m in _ADDS.finditer(found[0]) if m[2])}'" if found[0][0] == '"' else "'"
+
+    for body in reversed(find_heredocs(text)):   # an apostrophe in one opens no quote
+        text = text[:body.body_start] + text[body.body_end:]
+    text = _HIDDEN.sub(shown, text)
+    names = {m[1] or m[2] for m in _ADDS.finditer(text)} | set(_COUNTS.findall(text))
+    for found in _GIVES.finditer(text):
+        names.update([found["one"]] if found["one"] else re.findall(r"(?<!\S)[A-Za-z_]\w*(?!\S)", found["names"]))
+    return names
+
+
+_OPENED = {"(": ")", "((": ")", "{": "}", "`": "`"}
 
 
 class _Frame:
-    """The names set in the line, in a ``( )``, in a pair of backticks or in a ``{ }``."""
+    """The names set in the line, in a ``( )``, in a pair of backticks, in a ``{ }`` or in a ``(( ))``."""
 
-    def __init__(self, end: str) -> None:
+    def __init__(self, end: str, opened: str = "") -> None:
         self.end = end
+        self.stays = opened in ("{", "((")   # what is set in it is set after it, too
+        self.ends = 2 if opened == "((" else 1   # how many ``end`` close it
         self.cases = 0       # how many ``case`` are open: a ``)`` in one ends a pattern (``a|b)``)
         self.command, self.list, self.kept = list[str](), list[str](), list[str]()
         self.piped = False   # the command that is read is a part of a pipe
@@ -193,7 +220,7 @@ def forgotten_names(text: str) -> frozenset[str]:
         command_ends(at, False)
         frame = frames.pop()
         names = [*frame.list, *frame.kept]
-        if frame.end == "}":
+        if frame.stays:
             frames[-1].command += names
         else:
             lost.update((name, at) for name in names if name not in lost)
@@ -207,9 +234,11 @@ def forgotten_names(text: str) -> frozenset[str]:
         elif op == ")" and frame.cases > 0:
             frame.piped = False
         elif op and op == frame.end:
-            closed(at)
+            frame.ends -= 1
+            if not frame.ends:
+                closed(at)
         elif op in _OPENED:
-            frames.append(_Frame(_OPENED[op]))
+            frames.append(_Frame(_OPENED[op], op))
         elif op in (")", "}"):
             frame.piped = False
         elif found["join"]:
@@ -224,6 +253,6 @@ def forgotten_names(text: str) -> frozenset[str]:
     while len(frames) > 1:
         closed(len(text))
     command_ends(len(text), False)
-    kept.update(frames[0].kept, frames[0].list, *_SET_OTHERWISE.findall(text))
+    kept.update(frames[0].kept, frames[0].list, _given(text))
     read = {found[1] or found[2]: found.start() for found in _REFERENCE.finditer(text)}   # where each is last read
     return frozenset(name for name, at in lost.items() if name not in kept and read.get(name, -1) >= at)

@@ -312,7 +312,9 @@ OTHERS = ("true", "false", "cd .", "true x", "OUT=q true", ": ${TOP:=dflt}", "tr
           "set -- a b", "if false; then OUT=c; fi", "if false; then\nTOP=c\nfi", "f() { DEST=fn; }", "f 2>/dev/null", "! true",
           "TOP+=more", "for OUT in 1 2; do :; done", "while false; do OUT=w; done", "# OUT=comment", "true 2>&1",
           "true | OUT=pipe", "OUT=bg & wait", "echo '$OUT' > /dev/null", "false || OUT=alt", "case x in y) OUT=1;; esac",
-          "case x in a|x) TOP=1;; esac", "OUT=q TOP=`echo a | cat`")
+          "case x in a|x) TOP=1;; esac", "OUT=q TOP=`echo a | cat`",
+          "echo \"about OUT, DEST and TOP\" > /dev/null", "true OUT DEST TOP", "true   # OUT DEST TOP\n true", "read DEST <<< v",
+          "printf -v TOP %s w", ": \"${OUT:=dflt}\"", "IFS= read -r OUT <<< u")
 JOINS = ("; ", "\n", " && ", " || ", " &&\n", " ||\n", " && # c\n\n", " |\n", " ;\n", " & ", " & wait; ", " && true & ",
          " |& cat; ", "& ")
 
@@ -335,16 +337,30 @@ def value_lines(seed: int, count: int) -> list[str]:
     return [line() for _ in range(count)]
 
 
+def printed(line: str) -> list[str]:
+    """What bash prints for a line of ``value_lines``."""
+    shown = re.sub(r"USE (\w+)", r'printf "%s=<%s>\\n" @\1 "$\1"', line)
+    return subprocess.run(["bash", "-c", shown], capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
+                          timeout=60, env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/h"}).stdout.splitlines()
+
+
+def wrongly_forgotten(every: list[str], pool: ThreadPoolExecutor) -> tuple[int, list[str]]:
+    """(how many last uses were compared, each variable that ``forgotten_names`` calls empty there and bash does not)."""
+    from intentshield.shell.spelled import forgotten_names
+
+    last = {line: line.rsplit("USE ", 1)[1] for line in every}
+    said = [line for line, name in last.items() if name in forgotten_names(re.sub(r"USE (\w+)", r'rm -rf "$\1"', line))]
+    # the last use alone is printed: a job in the background may print later than what stands after it
+    alone = [re.sub(r"USE (\w+)(?!$)", r': "$\1"', line) for line in said]
+    return len(said), [f"{last[line]} is {rows[-1][1:]} in bash and forgotten for the guard: {line!r}"
+                       for line, rows in zip(said, pool.map(printed, alone)) if rows and not rows[-1].endswith("=<>")]
+
+
 def wrong_values(every: list[str], pool: ThreadPoolExecutor) -> tuple[int, list[str]]:
     """(how many printed values were compared, each one that ``spelled_values`` gives and bash does not)."""
     from intentshield.shell.spelled import spelled_values
 
     said = {line: known for line in every if (known := spelled_values(re.sub(r"USE (\w+)", r'rm -rf "$\1"', line)))}
-
-    def printed(line: str) -> list[str]:
-        shown = re.sub(r"USE (\w+)", r'printf "%s=<%s>\\n" @\1 "$\1"', line)
-        return subprocess.run(["bash", "-c", shown], capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
-                              timeout=60, env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/h"}).stdout.splitlines()
 
     compared, wrong = 0, list[str]()
     for (line, known), shown in zip(said.items(), pool.map(printed, said)):
@@ -380,12 +396,15 @@ def main() -> int:
     with ThreadPoolExecutor(os.cpu_count() or 2) as pool:
         executed = dict(zip(every, pool.map(ran, every.values())))
         compared, wrong = wrong_values(value_lines(1, 300_000), pool)
+        forgotten, wrong_too = wrongly_forgotten(value_lines(2, 20_000), pool)
     missed = [name for name in missed_by_the_guard(every) if executed[name]]
     known = [name for name in missed if any(re.search(part, name) for part, _ in KNOWN)]
     new = [name for name in missed if name not in known]
     print(f"{len(every)} lines, bash ran the marker in {sum(executed.values())}; "
           f"the guard missed {len(missed)}, of them {len(known)} known")
-    print(f"{compared} values of variables compared, {len(wrong)} wrong")
+    print(f"{compared} values of variables compared, {len(wrong)} wrong; "
+          f"{forgotten} variables that the shell forgets, {len(wrong_too)} wrong")
+    wrong += wrong_too
     for one in wrong[:args.show]:
         print(f"WRONG   {one}")
     for name in new[:args.show]:
@@ -393,7 +412,7 @@ def main() -> int:
     unused = [part for part, _ in KNOWN if not any(re.search(part, name) for name in missed)]
     for part in unused:
         print(f"no line is missed for {part!r} any more: take it out of KNOWN")
-    return 1 if new or unused or wrong or not compared else 0
+    return 1 if new or unused or wrong or not compared or not forgotten else 0
 
 
 if __name__ == "__main__":

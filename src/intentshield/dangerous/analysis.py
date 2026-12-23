@@ -179,7 +179,8 @@ def _ps_hits(text: str, intent: str, depth: int, state: dict[str, Any], sudo: bo
     posix = _ps_posix(text)
     if not posix:
         return []
-    return _inner_hits([("code", posix)], intent, depth, state, sudo)
+    hits = _inner_hits([("code", posix)], intent, depth, state, sudo)
+    return hits + _tag("machine", [_source_written(_stages(posix, []) or [], text)])   # ``posix`` does not hold what is written
 
 
 def _bare_redirect_hits(redirects: list[tuple[str, str]]) -> list[Hit]:

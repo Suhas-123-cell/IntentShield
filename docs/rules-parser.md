@@ -27,7 +27,8 @@ On this page: [variables and groups](#commands-variables-and-groups) · [here-do
   `rm -rf ~`, and `rm -rf "$x"` names one file. The stricter of the two verdicts counts.
 - A variable made of others on the line is followed too (`y=$x`, `t="${b}etc"`, `for d in $dirs`, `o+=f`).
 - A variable that is set only where the shell forgets it, in a `( )`, a pipe or a list that goes to the background
-  (`D=build && make & rm -rf "$D/"`), is empty afterwards, and an `rm` is judged that way too.
+  (`D=build && make & rm -rf "$D/"`), is empty afterwards, and an `rm` is judged that way too. One that is set by a command that may
+  not run (`[ -d x ] && D=x; rm -rf "$D/"`, an `if`, a function) counts as set: [known limits](rules.md#known-limits).
 - **Functions, arguments and arrays** are filled in where they are used, and the line is then read once more:
   - the arguments of a function that the line defines: `clean() { rm -rf "$1"; }; clean ~` is `rm -rf ~`, also with `$@`, `${1:-x}`,
     `"${@:2}"`, `shift`, a loop over the arguments and a function that calls another one;
