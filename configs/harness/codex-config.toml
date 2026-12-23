@@ -7,7 +7,7 @@ command = "intentshield-hook codex --deadline 30"
 matcher = "mcp__.*"
 [[hooks.PreToolUse.hooks]]
 type = "command"
-command = "intentshield-hook codex --deadline 30 || { rc=$?; [ \"$rc\" -eq 2 ] || echo \"IntentShield hook did not run (exit code $rc); this call is refused.\" >&2; exit 2; }"
+command = "intentshield-hook codex --deadline 30 || { rc=$?; [ \"$rc\" -eq 2 ] || echo \"IntentShield hook did not run (exit code $rc); this call is refused. In a terminal, run intentshield doctor; if there is no such command, install it again.\" >&2; exit 2; }"
 
 [[hooks.PostToolUse]]
 matcher = "mcp__.*"

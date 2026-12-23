@@ -705,8 +705,14 @@ def ask_refusal(reason: str, why: str) -> str:
 
 
 # ---------------------------------------------------------------------------------------------------- fail-closed hook
-LAUNCHER = ('|| { rc=$?; [ "$rc" -eq 2 ] || echo "IntentShield hook did not run (exit code $rc); this call is refused." >&2; '
+_LAUNCHER_STARTS = '|| { rc=$?; [ "$rc" -eq 2 ] || echo "IntentShield hook did not run (exit code $rc); this call is refused.'
+LAUNCHER = (_LAUNCHER_STARTS + ' In a terminal, run intentshield doctor; if there is no such command, install it again." >&2; '
             "exit 2; }")
+
+
+def launched(command: str) -> bool:
+    """Whether a hook's command ends in the launcher, also in the shorter text of 0.4.7 and before."""
+    return _LAUNCHER_STARTS in command and command.rstrip().endswith("exit 2; }")
 
 
 def launcher(command: str) -> str:
@@ -714,7 +720,7 @@ def launcher(command: str) -> str:
     Code, Codex CLI and Gemini CLI before 0.30.0 run a call whose hook exited 126, 127 or 1; exit 2 with a reason on stderr is
     a refusal in all of them. The suffix is for the hooks that check a call, and runs in the shell that starts the hook, so a
     dead interpreter (exit 126) is caught too. POSIX shells only: on Windows the command is unchanged."""
-    if os.name == "nt" or LAUNCHER in command:
+    if os.name == "nt" or launched(command):
         return command
     return f"{command} {LAUNCHER}"
 

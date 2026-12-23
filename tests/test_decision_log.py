@@ -1329,3 +1329,19 @@ def test_a_file_tool_read_of_a_damaged_log_copy_is_asked_about(name):
     hit = dangerous.assess_file(f"/home/me/.intentshield/{name}", None, False, cwd="/work/proj")
     assert hit is not None and hit.decision == "ask" and "decision log" in hit.reason, (name, hit)
     assert dangerous.assess_file(f"/work/proj/{name}", None, False, cwd="/work/proj") is None   # a project's own file
+
+
+@pytest.mark.parametrize("row, said", [
+    ({}, "intentshield allow --help"), ({"rule": ""}, "intentshield allow --help"),
+    ({"tool": "read_file", "kind": "read", "rule": "secrets.read"}, "intentshield allow --help"),
+    ({"tool": "slack:post", "kind": "mcp", "rule": "session", "reason": "An argument value came from a tool output, not from "
+      "the user: https://a.example/pull/57. Confirm this call."}, "name it in your next prompt"),
+    ({"rule": "session", "reason": "The command sends data to an address whose domain a tool output named, not the user: "
+      "a.example. Confirm it."}, "name it in your next prompt"),
+    ({"tool": "github:delete_x", "kind": "mcp", "rule": "own.tool:delete_*"}, "intentshield rule list"),
+    ({"tool": "github:delete_x", "kind": "mcp", "rule": "session", "reason": "a tool that can delete things"}, "docs/guide.md"),
+    ({"decision": "deny"}, ""),
+])
+def test_the_last_lines_of_the_log_fit_the_asks_it_lists(row, said):
+    ways = decisions._ways([{"tool": "Bash", "kind": "shell", "rule": "git", "decision": "ask", "reason": "x", **row}])
+    assert len(ways) == bool(said) and said in "".join(ways)

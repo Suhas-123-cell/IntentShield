@@ -223,7 +223,7 @@ def _harness_version(harness: str, home: Path) -> tuple[int, ...] | None:
 def _dead_effect(harness: str, version: tuple[int, ...] | None, hooks: dict[str, list[dict[str, Any]]]) -> tuple[str, str]:
     """(level, what happens to a call) when the hook executable cannot start, by what was measured for the version."""
     calls = [h for event in translation.CALL_EVENTS for h in hooks.get(event, [])]
-    launched = bool(calls) and all(translation.LAUNCHER in h["command"] for h in calls)
+    launched = bool(calls) and all(translation.launched(h["command"]) for h in calls)
     shown = ".".join(map(str, version)) if version else "of an unknown version"
     if harness == "gemini":
         cls = translation.lookup("gemini", "dead", version)
@@ -468,7 +468,8 @@ def _check_harness(report: Report, harness: str, path: Path, runs: Runs | None, 
                                      "`intentshield log` prints the record; to enforce, run `intentshield install "
                                      f"{harness}{' ' + kept if kept else ''}` (without --log-only)")
     if harness in translation.LAUNCHER_HARNESSES and not log_only:
-        plain = [h for event in translation.CALL_EVENTS for h in hooks.get(event, []) if translation.LAUNCHER not in h["command"]]
+        plain = [h for event in translation.CALL_EVENTS for h in hooks.get(event, [])
+                 if not translation.launched(h["command"])]
         if plain:
             report.line("warn", subject, "the hook that checks calls was installed without the verdict translation (no launcher, "
                                          "no deadline): a hook that cannot start, or a slow one, lets the call run on every "
@@ -786,19 +787,24 @@ def _check_allow_list(report: Report, db: Path, named_by_environment: bool, hook
                                        "writes them)")
 
 
-def _check_own_rules(report: Report, db: Path) -> None:
-    """The user's own rules: how many the hooks read, or why a file cannot be read (every call is then asked about)."""
+def _check_own_rules(report: Report, db: Path, cwd: Path, hooks: list[tuple[str, list[str]]]) -> None:
+    """The user's own rules: how many the hooks read, what the installed hooks cannot hold by them, or why a file cannot be read
+    (every call is then asked about)."""
     from .harness import ownrules
 
-    found = ownrules.for_hook(db)
+    found = ownrules.for_hook(db, str(cwd))
     if found is None:
         return
     for why in found.problems:
         report.line("FAIL", "own rules", f"{why}. The hooks ask about every call until it is fixed or moved aside")
     if found.rules:
-        count = len(found.rules)
-        report.line("--", "own rules", f"{count} rule{'' if count == 1 else 's'} of yours that ask about or refuse a call. "
-                                       "`intentshield rule list` prints them")
+        shared = sum(bool(rule.number) for rule in found.rules)
+        for count, whose, option in ((len(found.rules) - shared, "yours", ""), (shared, "this repository", " --repository")):
+            if count:
+                report.line("--", "own rules", f"{count} rule{'' if count == 1 else 's'} of {whose}, which can only ask about or "
+                                               f"refuse a call. `intentshield rule list{option}` prints them")
+        for note in ownrules.without_effect(found.rules, hooks):
+            report.line("warn", "own rules", note)
 
 
 def _check_held_back(report: Report, home: Path) -> None:
@@ -819,7 +825,7 @@ def doctor(home: Path | None = None, cwd: Path | None = None, db: Path | None = 
     _check_database_versions(report, db)
     _check_decision_log(report, db)
     _check_allow_list(report, db, from_environment, _builtin_hook_argvs(home, cwd))
-    _check_own_rules(report, db)
+    _check_own_rules(report, db, cwd, installed_hook_argvs(home, cwd))
     guarded = []
     for harness in install.HARNESSES:
         paths = [install.settings_path(harness, "user", home, cwd)]

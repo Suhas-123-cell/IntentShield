@@ -575,7 +575,7 @@ def add_subcommand(sub: Any) -> None:
                        description="Prints the decision log of the hooks: how many calls they checked, and each call they asked "
                                    "about or refused, with the reason. A hook installed with --log-only blocks nothing; its "
                                    "rows say what it would have done.")
-    p.add_argument("--db", default=os.getenv("INTENTSHIELD_HOOK_DB", str(Path.home() / ".intentshield" / "hooks.db")),
+    p.add_argument("--db", default=os.getenv("INTENTSHIELD_HOOK_DB") or str(Path.home() / ".intentshield" / "hooks.db"),
                    help="the hooks' session database; the log is decisions.db next to it (default ~/.intentshield/hooks.db)")
     p.add_argument("--since", type=_since, default=_since("7d"), metavar="SPAN",
                    help="how far back to read: 30m, 12h, 7d (default 7d; rows are kept for 30 days)")
@@ -628,6 +628,26 @@ def _line(row: dict[str, Any]) -> list[str]:
     return [head, *([f"    {_show(reason, REASON_CHARS + 20)}{by}"] if reason else [])]
 
 
+def _ways(rows: list[dict[str, Any]]) -> list[str]:
+    """What the user can do about the asks among ``rows``."""
+    asks = [row for row in rows if row["decision"] == "ask"]
+    own = [row for row in asks if row["rule"].startswith(("own", "repository"))]
+    sourced = [row for row in asks if row not in own and "a tool output" in row["reason"]
+               and ("not from the user" in row["reason"] or "not the user" in row["reason"])]
+    ways = []
+    if any(row["kind"] != "mcp" and row["rule"] != "session" for row in asks if row not in own + sourced):
+        ways.append("To let a command or a file that is asked about pass from now on: `intentshield allow --help`.")
+    if sourced:
+        ways.append("To let a value from a tool output pass: name it in your next prompt.")
+    if any(row["rule"].startswith("own") for row in own):
+        ways.append("To take off a rule of your own: `intentshield rule list`.")
+    if any(row["rule"].startswith("repository") for row in own):
+        ways.append("To see the rules of a repository, run there: `intentshield rule list --repository`.")
+    if asks and not ways:
+        ways.append(f"What you can do about an ask: {translation.APPROVE_DOC}")
+    return ways
+
+
 def run(args: argparse.Namespace) -> int:
     path = log_path(args.db)
     seconds, span = args.since
@@ -671,8 +691,8 @@ def run(args: argparse.Namespace) -> int:
         print()
     for row in rows:
         print("\n".join(_line(row)))
-    if any(decision == "ask" for decision, _ in counts):
-        print("\nTo let a command or a file that is asked about pass from now on: `intentshield allow --help`.")
+    if ways := _ways(rows):
+        print("\n" + "\n".join(ways))
     if total > len(rows):
         print(f"... and {total - len(rows)} more; -n {total} lists them all.")
     elif not rows:

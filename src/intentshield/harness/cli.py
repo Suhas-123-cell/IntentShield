@@ -17,7 +17,7 @@ from typing import Any, Callable
 from intentshield import translation
 
 from . import allowlist, decisions, ownrules
-from .events import _session_key, handle
+from .events import _call_dir, _session_key, handle
 from .guard import HarnessGuard
 from .text import _no_surrogates
 from .verdict import NO_RETRY
@@ -137,8 +137,7 @@ def main(argv: list[str] | None = None) -> None:
     _REPLY = threading.Lock()  # one answer per hook process: a new lock per call, for callers that run main in-process
     parser = argparse.ArgumentParser(description="IntentShield hook for MCP-using agent harnesses")
     parser.add_argument("harness", choices=("claude", "codex", "cursor", "gemini"))
-    parser.add_argument("--db", default=os.getenv("INTENTSHIELD_HOOK_DB",
-                                                  str(Path.home() / ".intentshield" / "hooks.db")),
+    parser.add_argument("--db", default=os.getenv("INTENTSHIELD_HOOK_DB") or str(Path.home() / ".intentshield" / "hooks.db"),
                         help="SQLite file holding each session's prompts, taint and observed values")
     parser.add_argument("--review", choices=("tainted", "always", "never"),
                         default=os.getenv("INTENTSHIELD_HOOK_REVIEW", "tainted"),
@@ -221,7 +220,7 @@ def main(argv: list[str] | None = None) -> None:
                              judge_outputs=args.judge_outputs, builtin_tools=args.builtin_tools,
                              gemini_ask=args.gemini_ask, judge_pause=True,
                              allow=_allow_list(args, event, given), infra_rules=args.infra_rules,
-                             own=ownrules.for_hook(args.db) if event.get("hook_event_name") in translation.CALL_EVENTS else None)
+                             own=_own_rules(args.db, event))
         if not args.no_translate:
             guard.translation = translation.resolve(args.harness, event)
             if event.get("hook_event_name") in translation.CALL_EVENTS:
@@ -284,6 +283,21 @@ def _allow_list(args: argparse.Namespace, event: dict[str, Any], given: list[str
     if not args.builtin_tools or event.get("hook_event_name") not in translation.CALL_EVENTS:
         return None
     return allowlist.for_hook(args.db, given)
+
+
+def _own_rules(db: str, event: dict[str, Any]) -> ownrules.OwnRules | None:
+    """The user's own rules and those of the repository, read only for a call. The repository is the one the call runs in and
+    the one the session was started in (Cursor names it as a workspace root): an agent that changes the directory does not leave
+    its rules behind."""
+    if event.get("hook_event_name") not in translation.CALL_EVENTS:
+        return None
+    try:
+        here = os.getcwd()
+    except OSError:   # a directory that was removed
+        here = ""
+    roots = event.get("workspace_roots")
+    return ownrules.for_hook(db, _call_dir(event), str(event.get("cwd") or ""), here, os.getenv("CLAUDE_PROJECT_DIR", ""),
+                             *(root for root in (roots if isinstance(roots, list) else [])[:50] if isinstance(root, str)))
 
 
 def _check_settings(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:

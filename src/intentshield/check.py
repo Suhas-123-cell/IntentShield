@@ -116,12 +116,12 @@ class _NoRows:
         return iter(())
 
 
-def _own_rules(install: Install, home: Path) -> Any:
-    """The user's own rules, as the installed hook reads them."""
+def _own_rules(install: Install, home: Path, cwd: str) -> Any:
+    """The user's own rules and those of the repository, as the installed hook reads them."""
     from .harness import ownrules
 
     db = _option(install.argv, "--db") or os.getenv("INTENTSHIELD_HOOK_DB") or str(home / ".intentshield" / "hooks.db")
-    return ownrules.for_hook(db)
+    return ownrules.for_hook(db, cwd)
 
 
 def _hook_verdict(allow: Any, own: Any, review: str, infra: bool, text: str, cwd: str) -> tuple[Any, tuple[str, str] | None]:
@@ -237,7 +237,7 @@ def run(args: argparse.Namespace) -> int:
     install = read_install(home, Path(cwd))
     infra = install.infra_rules if args.infra_rules is None else bool(args.infra_rules)
     raw = dangerous.assess_shell(text, cwd=cwd, infra_rules=infra)
-    verdict, spared = _hook_verdict(_allow_list(install, home), _own_rules(install, home), install.review, infra, text, cwd)
+    verdict, spared = _hook_verdict(_allow_list(install, home), _own_rules(install, home, cwd), install.review, infra, text, cwd)
     decision = verdict.decision
     hit = raw if raw is not None and raw.decision == decision and not spared else None   # the text rules decided
     with_infra = ""   # what the infrastructure rules would say to a command that passes without them

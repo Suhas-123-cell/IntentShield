@@ -843,7 +843,8 @@ def main(argv: list[str] | None = None) -> None:
         epilog="A tool result that tries to instruct the agent is marked, not removed: the text still reaches the model "
                "(with --transparent a warning is put in front of it; in a gateway reply it carries injection_findings). "
                "A tool whose description or schema changed since an earlier start is blocked; accept it with "
-               "`intentshield scan --accept SERVER --pins FILE`, as the proxy's log says.")
+               "`intentshield scan --accept SERVER`, with `--pins FILE` when the database is not in ~/.intentshield/proxies "
+               "(the log prints the command).")
     parser.add_argument(
         "--transport", choices=("stdio", "streamable-http"), default="stdio",
         help="stdio for a client that launches this process; streamable-http to listen on --host:--port",
