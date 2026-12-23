@@ -7,7 +7,7 @@ from collections import Counter
 from contextvars import ContextVar
 from typing import NamedTuple
 
-from .core import _MAX
+from .core import _MAX, _most
 from .normalise import (
     _KEPT_CONTINUATION,
     _PUNCT,
@@ -151,7 +151,7 @@ def blank_read_payloads(text: str, data: str, read: list[tuple[int, str, str]]) 
         return data
     buf = list(data)
     for at, word, source in read:
-        if source != text[:_MAX] or text[at:at + len(word)] != word:
+        if source != text[:_most(_MAX)] or text[at:at + len(word)] != word:
             continue
         i, n = 0, len(word)
         while i < n:

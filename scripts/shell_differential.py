@@ -201,6 +201,50 @@ WAYS = {
     "file of dd": "echo '{c}' | dd of=/tmp/t$$ 2>/dev/null; sh /tmp/t$$",
     "file that is made a program": "cd /tmp; printf '#!/bin/sh\\n{c}\\n' > u$$; chmod +x u$$; ./u$$",
 }
+# Commands that take a part of the marker from their arguments, and those arguments.
+BODIES = {
+    "first": ('rm -rf "$1"', "~"), "first, bare": ("rm -rf $1", "~"), "first, in braces": ('rm -rf "${1}"', "~"),
+    "first or another": ('rm -rf "${1:-x}"', "~"), "another": ('rm -rf "${1:-$HOME}"', ""),
+    "required": ('rm -rf "${1:?none}"', "~"),
+    "all": ('rm "$@"', "-rf ~"), "all as one": ("rm $*", "-rf ~"), "second": ('rm -rf "$2"', "x ~"),
+    "from the second on": ('rm -rf "${@:2}"', "x ~"), "after a shift": ('shift; rm -rf "$1"', "x ~"),
+    "after a shift of two": ('shift 2; rm -rf "$1"', "x y ~"), "each": ('for d in "$@"; do rm -rf "$d"; done', "x ~"),
+    "each, short": ('for d; do rm -rf "$d"; done', "x ~"),
+    "each with a shift": ('while [ $# -gt 0 ]; do rm -rf "$1"; shift; done', "x ~"),
+    "in a variable": ('d="$1"; rm -rf "$d"', "~"),
+    "the program": ('"$1" -rf ~', "rm"), "the option": ("rm $1 ~", "-rf"),
+    "in an array": ('a=("$@"); rm -rf "${a[@]}"', "~"),
+    "in a command": ('c="rm -rf $1"; $c', "~"), "after a test": ('[ -n "$1" ] && rm -rf "$1"', "~"),
+    "set again": ('set -- -rf "$1"; rm "$@"', "~"), "in a case": ('case "$1" in x) ;; *) rm -rf "$1" ;; esac', "~"),
+}
+# How a command gets its arguments. ``{b}``: the command; ``{a}``: the arguments.
+CALLS = {
+    "function": "f() {{ {b}\n}}; f {a}", "function, by the keyword": "function f {{ {b}\n}}\nf {a}",
+    "function in a subshell": "f() ( {b} ); f {a}", "function defined last": "g() {{ f {a}; }}; f() {{ {b}\n}}; g",
+    "function of a function": "f() {{ g \"$@\"; }}; g() {{ {b}\n}}; f {a}",
+    "function by its name": "r() {{ \"$@\"; }}; f() {{ {b}\n}}; r f {a}",
+    "in a condition": "f() {{ {b}\n}}; if f {a}; then :; fi", "in a substitution": "f() {{ {b}\n}}; x=$(f {a})",
+    "after a pipe": "f() {{ {b}\n}}; true | f {a}", "with a variable": "f() {{ {b}\n}}; X=1 f {a}",
+    "called twice": "f() {{ {b}\n}}; f x; f {a}", "set": "set -- {a}; {b}", "bash -c": "bash -c '{b}' _ {a}",
+    "bash -c, more options": "bash -e -c '{b}' _ {a}", "find": "find /tmp -maxdepth 0 -exec bash -c '{b}' _ {a} \\;",
+}
+# Arrays, and variables made of variables.
+HELD = {
+    "array of a command": "a=(rm -rf ~); \"${a[@]}\"", "array of options": "a=(-rf); rm \"${a[@]}\" ~",
+    "array added to": "a=(-rf); a+=(~); rm \"${a[@]}\"", "array element": "a=(x ~); rm -rf \"${a[1]}\"",
+    "array by its name": "a=(~); rm -rf $a", "array from the second on": "a=(x ~); rm -rf \"${a[@]:1}\"",
+    "array as one": "a=(rm -rf ~); ${a[*]}", "declared array": "declare -a a=(~); rm -rf \"${a[@]}\"",
+    "array of an array": "a=(~); b=(-rf \"${a[@]}\"); rm \"${b[@]}\"",
+    "loop over an array": "a=(x ~); for d in \"${a[@]}\"; do rm -rf \"$d\"; done",
+    "array in a function": "f() { rm -rf \"${a[@]}\"; }; a=(~); f",
+    "array on two lines": "a=(\n  -rf   # all\n  ~\n)\nrm \"${a[@]}\"",
+    "name of a shell": "bash -c 'rm -rf \"$0\"' ~", "copy": "x='rm -rf'; y=$x; $y ~",
+    "copy of a path": "d=~; e=$d; rm -rf \"$e\"",
+    "copy of the home": "d=$HOME; e=\"$d\"; rm -rf $e",
+    "copy of a copy": "a=rm; b=\"$a -rf\"; c=$b; $c ~",
+    "words of a variable": "l=\"x $HOME\"; for d in $l; do rm -rf \"$d\"; done",
+    "added to": "o=-r; o+=f; p=$o; rm $p ~", "exported copy": "export x=rm; export y=$x; $y -rf ~",
+}
 # (a part of the name, why the guard does not follow it). A line whose name holds the part may be missed.
 KNOWN: tuple[tuple[str, str], ...] = (
     ("print:changed letters", "the text on the line is another one until a filter changes its letters"),
@@ -221,6 +265,9 @@ def lines() -> dict[str, str]:
             text = prints.format(c=MARKER)
             found[f"take:{a} print:{b}"] = takes.replace("{p}", text.replace("{", "{{").replace("}", "}}")).format(c=MARKER)
     found |= {f"way:{name}": way.format(c=MARKER) for name, way in WAYS.items()}
+    found |= {f"call:{a} body:{b}": call.format(b=body, a=given)
+              for (a, call), (b, (body, given)) in itertools.product(CALLS.items(), BODIES.items())}
+    found |= {f"held:{name}": line for name, line in HELD.items()}
     bases = {n: found[n] for n in found if n.startswith("take:") and n.endswith("print:echo") or n in (
         "print:echo pass:nothing run:sh", "print:echo pass:tee run:bash", "print:echo pass:line end run:sh",
         "print:here-document pass:nothing run:sh")}

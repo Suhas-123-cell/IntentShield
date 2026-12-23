@@ -4,13 +4,12 @@ from __future__ import annotations
 import importlib.util
 import re
 import sys
-import time
 from pathlib import Path
 
 import pytest
-from timelimits import limit
+from timelimits import within
 
-from intentshield.dangerous import DENY, assess_shell, shown
+from intentshield.dangerous import DENY, assess_shell, calls, shown
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("shell_differential", ROOT / "scripts" / "shell_differential.py")
@@ -152,9 +151,28 @@ def test_more_text_than_is_judged_is_an_ask():
     "".join(f'V{n}="$V{n + 1}"; ' for n in range(2500)) + "eval \"$V0\"", "f() { f \"$@\"; }; " * 2000 + "f 'a b'; eval \"$x\"",
 ])
 def test_a_long_line_is_read_in_time(line):
-    start = time.perf_counter()
-    assess_shell(line, "", cwd="/work/project")
-    assert time.perf_counter() - start < limit(4)
+    within(4, lambda: assess_shell(line, "", cwd="/work/project"))
+
+
+@pytest.mark.parametrize("line", [
+    'echo "{x}; ${{a}}m -rf ~" | sort | sh', 'f() {{ echo "{x}; ${{a}}m -rf ~"; }}; f | sort | sh',
+])
+def test_a_text_whose_variables_are_too_long_to_fill_in_is_asked_about(line):
+    """Its other variables stay as they are written then, so the command that they spell is not seen."""
+    hit = assess_shell(f"x='{'a' * 9000}'; a=r; " + line.format(x="$x" * 12), "", cwd="/work/project")
+    assert hit is not None and hit.decision == "ask" and hit.limit
+
+
+@pytest.mark.parametrize("line", [
+    "r() { \"$@\"; }; r echo 'rm -rf ~' | sh", "r() { \"$@\"; }; r echo 'rm -rf ~' | sort | sh",
+    "r() { echo \"+ $*\"; \"$@\" | sort | sh; }; r echo 'rm -rf ~'", "r() { x=$(\"$@\"); eval \"$x\"; }; r echo 'rm -rf ~'",
+    "a() { b \"$@\"; }; b() { eval \"$@\"; }; a 'rm -rf ~'",
+])
+def test_a_function_that_runs_its_arguments_is_followed_without_the_line_written_out(monkeypatch, line):
+    """``dangerous.calls`` finds these too. Where it cannot read a line, this reading is the only one."""
+    monkeypatch.setattr(calls, "filled_in", lambda command: ("", False))
+    hit = assess_shell(line, "", cwd="/work/project")
+    assert hit is not None and hit.decision == "deny"
 
 
 def test_a_function_whose_end_is_not_clear_counts_in_full():

@@ -11,7 +11,7 @@ from intentshield.shell.lexical import _INTERPRETERS as INTERPRETERS
 from intentshield.shell.lexical import _SHELLS as SHELLS
 from intentshield.shell.lexical import _STDIN_FILES, _step, drop_descriptors
 
-from .core import _MAX, _MAX_STAGES, _MAX_SUBSTITUTIONS, _MAX_TOKENS, _bin, _Stage
+from .core import _MAX, _MAX_STAGES, _MAX_SUBSTITUTIONS, _MAX_TOKENS, _bin, _most, _Stage
 from .normalise import (
     _PUNCT,
     _closing,
@@ -120,7 +120,8 @@ def _substitutions(data: str) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
     n, i = len(data), 0
     closing = _closing(data) if "$((" in data else {}
-    while len(spans) <= _MAX_SUBSTITUTIONS and i < n:
+    most = _most(_MAX_SUBSTITUTIONS)
+    while len(spans) <= most and i < n:
         a, b = data.find("$(", i), data.find("`", i)
         if a < 0 and b < 0:
             break
@@ -406,7 +407,7 @@ class _StageBuilder:
             elif before:
                 before = [*before, _FD_WORD]
             self.opened.append((self.stages, before, self.redirects, self.piped, self.pipeline, self.fed))
-            self.fresh += _MAX_STAGES + 1   # its pipelines are numbered apart from every other
+            self.fresh += _most(_MAX_STAGES) + 1   # its pipelines are numbered apart from every other
             self.count += 1                 # so that a text of nothing but open substitutions still ends at the limit
             self.stages, self.argv, self.redirects = list[_Stage](), list[str](), list[tuple[str, str]]()
             self.piped, self.pipeline, self.fed = False, self.fresh, list[_Stage]()
@@ -455,7 +456,7 @@ def _stages(text: str, notes: list[str] | None = None) -> list[_Stage] | None:
     A reason is added to ``notes`` when a size limit stopped the reading before the end."""
     notes = [] if notes is None else notes
     kept: list[int] = []
-    given = text = text[:_MAX]
+    given = text = text[:_most(_MAX)]
     text = _strip_heredocs(text, kept)
     if "#" in text:
         text = _lexical(text, comments=True)
@@ -475,17 +476,18 @@ def _stages(text: str, notes: list[str] | None = None) -> list[_Stage] | None:
             return None
     raw = _restore_continuations(raw)
     _note_payloads(written, raw, kept, given)
-    if len(raw) > _MAX_TOKENS:
-        notes.append(f"more than {_MAX_TOKENS} words")
+    most_words, most_commands = _most(_MAX_TOKENS), _most(_MAX_STAGES)
+    if len(raw) > most_words:
+        notes.append(f"more than {most_words} words")
     pieces: list[str] = []
-    for token in raw[:_MAX_TOKENS]:
+    for token in raw[:most_words]:
         if len(token) > 1 and set(token) <= _PUNCT:
             pieces.extend(_SPLIT_OPS.findall(token))
         else:
             pieces.append(token)
     build = _StageBuilder()
     i = 0
-    while i < len(pieces) and build.count < _MAX_STAGES:
+    while i < len(pieces) and build.count < most_commands:
         token = pieces[i]
         i += 1
         if token in _OPS:
@@ -506,6 +508,6 @@ def _stages(text: str, notes: list[str] | None = None) -> list[_Stage] | None:
             build.word(_unsemi(token))
     stages = build.finish()
     if i < len(pieces) and any(p not in _OPS for p in pieces[i:]):
-        notes.append(f"more than {_MAX_STAGES} commands")
+        notes.append(f"more than {most_commands} commands")
     # a stage "piped" only when a pipe, not another operator, came right before it
     return stages

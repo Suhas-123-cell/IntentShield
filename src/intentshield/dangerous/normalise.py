@@ -7,7 +7,7 @@ from contextvars import ContextVar
 from intentshield.shell.heredocs import find_heredocs
 from intentshield.shell.lexical import _step
 
-from .core import _MAX_SUBSTITUTIONS
+from .core import _MAX_SUBSTITUTIONS, _most
 from .quotes import NESTED_QUOTES, _brace_end, _double_quote_end, _escaped, _quotes_differ, _substitution_end
 
 # --- parsing ---------------------------------------------------------------------------------------------------
@@ -335,7 +335,7 @@ def _arithmetic_bodies(data: str, text: str) -> list[str]:
     the command: ``echo $((rm -rf ~))`` keeps its verdict, and ``$((n + 1))`` is a command no rule knows."""
     out: list[str] = []
     i, closing = data.find("$(("), _closing(data)
-    while i >= 0 and len(out) < _MAX_SUBSTITUTIONS:
+    while i >= 0 and len(out) < _most(_MAX_SUBSTITUTIONS):
         j = -1 if _escaped(data, i) else arithmetic_end(data, i, closing)
         if j > 0:
             out.append(text[i + 3:j - 2])

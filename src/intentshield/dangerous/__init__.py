@@ -21,8 +21,9 @@ The package: ``core`` (limits, ``Hit``), ``parsing`` (command text into stages, 
 ``payloads``), ``runners`` (wrappers such as sudo, flock, ssh), ``infra`` (the rules for infrastructure, database and publishing
 commands, with ``infra_words``, ``infra_cloud`` and ``infra_sql``), ``paths`` (path and credential-store rules),
 ``links`` (the real path of a symbolic link), ``reach`` (a link to a protected directory, a search of the home, a ``find`` that
-runs a reader), ``rules`` (git, rm, find, disks, modes, network), ``variables`` (variables, braces, ``cd``), ``writes`` (which
-paths a command writes), ``selfguard`` (the guard's own files), ``powershell`` (cmdlets read as POSIX commands) and
+runs a reader), ``rules`` (git, rm, find, disks, modes, network), ``variables`` (variables, braces, ``cd``),
+``calls`` (a line with the arguments of its functions and its arrays filled in), ``writes`` (which paths a command writes),
+``selfguard`` (the guard's own files), ``powershell`` (cmdlets read as POSIX commands) and
 ``analysis`` (a whole command, ``assess_shell`` and ``assess_file``). The public names are imported here; the private ones stay
 reachable as ``dangerous._name``.
 """
@@ -31,6 +32,7 @@ from __future__ import annotations
 # The names of the private rules stay reachable as ``dangerous._name`` (the tests read the limits and the tables there).
 from . import (
     analysis,
+    calls,
     core,
     links,
     normalise,
@@ -62,8 +64,8 @@ from .rules import shlex_args as shlex_args
 from .selfguard import guard_dir as guard_dir
 from .selfguard import guard_surface as guard_surface
 
-for _module in (core, quotes, normalise, payloads, parsing, runners, paths, links, reach, rules, variables, selfguard, powershell,
-                writes, analysis):
+for _module in (core, quotes, normalise, payloads, parsing, runners, paths, links, reach, rules, variables, calls, selfguard,
+                powershell, writes, analysis):
     for _name, _value in vars(_module).items():
         if _name.startswith("_") and not _name.startswith("__"):
             globals().setdefault(_name, _value)

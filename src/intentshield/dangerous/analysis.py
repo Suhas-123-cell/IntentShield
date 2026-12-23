@@ -16,7 +16,7 @@ from intentshield.shell.heredocs import find_heredocs
 from intentshield.shell.lexical import _STDIN_FILES, env_glob_name
 from intentshield.shell.plain import lists_storage
 
-from . import infra, infra_words, links, shown
+from . import calls, infra, infra_words, links, shown
 from .core import (
     _CALL_PATHS,
     _CAPS,
@@ -27,8 +27,10 @@ from .core import (
     _OWN,
     _PATH_CAP,
     _PATH_CAP_WHY,
+    _TIMES,
     _TOO_DEEP,
     _WORKDIR,
+    _WRITTEN_OUT,
     ASK,
     DENY,
     Hit,
@@ -36,6 +38,7 @@ from .core import (
     _CallPaths,
     _canon,
     _limit_hit,
+    _most,
     _note_cap,
     _Stage,
     _tag,
@@ -103,7 +106,19 @@ from .rules import (
 )
 from .runners import _ADDED_WRAPPERS, _WRAPPERS, AS_IN_0_4_4, _stdin_of, _unwrap
 from .selfguard import _erase_hit, _guard_hit, _guard_text, guard_dir, guard_surface, own_record
-from .variables import _EXPANDED, _MAX_CUT, _MAX_FILLED_LINE, _braces, _expand_vars, _moved_stages, _outside_quotes, _track
+from .variables import (
+    _EXPANDED,
+    _MANY,
+    _MAX_CUT,
+    _MAX_FILLED_LINE,
+    _VAR_REF,
+    _braces,
+    _expand_vars,
+    _moved_stages,
+    _outside_quotes,
+    _track,
+    _track_copies,
+)
 from .writes import _placeholder, _run_by_find
 
 
@@ -901,15 +916,39 @@ def _wrapped_calls(stage: _Stage, runners: dict[str, int]) -> list[_Stage]:
     return [replace(bare, argv=bare.argv[n:]) for n in range(1, words + 1) if len(bare.argv) > n]
 
 
+def _copied_hits(st: _Stage, env: dict[str, list[str]], copies: dict[str, list[str]], intent: str, depth: int,
+                 state: dict[str, Any], room: list[int], cut: frozenset[str]) -> list[Hit]:
+    """What the variables made of other variables add to a command: ``x='rm -rf'; y=$x; $y ~``."""
+    used = {m[1] or m[2] for a in [*st.argv, *(t for _, t in st.redirects)] for m in _VAR_REF.finditer(a)} & copies.keys()
+    if not used:
+        return []
+    known = {**env, **{name: values for name, values in copies.items() if values is not _MANY}}
+    notes, hits = list[str](), list[Hit]()
+    if any(copies[name] is _MANY for name in used):
+        hits.append(_limit_hit("the command uses a variable made of other variables, with too many or too long values to follow; "
+                               "check what it does."))
+    with links.apart():
+        for variant in _expand_vars(st, known, notes, room, cut):
+            apart = dict(state)
+            hits.extend(_stage_hits(_with_hook_variables(variant, known), intent, depth, apart))
+            if apart.get("secret"):
+                state["secret"] = apart["secret"]
+    hits.extend(_limit_hit(f"the command uses {note}, too many to follow; check what it does.") for note in dict.fromkeys(notes))
+    return hits
+
+
 def _walk_stages(stages: list[_Stage], intent: str, depth: int, state: dict[str, Any], sudo: bool,
                  runners: dict[str, int] | None = None, cut: frozenset[str] = frozenset()) -> list[Hit]:
     """The hits of each stage, in order, with the variables and the working directory the stages before it set. ``runners``:
     see ``_argument_runners``; ``cut``: see ``_expand_vars``."""
+    state = {key: value for key, value in state.items() if key != "filled"}   # said of this text, not of code in it
     hits: list[Hit] = []
     sources: list[_Stage] = []   # the stages whose output a run of ``cat`` and ``tee`` before this one passes on
     state_pipe_secret = False
     env: dict[str, list[str]] = {}
+    copies: dict[str, list[str]] = {}   # see ``_track_copies``
     room = [_MAX_FILLED_LINE, _MAX_CUT]
+    room_of_copies = list(room)   # apart: what a second reading uses must not be missing in the first one of a later command
     # The directory after the cd and pushd of this command line, from where the command runs: a relative path means the same
     # target as the absolute one (``cat etc/shadow`` from ``/``, ``rm -rf ../..`` from a project).
     where: dict[str, Any] = {"cwd": state["cwd"] if "cwd" in state else _start_dir(), "stack": []}
@@ -945,6 +984,10 @@ def _walk_stages(stages: list[_Stage], intent: str, depth: int, state: dict[str,
             for variant in variants:
                 found = _stage_hits(_with_hook_variables(variant, env), intent, depth, local if not n else dict(local))
                 hits.extend(h for h in found if not (n or cut) or h not in hits)
+            if copies:
+                hits.extend(h for h in _copied_hits(reading, env, copies, intent, depth, local, room_of_copies, cut)
+                            if h not in hits)
+        _track_copies(st, env, copies, cut)
         _track(st, env, where, _read_feed(stages, k))
         if not st.piped:
             state_pipe_secret = False
@@ -1134,14 +1177,16 @@ def _analyse(command: str, intent: str, depth: int, state: dict[str, Any], sudo:
     read = _READ_CODE.get()
     if read is None or not depth:
         return _analyse_text(command, intent, depth, state, sudo)
-    key = (command, depth, sudo, infra_words.setting(), *sorted(state.items()))
+    # what a second reading found, with limits of its own, does not stand for what the first one finds
+    key = (command, depth, sudo, infra_words.setting(), _TIMES.get(), links.is_apart(), *sorted(state.items()))
     if key not in read:
         read[key] = _analyse_text(command, intent, depth, state, sudo)
     return list(read[key])
 
 
 def _analyse_text(command: str, intent: str, depth: int, state: dict[str, Any], sudo: bool) -> list[Hit]:
-    text = _normalise(command[:_MAX + 4096])[:_MAX]
+    longest = _most(_MAX)
+    text = _normalise(command[:longest + 4096])[:longest]
     data = _mask_data(text)  # what the raw patterns read: single-quoted data is not code
     hits = _text_hits(data, text, depth, sudo)
     flat = _flatten_continuations(data)
@@ -1149,8 +1194,9 @@ def _analyse_text(command: str, intent: str, depth: int, state: dict[str, Any], 
         hits.extend(h for h in _text_hits(flat, text, depth, sudo) if h not in hits)
     notes: list[str] = []
     stages = _stages(text, notes)
+    counted = " when its functions and arrays are written out" if _TIMES.get() > 1 else ""   # more than the user sees in it
     for note in notes:
-        hits.append(_limit_hit(f"the command has {note}, too long to read in full; check the part after that."))
+        hits.append(_limit_hit(f"the command has {note}{counted}, too long to read in full; check the part after that."))
     if stages is None:   # not read: asked about, never passed
         hits.append(_limit_hit("the command could not be read (quotes or escapes that do not match), so it was not checked."))
         return hits
@@ -1158,7 +1204,7 @@ def _analyse_text(command: str, intent: str, depth: int, state: dict[str, Any], 
     read: list[tuple[int, str, str]] = []
     read_token = PAYLOADS_READ.set(read)  # the words of this text whose text a shell was given (see payloads.payload)
     try:
-        hits.extend(_walk_stages(stages, intent, depth, state, sudo, _argument_runners(command[:_MAX]),
+        hits.extend(_walk_stages(stages, intent, depth, state, sudo, _argument_runners(command[:longest]),
                                  _outside_quotes(data) if "$" in data else frozenset()))
     finally:
         PAYLOADS_READ.reset(read_token)
@@ -1174,23 +1220,45 @@ def _analyse_text(command: str, intent: str, depth: int, state: dict[str, Any], 
     if "#" in scanned:   # read again without the comments: a backtick in one must not pair with a real one and hide it
         spans += [span for span in _substitutions(_blank_comments(scanned)) if span not in spans]
     ran = _decoded_stage_hits(stages, intent, depth, sudo)
-    for a, b in spans[:_MAX_SUBSTITUTIONS]:
+    inner = {"filled": True} if "filled" in state else {}   # a line that was written out holds its substitutions written out
+    most = _most(_MAX_SUBSTITUTIONS)
+    for a, b in spans[:most]:
         body = text[a:b]  # from the unmasked text: the code inside may quote
         ran.extend(_decoded_substitution_hits(text, a, b, intent, depth, sudo))
         if body.strip() and depth < _MAX_DEPTH:
-            hits.extend(_analyse(body, intent, depth + 1, {}, sudo))
+            hits.extend(_analyse(body, intent, depth + 1, inner, sudo))
         elif body.strip():
             hits.append(_limit_hit(_TOO_DEEP))
     if depth < _MAX_DEPTH and "$((" in scanned:
         for body in _arithmetic_bodies(scanned, text):
             hits.extend(h for h in _analyse(body, intent, depth + 1, {}, sudo) if h not in hits)
-    if len(spans) > _MAX_SUBSTITUTIONS:
-        hits.append(_limit_hit(
-            f"the command has more than {_MAX_SUBSTITUTIONS} command substitutions, too many to read in full."))
+    if len(spans) > most:
+        hits.append(_limit_hit(f"the command has more than {most} command substitutions{counted}, too many to read in full."))
     # last, so that another rule's verdict on the same command keeps its reason
     hits.extend(h for h in _tag("remote-code", ran) if h not in hits)
     if not any(h.decision == DENY for h in hits):
         hits.extend(_shown_text_hits(text, data, spans, intent, depth, sudo))
+    if not any(h.decision == DENY for h in hits) and "filled" not in state:
+        hits.extend(h for h in _filled_hits(command, intent, depth, state, sudo) if h not in hits)
+    return hits
+
+
+def _filled_hits(command: str, intent: str, depth: int, state: dict[str, Any], sudo: bool) -> list[Hit]:
+    """What the rules say about the line with the arguments of its functions and its arrays filled in. It is read as one,
+    also when it is long: what a call does can depend on any call before it (a directory, a variable, a file)."""
+    hits: list[Hit] = []
+    payloads_token, times_token = PAYLOADS.set({}), _TIMES.set(_WRITTEN_OUT)   # its words are not those of the line
+    try:
+        filled, too_long = calls.filled_in(command)
+        if too_long:
+            hits.append(_limit_hit("the command is too long to follow when its functions are written out where they are called; "
+                                   "check what they do."))
+        if filled:
+            with links.apart():
+                hits.extend(_analyse_text(filled, intent, depth, {**state, "filled": True}, sudo))
+    finally:
+        _TIMES.reset(times_token)
+        PAYLOADS.reset(payloads_token)
     return hits
 
 
@@ -1314,7 +1382,7 @@ def _assess_shell(command: str, intent: str, powershell: bool, cwd: str, homes: 
     caps: list[str] = []
     own: list[bool] = []
     caps_token, payloads_token, own_token = _CAPS.set(caps), PAYLOADS.set({}), _OWN.set(own)
-    read_token = _READ_CODE.set({})
+    read_token, calls_token = _READ_CODE.set({}), calls.allowance()
     try:
         hits = _analyse(command, intent, 0, {"only_shown": lists_storage(command)})
         if powershell:
@@ -1322,6 +1390,7 @@ def _assess_shell(command: str, intent: str, powershell: bool, cwd: str, homes: 
         if links.over_budget():
             hits.append(_limit_hit(links.TOO_MANY_LINKS))
     finally:
+        calls.finish(calls_token)
         _READ_CODE.reset(read_token)
         _OWN.reset(own_token)
         PAYLOADS.reset(payloads_token)

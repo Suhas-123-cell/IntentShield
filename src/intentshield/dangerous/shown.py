@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from intentshield.shell import decoding
 from intentshield.shell.heredocs import find_heredocs
 
-from .core import _MAX_STAGES, _bin, _Stage
+from .core import _MAX_STAGES, _bin, _most, _Stage
 from .parsing import (
     _INTERPRETERS,
     _SHELLS,
@@ -341,7 +341,7 @@ class Line:
             follower = unit.steps[k + 1].stage if k + 1 < len(unit.steps) else None
             piped_on = follower is not None and follower.piped and follower.pipeline == stage.pipeline
             in_file = any(self._read_or_run(target) for target in step.written())
-            step.flows = unit.captured or unit.loose or piped_on and after or in_file or stage.pipeline > _MAX_STAGES
+            step.flows = unit.captured or unit.loose or piped_on and after or in_file or stage.pipeline > _most(_MAX_STAGES)
             called = self._called(step.bare.argv)
             takes_input = (step.runs or step.name in _STORES_INPUT or step.name == _GROUP or bool(called) or in_file
                            or step.name in _SHELLS and bool(step.code()))

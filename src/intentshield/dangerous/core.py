@@ -15,6 +15,15 @@ _MAX_TOKENS = 20_000  # words examined
 _MAX_DEPTH = 3      # nested bash -c / eval / $(...)
 _MAX_WORDS = 400    # words of one command after its brace lists are expanded
 _MAX_SUBSTITUTIONS = 200   # command substitutions read in one command (more is asked about)
+_WRITTEN_OUT = 8     # times as much is read of a line that was written out (see ``calls``): one call in it is many commands
+_TIMES: ContextVar[int] = ContextVar("intentshield_times", default=1)
+
+
+def _most(limit: int) -> int:
+    """``limit`` for the line that is read now: ``_MAX`` and the numbers of commands, words and substitutions."""
+    return limit * _TIMES.get()
+
+
 _TOO_DEEP = "nested more than three levels deep (bash -c, eval, $(...)), too deep to read in full."
 
 _PATH_CAP = 1000      # characters of one path read by the file rules, after repeated slashes are collapsed

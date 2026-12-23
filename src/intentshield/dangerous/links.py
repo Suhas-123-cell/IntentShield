@@ -15,6 +15,8 @@ from __future__ import annotations
 import os
 import posixpath
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar, Token
 
 from .core import _PATH_CAP
@@ -39,11 +41,12 @@ KEEP_LAST: ContextVar[bool] = ContextVar("intentshield_keep_last_link", default=
 class _Seen:
     """The paths read in one call and what each led to, so that a word repeated a thousand times is read once."""
 
-    __slots__ = ("over", "paths")
+    __slots__ = ("over", "paths", "second")
 
     def __init__(self) -> None:
         self.paths: dict[tuple[str, str, bool], str | None] = {}
         self.over = False
+        self.second: _Seen | None = None   # see ``apart``
 
 
 _SEEN: ContextVar[_Seen | None] = ContextVar("intentshield_links_seen", default=None)
@@ -56,7 +59,30 @@ def start() -> Token[_Seen | None]:
 
 def over_budget() -> bool:
     seen = _SEEN.get()
-    return bool(seen and seen.over)
+    return bool(seen and (seen.over or seen.second and seen.second.over))
+
+
+def is_apart() -> bool:
+    seen = _SEEN.get()
+    return bool(seen and seen.second is seen)
+
+
+@contextmanager
+def apart() -> Iterator[None]:
+    """The paths read in this block are counted apart from those of the call itself: a second reading of a command must not use up
+    what the first one needs."""
+    seen = _SEEN.get()
+    if seen is None:
+        yield
+        return
+    if seen.second is None:
+        seen.second = _Seen()
+        seen.second.second = seen.second
+    token = _SEEN.set(seen.second)
+    try:
+        yield
+    finally:
+        _SEEN.reset(token)
 
 
 def finish(token: Token[_Seen | None]) -> None:

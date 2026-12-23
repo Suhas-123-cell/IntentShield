@@ -320,6 +320,69 @@ def _track(st: _Stage, env: dict[str, list[str]], where: dict[str, Any], fed: li
         where["cwd"] = stack.pop() if stack else None
 
 
+_MAX_COPIED = 10_000   # characters of a value that is made of the values of other variables
+
+
+def _copied(text: str, env: dict[str, list[str]], copies: dict[str, list[str]]) -> list[str]:
+    """What ``text`` may be with the variables in it filled in, nothing when one of them is not known, or ``_MANY`` when that is
+    too much to follow."""
+    found = [""]
+    at = 0
+    for m in _VAR_REF.finditer(text):
+        name = m[1] or m[2]
+        values = [m[0]] if _KNOWN_VAR.fullmatch(m[0]) else copies.get(name) or env.get(name) or []
+        if not values:
+            return []
+        if values is _MANY or len(found) * len(values) > _MAX_VARIANTS:
+            return _MANY
+        found = [f + text[at:m.start()] + v for f in found for v in values]
+        if max(map(len, found)) > _MAX_COPIED:
+            return _MANY
+        at = m.end()
+    found = [f + text[at:] for f in found]
+    return [] if any(_dynamic(f) for f in found) else found
+
+
+def _track_copies(st: _Stage, env: dict[str, list[str]], copies: dict[str, list[str]], cut: frozenset[str]) -> None:
+    """Keeps in ``copies`` the variables whose value is made of others (``y=$x``, ``for d in $dirs``), before ``_track`` changes
+    ``env``. They are apart from ``env`` because a rule asks about a path that is not known, and must go on doing so."""
+    bare, _ = _unwrap(st)
+    name = _bin(bare.argv[0]) if bare.argv else ""
+    if name == "for" and len(bare.argv) >= 4 and bare.argv[2] == "in":
+        words = list[str]()
+        copied = any("$" in w for w in bare.argv[3:])
+        for word in bare.argv[3:] if copied else []:
+            values = _copied(word, env, copies)
+            if not values or values is _MANY:
+                words = values
+                break
+            bare_word = any((m[1] or m[2]) in cut for m in _VAR_REF.finditer(word))
+            words += [w for v in values for w in (_BLANKS.split(v.strip()) if bare_word else [v])]
+        copies.pop(bare.argv[1], None)
+        if words:
+            copies[bare.argv[1]] = words if len(words) <= _MAX_VARIANTS else _MANY
+        return
+    if name in ("read", "unset", "mapfile", "eval"):
+        for word in bare.argv[1:]:
+            for key in [word, *re.findall(r"(?<![\w$])([A-Za-z_]\w*)\+?=", word)]:
+                copies.pop(key, None)
+        return
+    for word in bare.assigns if not name else [a for a in bare.argv[1:] if _ASSIGN.match(a)] if name in _DECLARERS else []:
+        key, _, value = word.partition("=")
+        adds, key = key.endswith("+"), key.rstrip("+")
+        if not adds and not _dynamic(value):
+            copies.pop(key, None)
+            continue
+        before = (copies.get(key) or env.get(key) or [""]) if adds else [""]
+        made = _copied(value, env, copies)
+        copies.pop(key, None)
+        if made and (before is _MANY or made is _MANY or len(before) * len(made) > _MAX_VARIANTS
+                     or max(map(len, before)) + max(map(len, made)) > _MAX_COPIED):
+            copies[key] = _MANY
+        elif made:
+            copies[key] = [b + v for b in before for v in made]
+
+
 def _outside_quotes(text: str) -> frozenset[str]:
     """The variables that stand outside double quotes somewhere in ``text`` (without its single-quoted data): the shell cuts
     the value of such a one into words."""
