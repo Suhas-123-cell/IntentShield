@@ -10,6 +10,8 @@ A command rule is compared with every simple command the shell rules find in a c
 ``cd infra &&``, behind ``sudo`` and inside ``bash -c '...'``. The first word is the program. The other words must stand among its
 arguments in that order, and other words may stand between them: ``git push --force`` covers ``git push origin v2 --force``.
 A last word that is only a ``*`` adds nothing: ``git push *`` covers ``git push`` too.
+A rule of a ready-made set (``rulesets``) is read more narrowly: its subcommand must be the call's, so that ``git push *`` does
+not cover ``git stash push``.
 Program names and paths are compared without regard to upper and lower case, as macOS and Windows find them.
 
 Rules are read from ``rules.json`` in ``~/.intentshield``, next to the database a hook names with ``--db``, and from
@@ -24,10 +26,12 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import functools
 import itertools
 import json
 import os
 import posixpath
+import re
 import shlex
 import stat
 import sys
@@ -47,6 +51,8 @@ FILE_NAME = "rules.json"
 VERSION = 1
 KINDS = ("command", "tool", "read", "write")
 DECISIONS = ("ask", "deny")
+FIELDS = ("decision", "kind", "pattern", "reason", "dir", "set")   # of a rule in a file
+_SET_NAME = re.compile(r"[a-z][a-z0-9-]{0,39}")
 MACHINE_FILE = Path("/etc/intentshield") / FILE_NAME
 REPOSITORY_FILE = f".intentshield/{FILE_NAME}"
 MAX_RULES = 500
@@ -64,9 +70,10 @@ class Rule:
     dir: str = ""    # of a command: only for calls that run in this directory or below it
     number: int = 0  # of a rule from a repository's file: its place there; 0 for the user's own
     written: str = ""   # the path of such a rule as the file holds it: ``pattern`` starts at the root
+    set: str = ""    # the ready-made set that brought it (``rulesets``)
 
     def shown(self) -> str:
-        where = f"  (in {self.dir} and below)" if self.dir else ""
+        where = f"  (in {self.dir} and below)" if self.dir else f"  (set {self.set})" if self.set else ""
         return f"{self.decision:<4}  {self.kind:<7}  {_show(self.pattern, MAX_PATTERN)}{where}" + (
             f"  # {_show(self.reason, MAX_PATTERN)}" if self.reason else "")
 
@@ -79,11 +86,12 @@ class Rule:
         return {k: v for k, v in vars(self).items() if v and k not in ("number", "written")}
 
 
-def _words(pattern: str) -> list[str]:
+@functools.lru_cache(maxsize=2 * MAX_RULES)
+def _words(pattern: str) -> tuple[str, ...]:
     try:
-        return shlex.split(pattern)
+        return tuple(shlex.split(pattern))
     except ValueError:
-        return []
+        return ()
 
 
 def problem(rule: Rule, repository: bool = False) -> str:
@@ -101,6 +109,8 @@ def problem(rule: Rule, repository: bool = False) -> str:
         return "a repository's rule has no directory of its own"
     if rule.dir and (rule.kind != "command" or not rule.dir.startswith("/")):
         return "its directory is not an absolute path (only a command rule has one)"
+    if rule.set and not (rule.kind == "command" and _SET_NAME.fullmatch(rule.set)):
+        return "its set is not the name of one (only a command rule has one)"
     if rule.kind == "command":
         if not _words(rule.pattern):
             return "its quotes do not match"
@@ -121,9 +131,24 @@ def _same(pattern: str, word: str) -> bool:
                                                   and fnmatch.fnmatchcase(word.partition("=")[0], pattern))
 
 
-def covers(pattern: str, argv: Iterable[str]) -> bool:
-    """Whether the simple command ``argv`` is one that a command rule names (see the text at the top)."""
-    wanted, words = _words(pattern), list(argv)
+def _subcommands(wanted: list[str], words: list[str]) -> int | None:
+    """Where ``words`` go on after the subcommands that ``wanted`` starts with (``compose exec`` of ``docker compose exec *``), or
+    None when the call has others. An option may stand before each with one word, its value: ``git -C dir push``. A variable may
+    hold options, and ``cargo +nightly`` names a toolchain."""
+    at = 0
+    for want in itertools.takewhile(lambda w: not w.startswith("-") and "*" not in w, wanted):
+        while at < len(words) and not _same(want, words[at]):
+            if not words[at].startswith(("-", "+", "$")) and not (at and words[at - 1].startswith(("-", "$"))):
+                return None
+            at += 1
+        at += 1
+    return at if at <= len(words) else None
+
+
+def covers(pattern: str, argv: Iterable[str], subcommand: bool = False) -> bool:
+    """Whether the simple command ``argv`` is one that a command rule names (see the text at the top). ``subcommand``: the rule is
+    one of a set."""
+    wanted, words = list(_words(pattern)), list(argv)
     if not wanted or not words:
         return False
     program, named = wanted[0].lower(), words[0].lower()
@@ -131,6 +156,8 @@ def covers(pattern: str, argv: Iterable[str]) -> bool:
         return False
     while len(wanted) > 1 and wanted[-1] == "*":
         wanted.pop()
+    if subcommand and _subcommands(wanted[1:], words[1:]) is None:
+        return False
     rest = iter(words[1:])
     return all(any(_same(want, word) for word in rest) for want in wanted[1:])
 
@@ -168,7 +195,7 @@ class OwnRules:
         """The rule for a call whose simple commands are ``ran``."""
         every = list(dict.fromkeys(ran))
         return self._first(r for r in self.rules if r.kind == "command" and allowlist._below(cwd, r.dir)
-                           and any(covers(r.pattern, argv) for argv in every))
+                           and any(covers(r.pattern, argv, bool(r.set)) for argv in every))
 
     def tool(self, tool: str) -> Rule | None:
         """The rule for an MCP tool (``server:tool``)."""
@@ -218,7 +245,7 @@ class OwnRules:
             return _stricter(verdict, rule.decision, f"IntentShield: rule {rule.number} of this repository ({REPOSITORY_FILE}) "
                                                      f"{does} this. The user can see it with `intentshield rule list "
                                                      "--repository`.", rule.id, review)
-        why = f": {_show(rule.reason, MAX_PATTERN)}" if rule.reason else ""
+        why = f": {_show(rule.reason, MAX_PATTERN)}" if rule.reason else f" (of the set {rule.set})" if rule.set else ""
         return _stricter(verdict, rule.decision, f"IntentShield: your own rule '{_show(rule.pattern, MAX_PATTERN)}' "
                                                  f"{does} this{why}. The user's rules are in `intentshield rule list`.",
                          rule.id, review)
@@ -283,12 +310,12 @@ def load(path: Path, repository: bool = False) -> tuple[list[Rule], str]:
     rules: list[Rule] = []
     for number, raw in enumerate(data["rules"], 1):
         fields = raw if isinstance(raw, dict) else {}
-        values = [fields.get(k, "") for k in ("decision", "kind", "pattern", "reason", "dir")]
-        if not all(isinstance(v, str) for v in values) or set(fields) - {"decision", "kind", "pattern", "reason", "dir"}:
+        values = [fields.get(k, "") for k in FIELDS]
+        if not all(isinstance(v, str) for v in values) or set(fields) - set(FIELDS):
             return [], f"{path}: rule {number} is not written as `intentshield rule add` writes one"
-        decision, kind, pattern, reason, where = values
+        decision, kind, pattern, reason, where, of = values
         rule = Rule(decision, kind, winpaths.of_file(pattern) if kind in ("read", "write") else pattern, reason,
-                    winpaths.posix(where), number=number if repository else 0)
+                    winpaths.posix(where), number=number if repository else 0, set=of)
         if why := problem(rule, repository):
             return [], f"{path}: rule {number} is not read, because {why}"
         rules.append(rule)
@@ -404,7 +431,7 @@ def _notes(rule: Rule) -> list[str]:
     hooks = _installed()
     if not hooks:
         option = "" if rule.kind == "tool" else " --builtin-tools"
-        notes.append(f"no hook is installed yet, so nothing reads this rule: `intentshield install claude{option}`")
+        notes.append(f"no hook is installed yet, so nothing reads your rules: `intentshield install claude{option}`")
     return notes + without_effect([rule], hooks)
 
 
@@ -418,7 +445,7 @@ def add_subcommand(sub: Any) -> None:
                         help=f"edit {REPOSITORY_FILE} of the repository you are in, for everyone who works in it")
     p.add_argument("--file", default=None, metavar="PATH", help=argparse.SUPPRESS)
     p.add_argument("--repository", action="store_true", help=argparse.SUPPRESS)
-    actions = p.add_subparsers(dest="action", metavar="{list,ask,deny,remove}")
+    actions = p.add_subparsers(dest="action", metavar="{list,ask,deny,remove,set}")
     actions.add_parser("list", parents=[common], help="print the rules (the default)")
     for decision, does in (("ask", "ask about"), ("deny", "refuse")):
         add = actions.add_parser(
@@ -436,12 +463,47 @@ def add_subcommand(sub: Any) -> None:
         add.add_argument("--here", action="store_true", help="a command rule: only in the current directory and below it")
     remove = actions.add_parser("remove", parents=[common], help="remove rules by their number in the list")
     remove.add_argument("numbers", nargs="+", type=int, metavar="N")
+    ready = actions.add_parser("set", parents=[common], help="add a ready-made set of rules, such as `git` or `packages`",
+                               description="Adds a ready-made set of command rules that ask. Without a name it prints the sets.")
+    ready.add_argument("names", nargs="*", metavar="NAME")
+    ready.add_argument("--deny", action="store_true", help="refuse those commands and do not ask")
+    ready.add_argument("--remove", action="store_true", help="take the rules of the set off")
 
 
 def _repository() -> Path:
     """The top of the repository that the current directory is in, or the current directory."""
     here = Path.cwd()
     return next((d for d in (here, *here.parents) if (d / ".git").exists()), here)
+
+
+def _set(args: argparse.Namespace, path: Path) -> int:
+    from . import rulesets
+
+    rules, why = load(path, args.repository)
+    if why:
+        return _fail(f"{why}. Until it is fixed or moved aside, the hooks ask about every call.")
+    after, done = rulesets.changed(rules, args.names, "deny" if args.deny else "ask", args.remove)
+    if after != rules:
+        _save(path, after)
+    print(f"{done} ({path}).")
+    if not args.remove:
+        added, hooks = [rule for rule in after if rule.set in args.names], _installed()
+        _closing(args, path, without_effect(added, hooks) if hooks else _notes(added[0]))
+    return 0
+
+
+def _closing(args: argparse.Namespace, path: Path, notes: list[str]) -> None:
+    """What the user should know after rules were added to ``path``, and how to see them and take one off."""
+    if args.file and Path(os.path.abspath(path)) not in _places(default_path()):
+        print("Note: a hook reads this file only when its --db names a database in the same directory.")
+    for note in notes:
+        print(f"Note: {note}.")
+    if args.repository and (path.parent.parent / ".git").exists():
+        print(f"Commit {REPOSITORY_FILE}: it holds for everyone who works in the repository with IntentShield's hooks.")
+    elif args.repository:
+        print("Note: this directory is in no git repository. The file holds for calls made in it and below it.")
+    option = " --repository" if args.repository else f" --file {shlex.quote(str(path))}" if args.file else ""
+    print(f"`intentshield rule list{option}` prints the rules; `intentshield rule remove N{option}` takes one off.")
 
 
 def run(args: argparse.Namespace) -> int:
@@ -453,9 +515,17 @@ def run(args: argparse.Namespace) -> int:
         if os.path.realpath(path) == os.path.realpath(default_path()):
             return _fail("this directory is in no repository.")
     action = args.action or "list"
+    if action == "set":
+        from . import rulesets
+
+        if unknown := [name for name in args.names if name not in rulesets.SETS]:
+            return _fail(f"no set {_show(unknown[0], 80)}; the sets are {', '.join(rulesets.SETS)}.")
+        if not args.names:
+            print(rulesets.listing())
+            return 0
     try:
         with allowlist._locked(path, create=action != "list"):
-            return _run(args, action, path)
+            return _set(args, path) if action == "set" else _run(args, action, path)
     except (OSError, ValueError) as exc:
         why = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
         print(f"intentshield rule: {path} was not changed: {why}.", file=sys.stderr)
@@ -522,14 +592,5 @@ def _run(args: argparse.Namespace, action: str, path: Path) -> int:
     if rule.kind == "command" and rule.decision == "ask" and (hit := dangerous.assess_shell(pattern, infra_rules=True)):
         print(f"Note: the built-in rules {'refuse' if hit.decision == dangerous.DENY else 'ask about'} it already "
               f"({_show(hit.reason, 300)}).")
-    if args.file and Path(os.path.abspath(path)) not in _places(default_path()):
-        print("Note: a hook reads this file only when its --db names a database in the same directory.")
-    for note in _notes(rule):
-        print(f"Note: {note}.")
-    if args.repository and (path.parent.parent / ".git").exists():
-        print(f"Commit {REPOSITORY_FILE}: it holds for everyone who works in the repository with IntentShield's hooks.")
-    elif args.repository:
-        print("Note: this directory is in no git repository. The rule holds for calls made in it and below it.")
-    option = " --repository" if args.repository else ""
-    print(f"`intentshield rule list{option}` prints the rules; `intentshield rule remove N{option}` takes one off.")
+    _closing(args, path, _notes(rule))
     return 0

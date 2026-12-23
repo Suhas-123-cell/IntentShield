@@ -341,7 +341,8 @@ def _finds_history(starts: list[str], args: list[str], cwd: str | None) -> str |
         return None
     spared = any(_names_history(args[k + 2]) for k, a in enumerate(args[:-2])
                  if a in ("!", "-not") and args[k + 1] in ("-name", "-iname"))
-    if (spared or ("-type", "f") in zip(args, args[1:])) and not any(a in ("-o", "-or", ",") for a in args):
+    files = any(args[k:k + 2] == ["-type", "f"] and args[k - 1:k] not in (["!"], ["-not"]) for k in range(len(args)))
+    if (spared or files) and not any(a in ("-o", "-or", ",") for a in args):
         return None   # the files .gitignore and .gitkeep, not the directory
     return next((s for s in starts or ["."] if _is_history(f"{s.rstrip('/') or ''}/.git", cwd)), None)
 

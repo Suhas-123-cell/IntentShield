@@ -474,11 +474,12 @@ def _sub_index(name: str, argv: list[str]) -> int | None:
     return i if i < len(argv) and argv[i] in sub[0] else None
 
 
-def _unwrap(stage: _Stage) -> tuple[_Stage, list[tuple[str, str]]]:
+def _unwrap(stage: _Stage, layers: list[list[str]] | None = None) -> tuple[_Stage, list[tuple[str, str]]]:
     """Strips assignments, sudo, env, nohup, time... from the front. Returns the bare stage and what the wrappers carried: shell
     text they run (``("code", text)``, ``flock -c``, ``sudo -s``), a limit that stopped the reading (``("limit", why)``) and a
     script that is not read (``("note", why)``).
-    Where ``AS_IN_0_4_4`` is set, a program that became a wrapper after 0.4.4 is left as it was, a program like any other."""
+    Where ``AS_IN_0_4_4`` is set, a program that became a wrapper after 0.4.4 is left as it was, a program like any other.
+    ``layers`` gets the command as it is after each wrapper: ``nohup sudo ls``, ``sudo ls``, ``ls``."""
     argv = list(stage.argv)
     sudo, assigns = stage.sudo, list(stage.assigns)
     xargs = stage.xargs
@@ -490,6 +491,8 @@ def _unwrap(stage: _Stage) -> tuple[_Stage, list[tuple[str, str]]]:
             assigns.append(argv.pop(0))
         if not argv:
             break
+        if layers is not None:
+            layers.append(list(argv))
         name = _bin(argv[0])
         sub, at = _SUB_RUNNERS.get(name), _sub_index(name, argv)
         if sub and at is None:

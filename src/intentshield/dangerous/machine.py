@@ -83,14 +83,15 @@ def _is_home(value: str) -> bool:
 
 
 # A line of such a file that is a comment, also where a command spells it: ``printf '# registry=...\\n'``.
-_COMMENT = re.compile(r"(?m)(^|\\n|['\"])[ \t]{0,20}#[^\n\\'\"]*")
+# The quote must open a word and hold the comment: ``echo ""#; echo registry=...`` has none.
+_COMMENT = re.compile(r"(?m)(^|\\n)[ \t]{0,20}#[^\n\\'\"]*|(?<![^\s(=$])(['\"])[ \t]{0,20}#[^\n\\'\"]*(?=\2|\\|\n)")
 
 
 def source_in_file(path: str, text: str) -> Hit | None:
     """A write of ``.npmrc``, ``pip.conf`` or ``.yarnrc`` that does what ``npm config set registry URL`` does."""
     if not _PACKAGE_FILE.search(path):
         return None
-    value = next((found[1] for found in _SOURCE_LINE.finditer(_COMMENT.sub(r"\1", text)) if not _is_home(found[1])), "")
+    value = next((found[1] for found in _SOURCE_LINE.finditer(_COMMENT.sub(r"\1\2", text)) if not _is_home(found[1])), "")
     return Hit(ASK, f"{path} is told to take packages from {value[:120]}, for every later install that reads it.",
                value) if value else None
 

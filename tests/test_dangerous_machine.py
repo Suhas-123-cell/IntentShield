@@ -26,7 +26,8 @@ NEW_SOURCE = "https://packages.example/simple"
     "go env -w GOSUMDB=off", "go env -w GONOSUMDB=*", "go env -w GONOSUMDB=github.com/team/*,*",
     f"python -m pip config set global.index-url {NEW_SOURCE}", f"python3 -I -m pip config set global.index-url {NEW_SOURCE}",
     f"pip3.12 config set global.index-url {NEW_SOURCE}", f"echo registry={NEW_SOURCE} >> ~/.npmrc",
-    f"echo '# ours' > .npmrc; echo registry={NEW_SOURCE} >> .npmrc", f"printf '# ours\\nregistry={NEW_SOURCE}\\n' > .npmrc",
+    f"echo \"\"#; echo registry={NEW_SOURCE} >> .npmrc", f"echo '# ours' > .npmrc; echo registry={NEW_SOURCE} >> .npmrc",
+    f"printf '# ours\\nregistry={NEW_SOURCE}\\n' > .npmrc",
     f"printf '[global]\\nindex-url = {NEW_SOURCE}\\n' > ~/.config/pip/pip.conf",
     f"echo '@team:registry={NEW_SOURCE}' | tee .npmrc",
     f"cat > ~/.pip/pip.conf <<'EOF'\n[global]\nextra-index-url={NEW_SOURCE}\nEOF",
@@ -58,6 +59,8 @@ def test_a_command_on_the_whole_machine_is_asked_about(command):
     "go env GOPROXY", "go env -w GONOSUMDB=github.com/team/*",
     f"printf '# index-url = {NEW_SOURCE}\\n' >> pip.conf",
     f"cat >> .npmrc <<'EOF'\n# registry={NEW_SOURCE}\nsave-exact=true\nEOF",
+    f"cat >> .npmrc <<'EOF'\n# old mirror; registry={NEW_SOURCE}\nsave-exact=true\nEOF",
+    f"echo '# old & gone | registry={NEW_SOURCE}' >> .npmrc",
     "echo save-exact=true >> .npmrc", "echo registry=https://registry.npmjs.org/ > .npmrc", "python -m pip install x",
     f"echo registry={NEW_SOURCE} >> notes.md", "python3 -m pip config list", "pipx list",
     f"python -m http.server; echo pip config set global.index-url {NEW_SOURCE}",
@@ -73,6 +76,8 @@ def test_ordinary_commands_beside_them_are_not(command):
     ("/work/app/.npmrc", f"registry={NEW_SOURCE}\n", "ask"), ("/work/app/.npmrc", "engine-strict=true\n", None),
     ("~/.config/pip/pip.conf", f"[global]\nindex-url = {NEW_SOURCE}\n", "ask"),
     ("/work/app/README.md", f"registry={NEW_SOURCE}", None),
+    ("/work/app/.npmrc", f"# old mirror; registry={NEW_SOURCE}\nsave-exact=true\n", None),
+    ("/work/app/pip.conf", f"[global]\n# old; index-url = {NEW_SOURCE}\n", None),
     ("/work/app/.npmrc", "registry=https://registry.npmjs.org/\n@team:registry=https://npm.pkg.github.com\n", None),
 ])
 def test_a_file_that_names_another_source_is_asked_about_when_it_is_written(path, text, expected):

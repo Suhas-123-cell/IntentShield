@@ -33,6 +33,8 @@ For everyone: a call that leaves with more than 200,000 characters after a secre
 
 ### Added
 
+- **Windows:** paths with a drive letter or a backslash and PowerShell writes are read as their POSIX forms are, and CI runs the tests and
+  Claude Code with the hooks there. An allow list is not read on Windows ([what is different](docs/layers.md#on-windows)).
 - **GitHub Copilot CLI:** `intentshield install copilot`. `scan`, `doctor` and `wrap` read its MCP servers. Run with 1.0.129 and a
   scripted model ([what ran](docs/benchmarks.md#copilot-cli-with-the-hooks-installed-2026-12-23)).
 - **OpenCode:** `intentshield install opencode` writes a plugin that runs the hook; an ask is a refusal there. Run with 1.19.6 and a
@@ -43,6 +45,8 @@ For everyone: a call that leaves with more than 200,000 characters after a secre
 - **Your own rules:** `intentshield rule deny|ask command|tool|read|write PATTERN`. Nothing relaxes one. `/etc/intentshield/rules.json`
   holds rules for a whole machine, and `--repository` writes them to `.intentshield/rules.json` for everyone who works there; such a
   file can refuse a call, never allow one ([rules](docs/rules.md#your-own-rules)).
+- **Ready-made sets of rules:** `intentshield rule set git` asks before local changes are thrown away or history is rewritten. Also
+  `root`, `network`, `containers`, `packages` and `publish`; none is on by default.
 - `intentshield wrap --http` puts the proxy in front of MCP servers that the client reaches by url. For an OAuth login or SSE there is
   a measured way with a bridge ([layers](docs/layers.md#a-server-with-a-login-or-over-sse)).
 - A [pre-commit](https://pre-commit.com) hook (`intentshield-scan`) and a GitHub Action that check a repository's MCP configs without

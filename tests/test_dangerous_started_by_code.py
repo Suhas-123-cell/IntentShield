@@ -69,6 +69,7 @@ def test_a_command_inside_something_else_is_refused_as_the_command_it_is(command
     "dd if=/dev/sda of=copy.img", "cat /dev/disk0 | gzip > copy.gz",
     "rm -rf .g*", "rm -rf .[!.]*", "rm -rf .[^.]*", "rm -rf -- ./.git*", "find . -name .git -exec rm -rf {} +",
     "find . -name '.git*' -delete", "find . -type f -o -name .git -exec rm -rf {} +",
+    "find . -name .git ! -type f -exec rm -rf {} +",
     "find -type d -iname .git -exec rm -r {} \\;",
     "rm -rf .git", "rm -rf shop/.git/", "rm -r .git/objects", "find .git -delete", "find .git -type f -delete",
 ])

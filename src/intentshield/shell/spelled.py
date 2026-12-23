@@ -177,7 +177,7 @@ class _Frame:
 def forgotten_names(text: str) -> frozenset[str]:
     """The variables that ``text`` sets only where the shell forgets them, and reads afterwards: in a list that goes to the
     background (``D=build && make & rm -rf "$D/"``), in a part of a pipe, or in a ``( )``."""
-    if "=" not in text or "$" not in text or not any(sign in text for sign in "&|("):
+    if "=" not in text or "$" not in text or not any(sign in text for sign in "&|(`"):
         return frozenset()
     frames, lost, kept = [_Frame("")], dict[str, int](), set[str]()
 

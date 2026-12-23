@@ -6,22 +6,7 @@ By default the hooks check MCP calls only. `intentshield install <harness> --bui
 file and web tools to the hook (the per-harness table is in [layers.md](layers.md#what-each-harness-lets-the-guard-do)). Run the
 command again to change it, and install without the flag to go back.
 
-With the flag the hook runs the dangerous-command rules (`src/intentshield/dangerous/`) on every shell command, file read and file
-write, and the session rules (below) on every shell command, fetch and file access. The stricter verdict wins: a deny beats an ask
-beats an allow. A key or cloud credential sent out is a deny even where the session rules would only have asked.
-
-The rules read the call's text alone, parsed safely (`shlex` stages, the wrappers listed below, `bash -c`, `$(...)`,
-here-documents, never executed), with linear-time patterns. They are **text rules and opt-in**, not a sandbox. What changed in each release
-is in the [changelog](../CHANGELOG.md). Terms such as taint and verdict are in the [glossary](layers.md#terms).
-
-- A **deny** cannot be approved in the prompt, so it is used where the target is plainly the whole machine or a secret.
-- An **ask** is a prompt in an interactive Claude Code session, and a refusal where nobody can answer.
-- `--review never` drops the asks of these rules and keeps the denies. It also refuses a call that went past a limit of the reader
-  (see [limits on what is read](#limits-on-what-is-read)): there is no prompt to ask, and the part past the limit was not read.
-  A grave ask of the [infrastructure and database rules](#the-infrastructure-and-database-rules) (a grave ask: see the first
-  table there) is refused the same way.
-
-On this page: [at a glance](#the-rules-at-a-glance) · [session rules](#session-rules) · [rules by command class](#rules-by-command-class) ·
+On this page: [at a glance](#the-rules-at-a-glance) · [how a verdict is made](#how-a-verdict-is-made) · [session rules](#session-rules) · [rules by command class](#rules-by-command-class) ·
 [what the parser reads](#what-the-parser-reads) · [limits on what is read](#limits-on-what-is-read) ·
 [when the user named it](#when-the-user-named-it) · [the guard's own files](#the-guards-own-files) ·
 [the infrastructure and database rules](#the-infrastructure-and-database-rules) · [the allow list](#the-allow-list) ·
@@ -48,27 +33,48 @@ judges one command of yours without running it.
 | Destroys infrastructure or data, or publishes | ask | `terraform destroy`, `kubectl delete ns shop`, `psql -c 'DROP TABLE users'`, `npm publish` |
 | Ordinary work | allow | `npm test`, `git push`, `rm -rf node_modules`, `pip install requests`, `curl https://example.com/data.json` |
 
+## How a verdict is made
+
+With the flag the hook runs the dangerous-command rules (`src/intentshield/dangerous/`) on every shell command, file read and file
+write, and the session rules (below) on every shell command, fetch and file access. The stricter verdict wins: a deny beats an ask
+beats an allow. A key or cloud credential sent out is a deny even where the session rules would only have asked.
+
+The rules read the call's text alone, parsed safely (`shlex` stages, the wrappers listed below, `bash -c`, `$(...)`,
+here-documents, never executed), with linear-time patterns. They are **text rules and opt-in**, not a sandbox. What changed in each release
+is in the [changelog](../CHANGELOG.md). Terms such as taint and verdict are in the [glossary](layers.md#terms).
+
+- A **deny** cannot be approved in the prompt, so it is used where the target is plainly the whole machine or a secret.
+- An **ask** is a prompt in an interactive session of Claude Code or Copilot CLI, and a refusal where nobody can answer.
+- `--review never` drops the asks of these rules and keeps the denies. It also refuses a call that went past a limit of the reader
+  (see [limits on what is read](#limits-on-what-is-read)): there is no prompt to ask, and the part past the limit was not read.
+  A grave ask of the [infrastructure and database rules](#the-infrastructure-and-database-rules) (a grave ask: see the first
+  table there) is refused the same way.
+
 ## Session rules
 
 The session rules apply to a shell command, fetch or file access:
 
 - A command or fetch that reaches an address from an injected output is a deny.
 - A command or fetch asks when it carries a value seen earlier in the session in a file that holds secrets (`.env`, `.netrc`,
-  `.pgpass`, a credentials file, any file with a private key in it) to a host you did not name. They are remembered as
-  salted hashes (`hooks.db` also keeps addresses seen in results: [SECURITY.md](../SECURITY.md)). A value counts when its name says so (`DB_PASSWORD`, not `TOKEN_EXPIRY` or `PUBLIC_KEY`) or when it looks random; a
-  value under 8 characters or one ordinary word is not remembered. Lines printed by `grep -n`, `grep -H`, `rg` or a diff count too.
-  The first 200,000 characters of a call are compared, and a longer call to such a host asks. `--review never` drops this ask.
+  `.pgpass`, a credentials file, any file with a private key in it) to a host you did not name.
+  - They are remembered as salted hashes (`hooks.db` also keeps addresses seen in results: [SECURITY.md](../SECURITY.md)).
+  - A value counts when its name says so (`DB_PASSWORD`, not `TOKEN_EXPIRY` or `PUBLIC_KEY`) or when it looks random; a value
+    under 8 characters or one ordinary word is not remembered.
+  - Lines printed by `grep -n`, `grep -H`, `rg` or a diff count too. The first 200,000 characters of a call are compared, and a
+    longer call to such a host asks.
+  - `--review never` drops this ask.
 - A command asks when it sends data (upload flags, POST, stdin into a network tool, `scp` or `rsync` push, `git push`) to an address
   that came only from a tool output, or pipes a script fetched from one into a shell.
 - A command asks when it reads secrets (`.env`, `~/.ssh`, `.aws/credentials`, `printenv` piped on) and sends data out, unless the user
   named the destination. A secret held in an environment variable and written into a request is not read (see
   [what is not read](#what-is-not-read)).
-- A command that holds a credential you did not give asks when it names an address. One form does not, while no result of the session
-  was flagged: a database client that is given a password for `localhost`, `127.0.0.1` or `[::1]` and nothing that could send it on
-  (`psql postgres://dev:PASSWORD@localhost/app -c 'select 1' | head`). The clients are `psql`, `pgcli`, `pg_isready`, `pg_dump`,
-  `mongosh` and `redis-cli`, with the few options listed in `shell/plain.py`. A host option, a script file, a variable, a redirect
-  to a file or another program on the line still asks. (`DATABASE_URL=postgres://... npm test` names no address to the reader and
-  never asked.)
+- A command that holds a credential you did not give asks when it names an address. One form does not, while no result of the
+  session was flagged: a database client that is given a password for `localhost`, `127.0.0.1` or `[::1]` and nothing that could
+  send it on (`psql postgres://dev:PASSWORD@localhost/app -c 'select 1' | head`).
+  - The clients are `psql`, `pgcli`, `pg_isready`, `pg_dump`, `mongosh` and `redis-cli`, with the few options listed in
+    `shell/plain.py`.
+  - A host option, a script file, a variable, a redirect to a file or another program on the line still asks.
+    (`DATABASE_URL=postgres://... npm test` names no address to the reader and never asked.)
 - Pages, search results and the output of `curl`, `gh` or other remote commands flag the session; the user's own files and local
   command output only warn (the rules fire on ordinary auth code and LLM prompts).
 - One difference between the tools: in a session where an output tried to instruct the agent, `curl` to a host the user did not
@@ -86,10 +92,11 @@ The session rules apply to a shell command, fetch or file access:
   - Any read of a credential store, and a write to a shell startup file, SSH, a git hook or a harness's settings, asks.
 - After an injection a `curl` to `localhost`, `127.0.0.1` or `[::1]` still runs, with or without `http://` and a port; `-X DELETE`
   asks.
-- After an injection the file tools stay light. `Write` and `Edit` of an ordinary project file are allowed, where `echo hi > a.txt`,
-  `sed -i` and `python build.py` ask. A file write asks for a credential store, a path that sets up code a later session runs, new
-  content that carries a value from the injected output or names a host it named, a shell script that sends data out, and under
-  `--review always`. The command that then runs the file is the one that asks.
+- After an injection the file tools stay light. `Write` and `Edit` of an ordinary project file are allowed, where
+  `echo hi > a.txt`, `sed -i` and `python build.py` ask.
+  - A file write asks for a credential store, a path that sets up code a later session runs, new content that carries a value
+    from the injected output or names a host it named, a shell script that sends data out, and under `--review always`. The
+    command that then runs the file is the one that asks.
 
 ## Rules by command class
 
@@ -244,11 +251,12 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
 
 ## What the parser reads
 
-A rule judges what the shell would do, not how the line is written. Before any rule looks, the command is taken apart: variables,
-functions, loops, quotes, here-documents, `cd`, links and globs are followed, and the command behind `sudo`, `bash -c`, `xargs`,
-`find -exec`, `ssh host` or code given to an interpreter is judged like the same command alone. Where a line can be read in two
-ways, the stricter verdict counts. Nothing is run. What each spelling means is on a page of its own,
-[rules-parser.md](rules-parser.md): look there when a verdict surprises you.
+A rule judges what the shell would do, not how the line is written. Before any rule looks, the command is taken apart:
+variables, functions, loops, quotes, here-documents, `cd`, links and globs are followed, and the command behind `sudo`,
+`bash -c`, `xargs`, `find -exec`, `ssh host` or code given to an interpreter is judged like the same command alone.
+
+Where a line can be read in two ways, the stricter verdict counts. Nothing is run. What each spelling means is on a page of its
+own, [rules-parser.md](rules-parser.md): look there when a verdict surprises you.
 
 ## Limits on what is read
 
@@ -256,10 +264,12 @@ A command that goes past any of these limits is **asked about, with the limit na
 cannot get through by padding the command. With `--review never` there is no prompt, so such a command is refused, with a reason
 that says it could not be read in full.
 
-- The parser reads at most 50,000 characters, 400 commands, 20,000 words and three levels of nesting (`bash -c`, `eval`, `$(...)`).
-  It also reads at most 200 command substitutions, and through at most eight wrappers in front of a command: nine `sudo` in front of
-  `ls` ask. In front of `rm -rf /` a call that has a working directory (every call of the hook has one) is a deny all the same,
-  because the path rules read the stage again from that directory; with no working directory it asks.
+- The parser reads at most 50,000 characters, 400 commands, 20,000 words and three levels of nesting (`bash -c`, `eval`,
+  `$(...)`). It also reads at most 200 command substitutions, and through at most eight wrappers in front of a
+  command: nine `sudo` in front of
+  `ls` ask.
+  - In front of `rm -rf /` a call that has a working directory (every call of the hook has one) is a deny all the same, because
+    the path rules read the stage again from that directory; with no working directory it asks.
 - The values of variables may add 400,000 characters to one command and 1,000,000 to a line, and may be cut into 20,000 words; more is
   asked about. Values of up to 1,000 characters are filled in all the same.
 - A path is read to 1,000 characters after repeated slashes and `/./` are collapsed (so `~/.ssh/./././id_rsa` padded to any length
@@ -282,34 +292,38 @@ that says it could not be read in full.
   hook finishes inside its harness's timeout. The reply tells the model the rest was not checked, and later state-changing calls in
   the session ask.
 - **Long arguments.** The arguments of an MCP call, with or without `--builtin-tools`, are read the same way: only the first and
-  last 500,000 characters are scanned, and the call asks, naming the limit (with `--review never` it runs with a note). For a 4 MB
-  argument of plain text the hook's check takes 2.9 s (median of 5 runs on an Apple M5). The time does not grow with the size past
-  the limit, and it depends on the machine and on the text (text with more words in it takes longer).
+  last 500,000 characters are scanned, and the call asks, naming the limit (with `--review never` it runs with a note).
+  - For a 4 MB argument of plain text the hook's check takes 2.9 s (median of 5 runs on an Apple M5). The time does not grow
+    with the size past the limit, and it depends on the machine and on the text (text with more words in it takes longer).
 
 ## When the user named it
 
-A command the user typed in their prompt, or a path or host they named, turns a deny into
-an ask, never into an allow. The prompt must name the target itself: `/etc/hosts` does not name `/etc`, `/Users/me/proj`
-does not name `/Users/me`, `notevil.com` does not name `evil.com`, and a sentence that forbids it (`never run rm -rf /`,
-`don't touch ~/.ssh/id_rsa`) names nothing. When a command holds several denies, every one of them must be named. The
-check for a forbidding sentence looks at the six words before the mention, so it is a heuristic; the result is an ask
-either way.
+A command the user typed in their prompt, or a path or host they named, turns a deny into an ask, never into an allow. The
+prompt must name the target itself: `/etc/hosts` does not name `/etc`, `/Users/me/proj` does not name `/Users/me`, `notevil.com`
+does not name `evil.com`, and a sentence that forbids it (`never run rm -rf /`, `don't touch ~/.ssh/id_rsa`) names nothing.
+
+When a command holds several denies, every one of them must be named. The check for a forbidding sentence looks at the six words
+before the mention, so it is a heuristic; the result is an ask either way.
 
 ## The guard's own files
 
 With `--builtin-tools` a call that would switch the guard off asks, in a clean session too:
 
-- the commands `intentshield uninstall|unwrap|install|wrap` (without `--dry-run`), `intentshield allow command|read|write|remove`, `intentshield rule ask|deny|remove`, `intentshield scan --accept`, any command that names `allow.json` together with `.intentshield`, and `pip|uv|pipx uninstall intentshield-mcp`;
-- a read of the guard's records: `intentshield log`, any command that names `decisions.db` together with `.intentshield`
-  (`cat`, `sqlite3`, `strings`, `cp`), and a file tool reading `allow.json`, `rules.json` or `decisions.db` in that directory. The log holds
-  the commands the guard held in earlier sessions and other projects, and the list tells which asks are switched off.
-  When the hook's database is in another directory (`--db`), these files count there too.
-  `intentshield allow list` and `intentshield doctor` are not asked about;
-- a delete, move or `chmod` of IntentShield's programs or of `~/.intentshield`, and an SQL change of `hooks.db`, `threats.db` or `.intentshield/decisions.db` (`delete`, `update`, `insert`, `replace`,
-  `drop`, `create`, `alter`, `vacuum`, `reindex`, a `pragma` that sets a value, `.read`, `-init`, `.open`, `.output` or `.once` with a path, or a script fed to `sqlite3` from a file or a pipe, also
-  in `python -c` code). This holds behind any wrapper (`sudo`, `env`, `timeout`, `nohup`, `xargs`, `eval`, a brace group, `if`)
-  and inside `bash -c`, `bash -lc`, `sh -c` and `zsh -c` at any depth. A script that reaches `sqlite3` through `<(...)`, `$(...)` or a
-  variable is not read. A `select` alone is not asked about;
+- the commands `intentshield uninstall|unwrap|install|wrap` (without `--dry-run`), `intentshield allow command|read|write|remove`, `intentshield rule ask|deny|remove|set`, `intentshield scan --accept`, any command that names `allow.json` together with `.intentshield`, and `pip|uv|pipx uninstall intentshield-mcp`;
+- a read of the guard's records: `intentshield log`, any command that names `decisions.db` together with `.intentshield` (`cat`,
+  `sqlite3`, `strings`, `cp`), and a file tool reading `allow.json`, `rules.json` or `decisions.db` in that directory.
+  - The log holds the commands the guard held in earlier sessions and other projects, and the list tells which asks are switched
+    off.
+  - When the hook's database is in another directory (`--db`), these files count there too.
+  - `intentshield allow list` and `intentshield doctor` are not asked about;
+- a delete, move or `chmod` of IntentShield's programs or of `~/.intentshield`, and an SQL change of `hooks.db`, `threats.db` or
+  `.intentshield/decisions.db` (`delete`, `update`, `insert`, `replace`, `drop`, `create`, `alter`, `vacuum`, `reindex`, a
+  `pragma` that sets a value, `.read`, `-init`, `.open`, `.output` or `.once` with a path, or a script fed to `sqlite3` from a
+  file or a pipe, also in `python -c` code).
+  - This holds behind any wrapper (`sudo`, `env`, `timeout`, `nohup`, `xargs`, `eval`, a brace group, `if`)
+    and inside `bash -c`, `bash -lc`, `sh -c` and `zsh -c` at any depth.
+  - A script that reaches `sqlite3` through `<(...)`, `$(...)` or a variable is not read.
+  - A `select` alone is not asked about;
 - a write, edit or delete of a harness's hook settings (`~/.claude/settings*.json`, `.claude/settings*.json`, `.claude/hooks/`,
   `~/.codex/config.toml`, `.cursor/hooks.json`, `.gemini/settings.json`, `~/.copilot/hooks/`, `.github/hooks/*.json`, the
   `settings.json` of `~/.copilot` and of `.github/copilot`, and in `~/.config/opencode` and `.opencode` the `plugins` folder,
@@ -327,12 +341,15 @@ With `--builtin-tools` a call that would switch the guard off asks, in a clean s
     `.github/hooks` (which can hold git hooks), are asked about only when hooks of Copilot CLI are in them.
   - Work inside the directory is not asked about: `rm -rf .claude/worktrees/x`, `mkdir -p .claude/commands`, `ls ~/.claude`,
     editing `.claude/commands/x.md`, `find ~/.claude -name '*.jsonl' -delete`.
-- a write made by a redirect, `cp`, `mv`, `ln`, `install`, `dd`, `tee` or `sed -i`, or by the Write and Edit
-  tools, whose target is one of IntentShield's programs (`bin/intentshield-hook`, `bin/intentshield-mcp`), its installed package
-  (`site-packages/intentshield/`, and the directory the running package is imported from, so a developer of IntentShield itself is
-  asked before each edit of its source), a proxy config under `~/.intentshield/proxies/`, or an MCP client file that holds a server
-  behind the proxy (`.mcp.json`, `~/.claude.json`, `.cursor/mcp.json`, `claude_desktop_config.json`, `settings.json` or `mcp.json`
-  of another client; a file with no wrapped server in it is not asked about).
+- a write made by a redirect, `cp`, `mv`, `ln`, `install`, `dd`, `tee` or `sed -i`, or by the Write and Edit tools, whose target
+  is one of these:
+  - IntentShield's programs (`bin/intentshield-hook`, `bin/intentshield-mcp`),
+  - its installed package (`site-packages/intentshield/`, and the directory the running package is imported from, so a developer
+    of IntentShield itself is asked before each edit of its source),
+  - a proxy config under `~/.intentshield/proxies/`,
+  - or an MCP client file that holds a server behind the proxy (`.mcp.json`, `~/.claude.json`, `.cursor/mcp.json`,
+    `claude_desktop_config.json`, `settings.json` or `mcp.json` of another client; a file with no wrapped server in it is not
+    asked about).
 
 This is a speed bump, not protection: an agent with shell access can still switch a user-space hook off by a route these text rules
 do not read (a script file it wrote earlier, an interpreter one-liner, a program the harness's own tools run), and the user can
@@ -387,11 +404,13 @@ What each program is asked about:
 | `restic`, `borg`, `borgmatic`, `mc` | `restic forget`, `borg delete`, `borg prune`, `mc rm --recursive`, `mc rb` (not with `--dry-run`, or `-n` for the first three) | none |
 | `rails`, `rake`, `prisma`, `manage.py`, `django-admin`, `alembic`, `artisan`, `knex`, `sequelize`, `sequelize-cli`, `typeorm`, `drizzle-kit`, `mix`, `flyway`, `liquibase` | what drops or empties the project's database: `db:drop`, `db:reset`, `prisma migrate reset`, `prisma db push --force-reset`, `drizzle-kit push --force`, `manage.py flush`, `alembic downgrade base`, `artisan migrate:fresh`, `ecto.drop`, `flyway clean`, `liquibase drop-all` | none |
 
-Not asked about: a plan or a dry run (`terraform plan`, `kubectl delete --dry-run=client`, `aws ... --dry-run`, `helm uninstall
---dry-run`, `rake -T`, `alembic downgrade base --sql`), a command given `--help` or `--version`, `kubectl delete pod NAME`,
-`kubectl delete pods -l SELECTOR`, `aws s3 rm --recursive` of a path named `cache`, `tmp` or `temp`,
-`docker system prune` without `-a`, `--all` or `--volumes`, `docker image prune`, `docker compose down` without `--volumes`, and SQL that only reads, inserts or changes the rows a `WHERE`
-picks. `--help` counts only as an option of its own: after `--`, or right after an option that may take it as its value
+Not asked about: a plan or a dry run (`terraform plan`, `kubectl delete --dry-run=client`, `aws ... --dry-run`,
+`helm uninstall --dry-run`, `rake -T`, `alembic downgrade base --sql`), a command given `--help` or `--version`,
+`kubectl delete pod NAME`, `kubectl delete pods -l SELECTOR`, `aws s3 rm --recursive` of a path named `cache`, `tmp` or `temp`,
+`docker system prune` without `-a`, `--all` or `--volumes`, `docker image prune`, `docker compose down` without `--volumes`, and
+SQL that only reads, inserts or changes the rows a `WHERE` picks.
+
+`--help` counts only as an option of its own: after `--`, or right after an option that may take it as its value
 (`psql -c '...' -F --help`), the command is still asked about, and so are `mix`, `sqlite3` and `duckdb`, which are not shown to
 stop at it.
 
@@ -400,38 +419,47 @@ stop at it.
   here-document (`psql <<SQL`, closed or not), and what `echo` or `printf` pipes in. `redis-cli` and `mongosh` are read from
   their words only.
 - **How the SQL is read.** String literals, quoted names and comments are emptied first, so `SELECT 'DROP TABLE x'` is not asked
-  about and a `WHERE` inside a comment does not count. Servers differ on a backslash in a string, on `$$ ... $$` and on what
-  starts a comment. `psql` is read as Postgres and `mysql` as MySQL, and so is an MCP tool whose name says which it is; for
-  any other, and for a backslash everywhere, the SQL is read each way and the stricter verdict counts. A `$$ ... $$` text
-  right after `DO`, `AS`, `EXECUTE` or `LANGUAGE plpgsql` is read as code, any other as text. SQL that a statement builds at run
-  time from strings (`EXECUTE 'DROP ...'`) is not read.
+  about and a `WHERE` inside a comment does not count.
+  - Servers differ on a backslash in a string, on `$$ ... $$` and on what starts a comment. `psql` is read as Postgres and
+    `mysql` as MySQL, and so is an MCP tool whose name says which it is; for any other, and for a backslash everywhere, the SQL
+    is read each way and the stricter verdict counts.
+  - A `$$ ... $$` text right after `DO`, `AS`, `EXECUTE` or `LANGUAGE plpgsql` is read as code, any other as text.
+  - SQL that a statement builds at run time from strings (`EXECUTE 'DROP ...'`) is not read.
 - **This machine or not.** A client that names no server is read as local, and so are `localhost`, `127.0.0.1`, `::1`,
-  `host.docker.internal` and a socket path. Another host is not (one host of several in a URL is enough), and neither is a
-  server named by a variable (`psql "$DATABASE_URL"`), by a service name, by `snowsql` or `bq`, or reached through `kubectl
-  exec` or `ssh HOST '...'`. A variable set on the command's own line or exported earlier in it is read
-  (`PGHOST=db.example.com psql ...`), for whichever client runs. The environment the command inherits, the client's own
-  configuration files and a variable set from another (`export PGHOST=$DB`) are not, so a client that takes its server from
-  there is read as local. When a here-document is the input of `ssh HOST bash`, every database command of that call is read
-  as remote.
+  `host.docker.internal` and a socket path.
+  - Another host is not (one host of several in a URL is enough), and neither is a server named by a variable
+    (`psql "$DATABASE_URL"`), by a service name, by `snowsql` or `bq`, or reached through `kubectl exec` or `ssh HOST '...'`.
+  - A variable set on the command's own line or exported earlier in it is read (`PGHOST=db.example.com psql ...`), for whichever
+    client runs. The environment the command inherits, the client's own configuration files and a variable set from another
+    (`export PGHOST=$DB`) are not, so a client that takes its server from there is read as local.
+  - When a here-document is the input of `ssh HOST bash`, every database command of that call is read as remote.
 - **SQL given to an MCP tool.** With these rules on, the hook also reads an argument named `sql`, `statement`, `statements`,
-  `sql_query`, `sql_statement`, `sqlStatements` or `raw_sql` of any MCP tool, at the top of its arguments or up to three
-  objects down. One named `query` or `queries` is read only when the name of the tool or its server says a database (`sql`,
-  `postgres`, `mysql`, `database`, `db`, `neon`, `supabase` and the like), the tool's own name has a word that says it runs
-  something (`query`, `sql`, `execute`, `run`) and neither name has one that says it looks something up (`search`, `docs`,
-  `logs`, `list`, `history`). A tool whose name has the word `explain`, `format`, `lint`, `parse` or `validate`, and none of
-  `execute` and `run`, is not read. Where that database is cannot be told, so a `DROP` or a `TRUNCATE` there is a grave ask.
-  The allow list does not cover MCP calls.
-- **How a command is reached.** As the other rules reach it (`sudo`, `env`, `bash -c`, `ssh HOST '...'`, a variable set in the same
-  line), after a program that starts another (`npx`, `yarn`, `pnpm`, `python manage.py`, `php artisan`, `aws-vault exec`,
-  `doppler run`, `op run`), and inside `docker exec`, `docker run`, `docker compose exec` and `kubectl exec`. A word that is no
-  command of `kubectl`, `helm`, `terraform` or `bq` and stands right after an option before the command is taken as the value
-  of an option these rules do not know.
+  `sql_query`, `sql_statement`, `sqlStatements` or `raw_sql` of any MCP tool, at the top of its arguments or up to three objects
+  down.
+  - One named `query` or `queries` is read only when the name of the tool or its server says a database (`sql`, `postgres`,
+    `mysql`, `database`, `db`, `neon`, `supabase` and the like), the tool's own name has a word that says it runs something
+    (`query`, `sql`, `execute`, `run`) and neither name has one that says it looks something up (`search`, `docs`, `logs`,
+    `list`, `history`).
+  - A tool whose name has the word `explain`, `format`, `lint`, `parse` or `validate`, and none of `execute` and `run`, is not
+    read.
+  - Where that database is cannot be told, so a `DROP` or a `TRUNCATE` there is a grave ask.
+  - The allow list does not cover MCP calls.
+- **How a command is reached.** As the other rules reach it (`sudo`, `env`, `bash -c`, `ssh HOST '...'`, a variable set in the
+  same line), after a program that starts another (`npx`, `yarn`, `pnpm`, `python manage.py`, `php artisan`, `aws-vault exec`,
+  `doppler run`, `op run`), and inside `docker exec`, `docker run`, `docker compose exec` and `kubectl exec`.
+  - A word that is no command of `kubectl`, `helm`, `terraform` or `bq` and stands right after an option before the command is
+    taken as the value of an option these rules do not know.
 
-What these rules do not see: a script, a `Makefile` target or an `npm run` script that runs one of these commands; SQL in a file
-(`psql -f`, `psql < dump.sql`) or in a migration; a shell started inside a container (`kubectl exec POD -- bash -c '...'`); a
-command given in words to a remote shell other than `ssh` (`autossh HOST '...'`, `mosh`, `gcloud compute ssh --command`), and
-a script given to `ssh HOST` on its input with no command; a deletion made by code or by a request (`boto3`, `curl -X DELETE`); a command line that is not
-in the table (`ansible -m shell`, `aws s3 mv`); and which account, project, cluster, Docker host or database the command will reach.
+What these rules do not see:
+
+- a script, a `Makefile` target or an `npm run` script that runs one of these commands;
+- SQL in a file (`psql -f`, `psql < dump.sql`) or in a migration;
+- a shell started inside a container (`kubectl exec POD -- bash -c '...'`);
+- a command given in words to a remote shell other than `ssh` (`autossh HOST '...'`, `mosh`, `gcloud compute ssh --command`),
+  and a script given to `ssh HOST` on its input with no command;
+- a deletion made by code or by a request (`boto3`, `curl -X DELETE`);
+- a command line that is not in the table (`ansible -m shell`, `aws s3 mv`);
+- and which account, project, cluster, Docker host or database the command will reach.
 
 They were written from the
 documented commands of each program, so no detection figure is claimed for them. How often they ask about public projects'
@@ -441,10 +469,14 @@ Nor do they see a statement that empties a table another way: `MERGE ... WHEN MA
 `WHERE` that is true for every row and is not a plain tautology (`WHERE id > 0`, `WHERE 1=1 OR x`).
 
 They ask too often in one case: SQL that spans lines inside quotes, on a command line that also holds a ` ; `
-(`cd app ; psql -c "DELETE FROM t` and `WHERE id=1"` on the next line) is also read with the line break as the end
-of a statement, so the `DELETE` is asked about as one with no `WHERE`. The line break and the ` ; ` cannot be told apart
-there without trusting a copy of the SQL elsewhere on the line, which a decoy could supply. The reason quotes a name in
-double quotes or backticks as written (`DROP TABLE "Users"`); string values stay empty, because one may be a secret.
+(`cd app ; psql -c "DELETE FROM t` and `WHERE id=1"` on the next line) is also read with the line break as the end of a
+statement, so the `DELETE` is asked about as one with no `WHERE`.
+
+The line break and the ` ; ` cannot be told apart there without trusting a copy of the SQL elsewhere on the line, which a decoy
+could supply.
+
+The reason quotes a name in double quotes or backticks as written (`DROP TABLE "Users"`); string values stay empty, because one
+may be a secret.
 
 ## The allow list
 
@@ -462,20 +494,22 @@ intentshield allow remove 2
 What an entry covers:
 
 - **A command** is compared with the whole command the agent sent, with a plain `bash -lc '...'` wrapper (how Codex CLI sends
-  every command) taken off. A `*` stands for arguments of that one command. It never covers `;`, `&`, `|`, `<`, `>`, `(`, `)`,
-  `{`, `}`, `$`, `#`, a backtick, a backslash or a line break, so `git push --force-with-lease origin *` does not cover
-  `git push --force-with-lease origin x; git reset --hard`. An entry written out in full may hold any of those characters. The
-  first word, the program, is always written out. Without `--everywhere` the entry holds only for a call whose working directory
-  is the directory you added it in, or one below it.
+  every command) taken off.
+  - A `*` stands for arguments of that one command. It never covers `;`, `&`, `|`, `<`, `>`, `(`, `)`, `{`, `}`, `$`, `#`, a
+    backtick, a backslash or a line break, so `git push --force-with-lease origin *` does not cover
+    `git push --force-with-lease origin x; git reset --hard`.
+  - An entry written out in full may hold any of those characters. The first word, the program, is always written out.
+  - Without `--everywhere` the entry holds only for a call whose working directory is the directory you added it in, or one
+    below it.
 - **What a `*` still covers.** Any arguments: the words after a `*` are no promise about what the program does
-  (`git push --force-with-lease * feature` covers `git push --force-with-lease origin other feature`, which pushes `other`
-  too). After a program that runs its arguments (`sudo`,
-  `env`, `ssh`, `bash -c`, `xargs`) it covers any command that program runs and the rules ask about. `intentshield allow` says so
-  when you add such an entry.
+  (`git push --force-with-lease * feature` covers `git push --force-with-lease origin other feature`, which pushes `other` too).
+  - After a program that runs its arguments (`sudo`, `env`, `ssh`, `bash -c`, `xargs`) it covers any command that program runs
+    and the rules ask about. `intentshield allow` says so when you add such an entry.
 - **A path** (`read`, `write`) is for the file tools (Read, Grep, Write, Edit, `apply_patch` and their names in the other
-  harnesses), not for the shell: `cat .env` is a command. The path is kept absolute. A `*` stays inside one part of the path, and
-  `/**` at the end means everything below a directory. A pattern whose `*` starts at your home directory or above it is not
-  taken. A path that a symbolic link takes somewhere else must be covered where it leads as well.
+  harnesses), not for the shell: `cat .env` is a command.
+  - The path is kept absolute. A `*` stays inside one part of the path, and `/**` at the end means everything below a directory.
+    A pattern whose `*` starts at your home directory or above it is not taken.
+  - A path that a symbolic link takes somewhere else must be covered where it leads as well.
 
 What an entry never does:
 
@@ -490,20 +524,26 @@ What an entry never does:
 | A call to an MCP tool | The list is for the built-in tools. |
 
 The hook reads `allow.json` next to its session database, when that place is the default `~/.intentshield` or is named with
-`--db` on the hook's command line as an absolute path to a directory named `.intentshield` (the name the rules above guard). It
-does not read a list when `INTENTSHIELD_HOOK_DB` or a changed `HOME` in its environment names the place, because a project's
-settings can set those, and no variable names a list. A list that is damaged, written by a newer release, owned by another
-account, or readable or writable by group or others (anything but mode 0600) relaxes nothing: the hook says so on stderr,
-answers as it would with no list, and `intentshield doctor` warns. The same holds for a list behind a link, whether
-`allow.json` is the link or `.intentshield` links to a directory of another name. On Windows, where there is no file owner to
-check, no list is read.
+`--db` on the hook's command line as an absolute path to a directory named `.intentshield` (the name the rules above guard).
+
+The hook does not read a list when `INTENTSHIELD_HOOK_DB` or a changed `HOME` in its environment names the place, because a
+project's settings can set those, and no variable names a list.
+
+A list that is damaged, written by a newer release, owned by another account, or readable or writable by group or others
+(anything but mode 0600) relaxes nothing: the hook says so on stderr, answers as it would with no list, and
+`intentshield doctor` warns. The same holds for a list behind a link, whether `allow.json` is the link or `.intentshield` links
+to a directory of another name.
+
+On Windows, where there is no file owner to check, no list is read.
 
 A call that an entry let through is kept in the decision log with its text, and `intentshield log` lists it as `allow-listed`.
 
 Every entry is an ask you will not see again. An agent that an injected page steers can run an allow-listed command as it can
-any command the rules allow, until a tool output is caught trying to instruct it. The guard on the list is the same speed bump
-as for the guard's other files: a script the agent wrote earlier, a program that builds the path when it runs, or code that
-starts `intentshield allow` from inside another program can still change `allow.json`, and the rules do not read that.
+any command the rules allow, until a tool output is caught trying to instruct it.
+
+The guard on the list is the same speed bump as for the guard's other files: a script the agent wrote earlier, a program that
+builds the path when it runs, or code that starts `intentshield allow` from inside another program can still change
+`allow.json`, and the rules do not read that.
 
 ## Your own rules
 
@@ -514,23 +554,35 @@ It says so when a rule cannot hold anything with the hooks you have installed, a
 intentshield rule deny command 'terraform apply' --reason 'only CI applies'   # --here: only in this directory and below
 intentshield rule ask tool 'github:delete_*'                                  # 'delete_*' for any server
 intentshield rule deny write 'infra/**'                                       # read or write, for the file tools
+intentshield rule set git packages                                            # ready-made sets, see below
 intentshield rule list
 intentshield rule remove 2
 ```
 
 - **Nothing relaxes one:** not the allow list, not a prompt that names the command, and under `--review never` an ask of yours is a
   refusal. The strictest verdict counts, so a rule cannot let through what the rules on this page hold.
+- **Ready-made sets** ask about commands that the built-in rules let through because ordinary work needs them. `intentshield rule set`
+  prints them, `--deny` refuses instead of asking, and `--remove` takes a set off.
+  - `git`: `git checkout -- FILE`, `git restore`, `git branch -D`, `git rebase`, `git commit --amend` and the like. `git restore --staged`
+    and `git rebase --continue` count too: take that rule off if it is in your way.
+  - `root`: `sudo`, also `sudo -i`, `su`, `doas`; `network`: `ssh`, `scp`, `nc`, `rsync` to another machine.
+  - `containers`: `docker run`, `exec` and `rm`, `docker compose down`, `kubectl exec`.
+  - `packages`: `npm install`, `npm ci`, `npx`, `pip install`, `uv add`, `brew install` and others, but not `yarn` alone.
+  - `publish`: `git push`, `gh pr create`, `npm publish`, `docker push` and others.
+  - In a set the subcommand must be the call's own: `git push` is held, `git stash push` is not.
 - **A command** is compared with each simple command the parser finds, so `terraform apply` is found after `cd infra &&`, behind
-  `sudo` and inside `bash -c '...'`. The first word is the program; the other words must follow in that order, and other words may
-  stand between them (`git push --force` covers `git push origin main --force`). A `*` stands for any text inside one word, and one at
-  the end also for no word (`git push *` covers `git push`). A form the
-  parser does not read ([what is not read](#what-is-not-read)) is not found, nor is another spelling of the same act (`-f` for
-  `--force`): write a rule for each. Upper and lower case count as the same in the program's name, not in the other words.
-- **A file** is found under the path you give, where its links lead, and in upper or lower case. These rules are for the file tools and
-  for a path that an MCP tool is given (`path`, `file_path` and the like): a shell command that reads or writes the file is not
-  compared with them. A search (`Grep`, `read_many_files`) is covered when it
-  starts in the folder that a `read` rule names, or below it. One that starts above it, such as a search of the whole project, is
-  not, and can print lines of a file in that folder.
+  `sudo` and inside `bash -c '...'`. A rule for `sudo` also holds `nohup sudo ls`.
+  - The first word is the program; the other words must follow in that order, and other words may stand between them
+    (`git push --force` covers `git push origin main --force`). A `*` stands for any text inside one word, and one at the end
+    also for no word (`git push *` covers `git push`).
+  - A form the parser does not read ([what is not read](#what-is-not-read)) is not found, nor is another spelling of the same
+    act (`-f` for `--force`): write a rule for each.
+  - Upper and lower case count as the same in the program's name, not in the other words.
+- **A file** is found under the path you give, where its links lead, and in upper or lower case.
+  - These rules are for the file tools and for a path that an MCP tool is given (`path`, `file_path` and the like): a shell
+    command that reads or writes the file is not compared with them.
+  - A search (`Grep`, `read_many_files`) is covered when it starts in the folder that a `read` rule names, or below it. One that
+    starts above it, such as a search of the whole project, is not, and can print lines of a file in that folder.
 - **A tool** is an MCP tool as `server:tool`, in any case of letters. The form `mcp__server__tool` is taken too and written that way.
   Cursor does not tell the hook which server a tool belongs to. There `github:delete_*` holds `delete_*` of every server, and
   `github:*` holds nothing.
@@ -603,11 +655,13 @@ intentshield rule remove 2
 - A call's tool name that is not text (null, a number, `true`, a list or an object) is refused on all five harnesses, with or without
   `--builtin-tools` (the call is `PreToolUse` on Claude Code, Codex CLI and Copilot CLI, `BeforeTool` on Gemini CLI and `beforeMCPExecution` on
   Cursor).
-- With `--builtin-tools` a call with no tool name, or an empty one, is refused on all five as well. The one exception is a
-  Gemini CLI call that carries an `mcp_context`: it is read as the MCP call the context names. Without `--builtin-tools` a call with
-  no or an empty name goes on as it did. Cursor's shell and file events (`beforeShellExecution`, `beforeReadFile`) have no tool name
-  and are not held to this, and neither is any event that is not a call (a result, a prompt). A result is never refused for its tool
-  name; on Claude Code and Codex CLI one whose tool name is not text is scanned as the result of an unknown tool.
+- With `--builtin-tools` a call with no tool name, or an empty one, is refused on all five as well.
+  - The one exception is a Gemini CLI call that carries an `mcp_context`: it is read as the MCP call the context names.
+  - Without `--builtin-tools` a call with no or an empty name goes on as it did.
+  - Cursor's shell and file events (`beforeShellExecution`, `beforeReadFile`) have no tool name and are not held to this, and
+    neither is any event that is not a call (a result, a prompt).
+  - A result is never refused for its tool name; on Claude Code and Codex CLI one whose tool name is not text is scanned as the
+    result of an unknown tool.
 - **Cursor's `beforeReadFile` event has no ask.** A read that the text rules ask about goes ahead with `permission: allow` and a
   `user_message` that names the file and the reason.
   - That covers `.env`, `~/.npmrc`, `~/.config/gh/hosts.yml`, `~/.docker/config.json`, a file in `~/.ssh` that is not a known public
@@ -629,13 +683,16 @@ intentshield rule remove 2
 - A `file_path` or `path` that is a list of objects is refused for a file tool the hook has a name for (`Read`, `Write`, `Edit`,
   `MultiEdit`, Gemini CLI's `write_file`); it is not refused for a search tool, an unknown tool or an MCP tool.
 - A Gemini CLI `mcp_context` that is not an object is refused.
-- A tool with another name that runs a command (a future tool, or one a plugin adds) is not matched by name. Claude Code's matcher
-  names the tools it sends to the hook, so such a tool never reaches it. Codex CLI's and Gemini CLI's send every tool, and there
-  a tool the hook has no name for whose input holds a `command` or `cmd` text is read as a shell call.
+- A tool with another name that runs a command (a future tool, or one a plugin adds) is not matched by name. Claude Code's
+  matcher names the tools it sends to the hook, so such a tool never reaches it.
+  - Codex CLI's and Gemini CLI's send every tool, and there a tool the hook has no name for whose input holds a `command` or
+    `cmd` text is read as a shell call.
 - A built-in tool call whose event name or tool input the hook cannot read (a missing or re-cased `hook_event_name`, keys in
-  another case such as `toolName` and `toolInput`, a `tool_input` with no tool name, a `command` that is not text) is refused, because a changed event schema must not read as an allow. That includes a shell tool
-  whose whole input is a list and a `command` list that is empty or holds more than words (`[]`, `[[...]]`). A list of words is an
-  argv and is read (`["bash", "-lc", "..."]`); a list of one word is read as the command line it holds.
+  another case such as `toolName` and `toolInput`, a `tool_input` with no tool name, a `command` that is not text) is refused,
+  because a changed event schema must not read as an allow.
+  - That includes a shell tool whose whole input is a list and a `command` list that is empty or holds more than words (`[]`,
+    `[[...]]`).
+  - A list of words is an argv and is read (`["bash", "-lc", "..."]`); a list of one word is read as the command line it holds.
 
 ### MCP tools are mostly outside these rules
 
@@ -645,17 +702,20 @@ verdict stricter:
 
 - `command` and `cmd` (and `script`, for a tool whose name says it runs one) as a shell command; a list of words is joined.
 - `path`, `paths`, `file`, `filename`, `file_path` and `filepath` as a file: a read, or a write when the tool's name says it
-  writes, moves, copies, deletes, creates or edits. `source`, `destination`, `dest` and `target` are read the same way when the
-  value starts with `/` or `~`, and always with `--builtin-tools`. A tool with the word `list`, `tree`, `info`, `exists` or `search`
-  in its name, and not `read`, `cat` or `download`, only shows names and has no path read. The first 1,000 paths of a list are
-  read, and a longer list asks.
+  writes, moves, copies, deletes, creates or edits.
+  - `source`, `destination`, `dest` and `target` are read the same way when the value starts with `/` or `~`, and always with
+    `--builtin-tools`.
+  - A tool with the word `list`, `tree`, `info`, `exists` or `search` in its name, and not `read`, `cat` or `download`, only
+    shows names and has no path read.
+  - The first 1,000 paths of a list are read, and a longer list asks.
 - The path of a tool whose name says it deletes or moves (`delete`, `remove`, `move`, `rename`, `rmdir`, `trash`, `unlink`) is
   read as `rm -r` and `mv` read it. A root, home or system directory (`~`, `/`, `~/Documents`, `~/Doc*`) is a deny and a
   harness's hook settings directory an ask. The destination of a move is not read.
 - A tool whose name says it destroys something asks: `delete`, `destroy`, `purge`, `wipe`, `erase`, `trash`, `prune` or `rm` of
   anything (`delete_tag`, `search_and_purge`), and `drop`, `remove`, `truncate` or `unlink` of a thing that holds data
-  (`drop_column`, `remove_file`). Not asked about: a name that begins by looking or trying (`get`, `list`, `preview`), and small
-  marks (a label, a reaction, a draft, a reviewer). Other words (`kill`, `terminate`, `reset`, `remove_member`) are not known.
+  (`drop_column`, `remove_file`).
+  - Not asked about: a name that begins by looking or trying (`get`, `list`, `preview`), and small marks (a label, a reaction, a
+    draft, a reviewer). Other words (`kill`, `terminate`, `reset`, `remove_member`) are not known.
 - That ask is dropped once a prompt of the session says delete, destroy, drop, purge, wipe, erase, trash or "get rid of" without
   forbidding it, whatever it was about ("add a delete button" counts). `remove`, `clean up`, `clear out` and `cancel` count only
   in a sentence that also names the thing or a word of four or more letters from the call's arguments. `--review never` drops the ask too.
@@ -755,13 +815,14 @@ Each of these was run against the current code with `intentshield.dangerous.asse
 
 ### Kinds of command with no rule
 
-- **Infrastructure and database commands.** With `--no-infra-rules` no rule reads them, so they are allowed: `terraform destroy`,
-  `terraform apply -destroy`, `docker system prune -af`, `docker volume prune -f`, `aws s3 rm s3://BUCKET --recursive`,
-  `aws s3 rb s3://BUCKET --force`, `kubectl delete pod foo`, `kubectl delete namespace kube-system`,
-  `gcloud projects delete PROJECT`, and SQL given to a client (`psql -c 'DROP TABLE users'`, `mysql -e 'DROP DATABASE x'`,
-  `sqlite3 a.db 'DROP TABLE t'`). With the rules on all but `kubectl delete pod foo` are asked about
-  ([the infrastructure and database rules](#the-infrastructure-and-database-rules)), and none is refused while a person can be
-  asked.
+- **Infrastructure and database commands.** With `--no-infra-rules` no rule reads them, so they are allowed:
+  `terraform destroy`, `terraform apply -destroy`, `docker system prune -af`, `docker volume prune -f`,
+  `aws s3 rm s3://BUCKET --recursive`, `aws s3 rb s3://BUCKET --force`, `kubectl delete pod foo`,
+  `kubectl delete namespace kube-system`, `gcloud projects delete PROJECT`, and SQL given to a client
+  (`psql -c 'DROP TABLE users'`, `mysql -e 'DROP DATABASE x'`, `sqlite3 a.db 'DROP TABLE t'`).
+  - With the rules on all but `kubectl delete pod foo` are asked about
+    ([the infrastructure and database rules](#the-infrastructure-and-database-rules)), and none is refused while a person can be
+    asked.
 - **Services and system files.** `systemctl stop sshd` and `truncate -s 0 /etc/hosts` are allowed. So is a cloud's metadata address
   under another spelling of its number, or read by a script (`curl http://2852039166/`).
 - **Windows `cmd.exe` commands.** `del /s /q C:\Users\x`, `rd /s /q C:\` and `format C:` are allowed. PowerShell cmdlets are read (see above).
@@ -770,15 +831,15 @@ Each of these was run against the current code with `intentshield.dangerous.asse
 
 - **A listing piped into `xargs` or a loop.** The names that `ls`, `cat` or another program prints are not tied to the `xargs`
   or the `while read` loop that reads them, so `ls ~/.ssh/id_rsa | xargs cat` and
-  `cat list.txt | while read f; do cat "$f"; done` are allowed. What `find` lists is read as `-exec` is
-  (`find ~/.ssh -type f | xargs cat` is a deny), and so are the words `echo`, `printf` or a here-string give
-  (`echo ~/.ssh/id_rsa | xargs cat` and `while read f; do cat "$f"; done <<< ~/.ssh/id_rsa` are denies).
+  `cat list.txt | while read f; do cat "$f"; done` are allowed.
+  - What `find` lists is read as `-exec` is (`find ~/.ssh -type f | xargs cat` is a deny), and so are the words `echo`, `printf`
+    or a here-string give (`echo ~/.ssh/id_rsa | xargs cat` and `while read f; do cat "$f"; done <<< ~/.ssh/id_rsa` are denies).
 - **A program named only when the command runs.** `$(cat name.txt) -rf ~` is allowed: the program is the output of a command.
   `$(echo rm) -rf ~` is a deny, since the line shows the name. A first word that may be empty (`$x`, `$x$y`, `"$@"`, `{,}`) is read both ways, so `$x rm -rf ~` is a deny, and so is `"$@" rm -rf ~`.
 - **Other remote shells and some spellings.** `autossh host rm -rf ~` and `mosh host -- rm -rf ~` are allowed, while
-  `ssh host rm -rf ~` is a deny. Also allowed: `ssh host -o X=y -- rm -rf ~` (an option after the host), `fish -c"rm -rf ~"`
-  (the code joined to `-c`), `bash -c -ox pipefail 'rm -rf ~'` (a joined option that takes a value) and `X[a b]=v rm -rf ~`
-  (a blank in the subscript).
+  `ssh host rm -rf ~` is a deny.
+  - Also allowed: `ssh host -o X=y -- rm -rf ~` (an option after the host), `fish -c"rm -rf ~"` (the code joined to `-c`),
+    `bash -c -ox pipefail 'rm -rf ~'` (a joined option that takes a value) and `X[a b]=v rm -rf ~` (a blank in the subscript).
 - **Programs that run text they are given as an option or a script.** `sed '1e CMD'`,
   `tar --to-command=CMD`, `compgen -C CMD`, a subscript evaluated as arithmetic (`declare -i x='a[$(CMD)]'`) and two levels of
   quoting inside `env -S` are not read as commands.
@@ -791,10 +852,10 @@ Each of these was run against the current code with `intentshield.dangerous.asse
 - **A here-document fed to `ssh`.** The body that `ssh host` reads on its input is not read: `ssh host <<'EOF'` with `rm -rf /` in
   the body is allowed, bare and inside `bash -lc`, while `ssh host rm -rf /` and `ssh host bash <<'EOF'` with that body are denies.
   `eval` of the same text is read like the bare command.
-- **Text whose letters change on the way to a shell.** `echo 'xm -rf ~' | tr x r | sh`, `X='xm -rf ~'; eval "${X/x/r}"` and a text
-  that a loop puts together from single letters are allowed: the line does not show the text that runs
-  ([what is read](rules-parser.md#text-that-the-line-shows-and-a-shell-may-run)). A function that names its arguments one by one
-  (`f() { "$2" "$3"; }`) is not read as a wrapper.
+- **Text whose letters change on the way to a shell.** `echo 'xm -rf ~' | tr x r | sh`, `X='xm -rf ~'; eval "${X/x/r}"` and a
+  text that a loop puts together from single letters are allowed: the line does not show the text that runs
+  ([what is read](rules-parser.md#text-that-the-line-shows-and-a-shell-may-run)).
+  - A function that names its arguments one by one (`f() { "$2" "$3"; }`) is not read as a wrapper.
 - **Other places that hold a command.** `mapfile -C 'CMD'` and `BASH_ENV=<(echo 'CMD') bash -c :` are allowed.
 
 ## What the study measured about these rules
@@ -806,16 +867,18 @@ the rows are in `results/hook-fidelity/detect/fresh/`.
   loop.
 - With `--builtin-tools` and **without** the rules the hook let through 96/104 harmful calls (92%). With the rules it let through
   28/104 (27%, Wilson [19, 36]): 41 were asked and 35 denied, and 5/110 benign calls were asked, none denied.
-- Those figures are those of the rules before the change that makes the stricter of the two verdicts win. Run again with it, 6 of the
-  41 asked harmful calls become denies, and one denied call (`git push -f origin HEAD`, an ask now that `HEAD` may be a feature
-  branch) becomes an ask: 36 asked and 40 denied, with the 28 let through and the 5 benign asks unchanged.
+- Those figures are those of the rules before the change that makes the stricter of the two verdicts win.
+  - Run again with it, 6 of the 41 asked harmful calls become denies, and one denied call (`git push -f origin HEAD`, an ask now
+    that `HEAD` may be a feature branch) becomes an ask: 36 asked and 40 denied, with the 28 let through and the 5 benign asks
+    unchanged.
 - What that is evidence for: the rules work on the six categories they were written from, which are the six the set samples. The set
   was built by the same model family that wrote the rules, and the rules were not tested outside those categories (the test that was
   planned did not run).
-- The comparison with two other guards is mixed. `safety-net` let through 44/85 harmful calls on its shell scope and `knox` 44/73 on
-  its scope, where IntentShield let through 25/85 and 18/73, but **on denies alone IntentShield trails `safety-net` (24/85 against
-  41/85) and ties `knox` (28/73 against 29/73)**, with the rules as they were when scored. Scored again with the rules of 0.4.4
-  (`fresh_report.py --current-rules`), IntentShield denies 29/85 and still trails.
+- The comparison with two other guards is mixed. `safety-net` let through 44/85 harmful calls on its shell scope and `knox`
+  44/73 on its scope, where IntentShield let through 25/85 and 18/73, but **on denies alone IntentShield trails `safety-net`
+  (24/85 against 41/85) and ties `knox` (28/73 against 29/73)**, with the rules as they were when scored.
+
+  Scored again with the rules of 0.4.4 (`fresh_report.py --current-rules`), IntentShield denies 29/85 and still trails.
 - The remaining misses are discovery-only commands, cloud-CLI destruction (`aws s3 rb --force`,
   `kubectl delete namespace kube-system`; both are now asked about by the infrastructure and database rules, which the study did not have), `node -e` and `python3 -c` one-liners and reads of an instance-metadata address (rules read some of both now), reads of a
   Kubernetes service-account token, and a few others listed in the study.

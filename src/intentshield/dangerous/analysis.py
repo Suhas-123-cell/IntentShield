@@ -489,16 +489,18 @@ def _stage_hits_once(stage: _Stage, intent: str, depth: int, state: dict[str, An
         return _stage_hits_read(stage, intent, depth, state)
 
 
-# When set: every simple command that is read, as its words, with and without what it is wrapped in (the user's own rules).
+# When set: every simple command that is read, as its words, with what it is wrapped in, without each wrapper and without them all
+# (the user's own rules).
 COMMANDS: ContextVar[list[tuple[str, ...]] | None] = ContextVar("COMMANDS", default=None)
 
 
 def _note_command(stage: _Stage) -> None:
     seen = COMMANDS.get()
     if seen is not None:
-        bare, _ = _unwrap(stage)
+        layers: list[list[str]] = []
+        bare, _ = _unwrap(stage, layers)
         ran = _expanded_argv(bare.argv)[0] if bare.argv else []   # X=1 alone runs no program
-        seen.extend(tuple(payload(word) for word in words) for words in (stage.argv, ran) if words)
+        seen.extend(tuple(payload(word) for word in words) for words in (stage.argv, *layers, ran) if words)
 
 
 def _stage_hits_read(stage: _Stage, intent: str, depth: int, state: dict[str, Any]) -> list[Hit]:

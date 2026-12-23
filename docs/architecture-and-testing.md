@@ -155,6 +155,7 @@ Notes on the table above:
 | | `harness/decisions.py` | The decision log (`decisions.db`): one row for every call a hook checked, what `--log-only` answers, and the `intentshield log` command. |
 | | `harness/allowlist.py` | The user's allow list (`allow.json`): the entries, the matcher, where a hook may read the list, and the `intentshield allow` command. |
 | | `harness/ownrules.py` | The user's own rules (`rules.json`): calls that are asked about or refused because the user said so, where a hook reads them, and the `intentshield rule` command. |
+| | `harness/rulesets.py` | The ready-made sets of such rules that `intentshield rule set NAME` adds. |
 | | `harness/verdict.py` | The verdict, the kinds of built-in tools, how each harness answers an ask, and how a tool name is read. |
 | | `harness/sensitive.py` | The names the rules look for: persistence paths, argument names for a command, a path or text, shell-script and JSON recognition. |
 | | `harness/mcpcall.py` | Whether an MCP tool's name says it destroys something no prompt asked for, and where injection wording in a call's arguments stands. |

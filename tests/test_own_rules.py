@@ -2,9 +2,11 @@
 read, and the ids of the built-in rules that ``intentshield check`` prints."""
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from contextlib import closing
@@ -17,7 +19,7 @@ from timelimits import within
 
 from intentshield import dangerous, winpaths
 from intentshield.__main__ import _main
-from intentshield.harness import HarnessGuard, allowlist, handle, ownrules
+from intentshield.harness import HarnessGuard, allowlist, handle, ownrules, rulesets
 from intentshield.harness.builtin import _builtin_call
 from intentshield.harness.decisions import DecisionLog
 from intentshield.harness.ownrules import OwnRules, Rule
@@ -408,6 +410,134 @@ def test_cursor_s_workspace_roots_name_the_repository(repository, home, event):
         assert ("of this repository" in done.stdout) is held, done.stdout
 
 
+# name: (commands that the set holds, commands beside them that it does not)
+SET_CASES = {
+    "git": (["git checkout -- app.py", "git checkout HEAD -- app.py", "git checkout .", "git restore app.py",
+             "git -C sub restore .", "git --no-pager branch -D old", "git branch -df old", "git rebase -i main",
+             "git commit --amend --no-edit", "git push origin --delete old", "git push origin :old", "cd sub && git tag -d v1",
+             "git tag --delete v1"],
+            ["git checkout main", "git checkout -b new", "git branch -d old", "git commit -m 'git rebase'",
+             "git push origin main", "git status", "git tag v1", "git log --grep rebase", "git show restore"]),
+    "root": (["sudo -i", "sudo ls", "su - postgres", "doas ls", "ls && sudo -u www ls", "nohup sudo ls", "timeout 5 sudo ls",
+              "time sudo ls", "env X=1 sudo ls", "X=1 sudo ls", "echo a | xargs sudo ls", "bash -c 'nice sudo ls'"],
+             ["ls", "echo sudo", "man sudo", "nohup ls"]),
+    "network": (["ssh box.example uptime", "scp a.txt box.example:", "rsync -a dist/ box.example:/srv/app", "nc -l 8000",
+                 "nohup ssh box.example uptime"],
+                ["rsync -a a/ b/", "curl https://example.com", "ssh-keygen -F example.com", "git fetch"]),
+    "containers": (["docker run --rm alpine ls", "docker --context x exec -it web sh", "docker system prune -f",
+                    "docker compose -f dev.yml down", "docker-compose down", "docker rmi web", "kubectl -n shop exec web -- ls"],
+                   ["docker ps", "docker build .", "docker compose up -d", "docker logs web", "docker logs exec",
+                    "kubectl get pods", "docker compose logs run"]),
+    "packages": (["npm install left-pad", "npm --prefix web i", "npm ci", "npx cowsay hi", "nohup npx cowsay hi",
+                  "pip install requests", "pip3.12 install requests", "python3 -m pip install requests", "uv add httpx",
+                  "uv tool install ruff", "cargo +nightly install ruff", "yarn workspace web add x", "go get example.com/x",
+                  "brew install jq", "sudo apt-get install -y jq"],
+                 ["npm test", "npm run install", "npm run build", "pip list", "uv run pytest", "go build ./...", "brew list",
+                  "cargo build"]),
+    "publish": (["git push", "git -C sub push origin main", "git $OPTIONS push", "gh pr create --fill", "gh pr new",
+                 "npm publish", "docker push me/app", "twine upload dist/*", "poetry publish"],
+                ["git commit -m x", "git pull", "git stash push", "npm run publish", "gh pr view 3", "npm pack",
+                 "docker build ."]),
+}
+
+
+def test_every_set_has_cases_and_rules_that_the_file_takes():
+    assert set(SET_CASES) == set(rulesets.SETS)
+    for name in rulesets.SETS:
+        assert not [r for r in rulesets.rules(name, "ask") if ownrules.problem(r) or ownrules.problem(r, repository=True)]
+
+
+@pytest.mark.parametrize("name", SET_CASES)
+def test_a_ready_made_set_holds_what_it_says_and_leaves_the_commands_beside_it(guard, name):
+    held, free = SET_CASES[name]
+    judge, by_a_set = guard(*rulesets.rules(name, "ask")), 0
+    for command in held:
+        verdict = judge.shell("s", "builtin:Bash", command)
+        assert verdict.decision == "ask", command
+        by_a_set += verdict.rule.startswith("own.command:")   # a built-in rule may hold it as well, and is named then
+    assert by_a_set >= len(held) / 2
+    for command in free:
+        assert not judge.shell("s", "builtin:Bash", command).rule.startswith("own."), command
+
+
+def test_the_command_adds_a_set_changes_it_and_takes_it_off(home, capsys):
+    assert command(capsys, "deny", "command", "make deploy")[0] == 0
+    code, said = command(capsys, "set")
+    assert code == 0 and all(f"\n{name}: " in said for name in rulesets.SETS)
+    file = home / ".intentshield" / "rules.json"
+
+    def saved() -> list[dict[str, str]]:
+        return json.loads(file.read_text(encoding="utf-8"))["rules"]
+
+    git, root = (len(rulesets.SETS[name][1]) for name in ("git", "root"))
+    code, said = command(capsys, "set", "git", "root")
+    assert code == 0 and f"Added {git + root} rules: the hook asks about local changes" in said
+    assert len(saved()) == 1 + git + root
+    assert {"decision": "ask", "kind": "command", "pattern": "sudo *", "set": "root"} in saved()
+    assert command(capsys, "set", "git", "--deny")[0] == 0
+    assert len(saved()) == 1 + git + root and {r["decision"] for r in saved() if r.get("set") == "git"} == {"deny"}
+    code, said = command(capsys, "set", "git")   # the short form must not turn refusals into asks
+    assert code == 1 and "the set git is there and refuses" in said and {r["decision"] for r in saved()[-git:]} == {"deny"}
+    assert f"Removed {git} rules of git" in command(capsys, "set", "git", "--remove")[1]
+    assert command(capsys, "set", "root", "--remove")[0] == 0
+    assert saved() == [{"decision": "deny", "kind": "command", "pattern": "make deploy"}]
+    assert command(capsys, "ask", "command", "make docs", "--reason", "rule set git")[0] == 0
+    assert "Removed 0 rules" in command(capsys, "set", "git", "--remove")[1] and len(saved()) == 2
+    code, said = command(capsys, "set", "gti")
+    assert code == 1 and "no set gti; the sets are git, root" in said
+
+
+def test_the_messages_after_a_set_name_its_file_and_all_that_it_cannot_hold(home, capsys, monkeypatch):
+    monkeypatch.chdir(home)
+    (home / ".git").mkdir()
+    assert "nothing reads your rules" in command(capsys, "set", "git")[1]
+    where = home / "other" / "rules.json"
+    assert f"rule remove N --file {shlex.quote(str(where))}`" in command(capsys, "set", "root", "--file", str(where))[1]
+    monkeypatch.setattr(ownrules, "_installed", lambda: [("claude", ["hook"])])
+    more = len(rulesets.SETS["git"][1]) - 1
+    assert f"'git checkout -- *' and {more} more for commands or files cannot hold" in command(capsys, "set", "git")[1]
+
+
+def test_a_set_of_a_repository_is_committed_with_it_and_taken_off_there(home, tmp_path, capsys, monkeypatch):
+    (top := tmp_path / "work").mkdir()
+    (top / ".git").mkdir()
+    monkeypatch.chdir(top)
+    code, said = command(capsys, "set", "publish", "--repository")
+    assert code == 0 and "Commit .intentshield/rules.json" in said and "`intentshield rule remove N --repository` takes" in said
+    rules, why = ownrules.load(top / ".intentshield" / "rules.json", repository=True)
+    assert not why and {r.set for r in rules} == {"publish"} and all(r.number for r in rules)
+
+
+@pytest.mark.parametrize("row", [{"kind": "tool", "pattern": "a:b", "set": "git"},
+                                 {"kind": "command", "pattern": "ls", "set": "a b"},
+                                 {"kind": "command", "pattern": "ls", "set": 1}])
+def test_a_rule_that_names_no_set_makes_the_file_unreadable(home, row):
+    file = home / ".intentshield" / "rules.json"
+    file.parent.mkdir(exist_ok=True)
+    file.write_text(json.dumps({"version": 1, "rules": [{"decision": "ask", **row}]}), encoding="utf-8")
+    file.chmod(0o600)
+    assert ownrules.load(file) == ([], ownrules.load(file)[1]) and "rule 1 is not" in ownrules.load(file)[1]
+
+
+def test_the_agent_is_asked_before_every_form_of_the_command_that_changes_a_rule(guard):
+    parser = argparse.ArgumentParser()
+    ownrules.add_subcommand(parser.add_subparsers())
+    of = parser._subparsers._group_actions[0].choices["rule"]._subparsers._group_actions[0].choices   # type: ignore[union-attr]
+    assert set(of) == {"list", "ask", "deny", "remove", "set"}
+    judge = guard()
+    for action in of:
+        verdict = judge.shell("s", "builtin:Bash", f"intentshield rule {action} git --remove")
+        assert (verdict.decision == "allow") is (action == "list"), action
+
+
+def test_a_set_that_does_not_fit_changes_nothing(home, capsys):
+    file = home / ".intentshield" / "rules.json"
+    ownrules._save(file, [rule("ask", "command", f"make x{k}") for k in range(ownrules.MAX_RULES - 2)])
+    before = file.read_bytes()
+    code, said = command(capsys, "set", "root")
+    assert code == 1 and "more than 500 rules" in said and file.read_bytes() == before
+
+
 def _mcp_call(harness: str, server: str, tool: str, cwd: str) -> dict[str, Any]:
     """The event before an MCP call, as each harness writes it."""
     if harness == "cursor":
@@ -500,8 +630,8 @@ def _install(home: Path, harness: str, *options: str) -> None:
     ("tool", "mcp__github", "is written github:* here", "github:*"),
     ("tool", "Bash", "harness's own tool of that name. For that one add a rule like `intentshield rule deny command", "Bash"),
     ("tool", "github.delete_x", "write SERVER:TOOL", "github.delete_x"),
-    ("tool", "delete_*", "no hook is installed yet, so nothing reads this rule: `intentshield install claude`", None),
-    ("command", "make x", "nothing reads this rule: `intentshield install claude --builtin-tools`", None),
+    ("tool", "delete_*", "no hook is installed yet, so nothing reads your rules: `intentshield install claude`", None),
+    ("command", "make x", "nothing reads your rules: `intentshield install claude --builtin-tools`", None),
 ])
 def test_adding_a_rule_says_what_it_will_not_do(home, capsys, kind, pattern, said, stored):
     code, shown = command(capsys, "deny", kind, pattern)

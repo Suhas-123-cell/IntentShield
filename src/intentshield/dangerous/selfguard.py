@@ -105,7 +105,7 @@ _SQL_STDIN = re.compile(
     r"(?:^|[;&|(\n]\s{0,5})sqlite3?\b[^\n;&|]{0,1200}(?<!<)<(?!<)[^\n;&|]{0,1200}" + _DB + r"|"
     r"(?<!\|)\|\s{0,5}sqlite3?\b[^\n;&|]{0,1200}" + _DB + r"['\"]?\s{0,5}(?:$|[;&|)\n<>])", re.I)
 _ALLOW_ACTIONS = frozenset({"command", "read", "write", "remove"})   # of ``intentshield allow``: the ones that change the list
-_RULE_ACTIONS = frozenset({"ask", "deny", "remove"})   # of ``intentshield rule``
+_RULE_ACTIONS = frozenset({"ask", "deny", "remove", "set"})   # of ``intentshield rule``
 _ALLOW_FILE, _RULES_FILE = "allow.json", "rules.json"
 _LOG_FILE = "decisions.db"
 _WHY_LOG_TEXT = ("this names IntentShield's decision log, which holds the commands the guard held in earlier sessions and other "
