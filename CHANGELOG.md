@@ -28,6 +28,9 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
 - What a function, `set --`, `bash -c '...' _ ARGS` or an array hands to a command is read there, and so is a variable made of other
   variables: `clean() { rm -rf "$1"; }; clean ~`, `a=(--force); git push "${a[@]}"` and `x='rm -rf'; y=$x; $y ~` were allowed
   ([rules](docs/rules.md#commands-variables-and-groups)). `a[0]=x`, `${x%/}` and `${x:-other}` are followed too.
+- The notice that a background command or a subagent has ended, which Claude Code and Copilot CLI hand to the hooks as if it were your
+  prompt, no longer counts as your words. An agent wrote part of that text, and a target it named was then asked about where it had
+  been refused, or allowed where it had been asked about ([what is trusted](docs/layers.md#security-boundary)).
 - `git rm` of a harness's hook settings, or of IntentShield's rules in a repository, is asked about.
 - The GitHub Action no longer runs Python modules that lie in the checked repository, and installs only the locked dependencies, by
   their hashes.

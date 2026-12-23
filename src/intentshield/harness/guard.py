@@ -64,7 +64,7 @@ from .sensitive import (
     sql_dialect,
 )
 from .store import SEEN_LOCAL, SOFT_JUDGE, SOFT_UNREAD, SessionStore
-from .text import _given, _scrub_credentials, _show, _window
+from .text import _given, _scrub_credentials, _show, _window, without_notices
 from .verdict import Verdict, _server_of, is_mutation
 
 if TYPE_CHECKING:
@@ -237,8 +237,12 @@ class HarnessGuard(SessionStore):
         self.db.close()
 
     def prompt(self, session: str, text: str) -> str:
-        """Every user prompt in the session is trusted intent; nothing else is. Returns a
-        note naming the MCP tools that match the prompt, or an empty string."""
+        """Every user prompt in the session is trusted intent; nothing else is, so a notice that the harness sends as a prompt
+        does not count. Returns a note naming the MCP tools that match the prompt, or an empty string."""
+        typed = without_notices(text)
+        if typed != text and not typed.strip():
+            return ""
+        text = typed
         with self._tx():
             intent, taint = self._load(session)
             self._save(session, _window(f"{intent}\n{_scrub_credentials(text)}".strip()), taint)

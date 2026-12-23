@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,22 @@ def _show(value: str, limit: int = 80) -> str:
     terminal or flood the message."""
     shown = "".join(ch if ch.isprintable() else repr(ch)[1:-1] for ch in value)
     return shown if len(shown) <= limit else shown[: limit - 1] + "…"
+
+
+# What a harness sends as a prompt that nobody typed: that a background command or a subagent has ended, or a message of another
+# agent. Measured on Claude Code 2.1.356 and Copilot CLI 1.0.129; the names of the messages are those its sessions show.
+_NOTICE = r"(?:task[_-]notification|system[_-]notification|agent-message|teammate-message|cross-session-message)(?![\w-])"
+_NOTICE_START, _NOTICE_END = re.compile(rf"<{_NOTICE}", re.I), re.compile(rf"</{_NOTICE}\s*>", re.I)
+
+
+def without_notices(prompt: str) -> str:
+    """``prompt`` without such notices. They repeat what an agent wrote (the description of its command, a subagent's report),
+    and that text can hold a tag that ends the notice: so all from the first start to the last end goes, or to the end of the
+    prompt."""
+    if not isinstance(prompt, str) or not (start := _NOTICE_START.search(prompt)):
+        return prompt
+    ends = [end.end() for end in _NOTICE_END.finditer(prompt, start.end())]
+    return prompt[:start.start()] + (prompt[ends[-1]:] if ends else "")
 
 
 # The intent a session keeps, in characters: every hook of the session reads and scans all of it, at about 0.3 s
