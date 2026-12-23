@@ -138,7 +138,8 @@ the client launches, so it needs no harness support.
 - Flags injected results and error results.
 - Refuses tools the config prohibits or does not allow.
 - With a judge, withholds a description until it is judged.
-- Servers reached over HTTP (`"url"`) are not launched by the client, so `wrap` leaves them alone.
+- Servers reached over HTTP (`"url"`) are wrapped only with `wrap --http`, and not when the client logs in to them (OAuth) or they
+  speak SSE.
 
 ### Gateway
 

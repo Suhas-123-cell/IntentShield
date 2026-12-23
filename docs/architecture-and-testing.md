@@ -160,7 +160,7 @@ Notes on the table above:
 | | `harness/env.py` | The API keys `install --judge` stored, read into the environment. |
 | Verdict translation | `translation.py` | Turns the guard's allow, ask or deny into the reply the harness build, in its version and mode, is measured to honour; reads the harness version and the process ancestry that decides the mode. |
 | Hook wrapper | `wrap_hook.py` | `intentshield wrap-hook`: runs any third-party hook under the fail-closed launcher, a deadline and the translation. |
-| Installer | `install/settings.py`, `install/wrapping.py`, `install/cli.py` | `install` and `uninstall` (`settings.py`), `wrap` and `unwrap` (`wrapping.py`) and the four subcommands (`cli.py`): write and remove the hook entries and the proxy entries, with backups of the files they edit. `__init__.py` re-exports the names the other modules and the tests use. |
+| Installer | `install/settings.py`, `install/wrapping.py`, `install/remote.py`, `install/cli.py` | `install` and `uninstall` (`settings.py`), `wrap` and `unwrap` (`wrapping.py`; `remote.py` for HTTP servers) and the subcommands (`cli.py`): write and remove hook and proxy entries, with backups of the files they edit. `__init__.py` re-exports the names that others use. |
 | | `install/hooks.py` | The hook entries and the command each harness runs, including the `--builtin-tools` matchers. |
 | | `install/judgekey.py` | The judge's API key and endpoint, kept in `~/.intentshield/.env`. |
 | | `install/textedit.py` | JSON with comments and TOML edited as text, so a file keeps its comments, order and spacing. |
@@ -504,6 +504,7 @@ For focused investigation, use the relevant file rather than repeating everythin
 |---|---|
 | `test_harness_translation.py`, `test_harness_translation_mode_detection.py` | the guard's ask, deny and failure become the reply each harness build and mode honours; mode detection, version record, bounded process lookup, version parsing |
 | `test_translation_ancestry.py` | the process-ancestry readers (`/proc` on Linux, `libproc` on macOS, `ps`) and the unknown-mode fallback |
+| `test_wrap_http.py` | `wrap --http`: the entry and the proxy settings of an HTTP server, the way back with `unwrap`, what is left alone and why, and how `scan` and `doctor` see such a server |
 | `test_wrap_hook.py` | any third-party hook command under the fail-closed launcher, the deadline and the translation |
 
 **Installer, `scan` and `doctor`**

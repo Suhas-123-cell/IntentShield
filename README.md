@@ -96,8 +96,8 @@ intentshield scan .mcp.json          # a project .mcp.json is started only when 
 
 `wrap` rewrites each stdio server to start through `intentshield-mcp --transparent`, which hides poisoned or changed tool
 descriptions and flags injected results. A tool that changed since an earlier session stays blocked until
-`intentshield scan --accept` takes it. HTTP servers (`"url"`) are skipped, with a message: `scan` still connects to them, and the
-[gateway][gateway-proxy] can guard one. `doctor` prints the exact `wrap` command for each config file it finds.
+`intentshield scan --accept` takes it. HTTP servers (`"url"`) need `wrap --http`; a login through the client
+(OAuth) does not reach the proxy ([gateway][gateway-proxy]). `doctor` prints the exact `wrap` command for each config file it finds.
 
 `scan` and `doctor --connect` do not start servers named by a config in the current directory unless you name the file
 (`intentshield scan .mcp.json`) or pass `--connect-project`. `install` and `wrap` write absolute paths of this machine, so do
@@ -111,7 +111,7 @@ not commit a wrapped project file or a `--scope project` hook file. Formats, the
 | Injected instructions in a tool call's arguments (denied; in text a call writes but does not send, an ask, or allowed if quoted) | Plain-language injections with no instruction marker (the optional judge reads these) |
 | A value from a tool result that you never gave: an address, URL, path or credential (ask; deny if that result carried injected instructions) | Most non-English injections: the rules read two phrases in 11 languages |
 | A tool result with injected instructions is only **warned about** by default and still reaches the model (`--outputs block` replaces it) | Passwords with no known token format, unless the hook saw them read from a secret file |
-| Through the proxy: descriptions that match its regex rules, or that change after it first served them (a "rug pull"), also across restarts | A poisoned description worded unlike its rules; HTTP MCP servers under `wrap` |
+| Through the proxy: descriptions that match its regex rules, or that change after it first served them (a "rug pull"), also across restarts | A poisoned description worded unlike its rules; HTTP MCP servers with a client login |
 | Parameters asking for the model's name or system prompt: the proxy removes those it recognises; the hook sends them empty | The same request under a name or description it does not recognise |
 | An MCP tool named as deleting or dropping something, when no prompt of yours used such a word (ask) | Other unrequested MCP calls made with values the model chose, such as sending mail |
 | Dangerous `path` and `command` arguments of MCP tools (ask or deny) | Arguments nested in others or under other names, such as `uri` or `args` alone |

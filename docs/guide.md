@@ -102,8 +102,10 @@ them. By hand, the entry looks like this:
   "args": ["--transparent", "--config", "/absolute/path/to/transparent-filesystem.json"]}}}
 ```
 
-Servers reached over HTTP (`"url"`) are not launched by the client, so `wrap` leaves them alone;
-guard those with the [gateway](gateway.md#real-mcp-proxy).
+Servers reached over HTTP (`"url"`) are left alone unless you add `--http`. The client then starts the proxy, which connects to the
+server with the headers of the entry; their values move to its `env`, as `INTENTSHIELD_HEADER_1` and
+so on. The address, with any key in its path, goes into the proxy's settings, a file that only you can read. This does not work for a server that you log in to through the
+client (OAuth), nor for SSE: guard those with the [gateway](gateway.md#real-mcp-proxy).
 
 **Check the install.** Right after `install`, `intentshield doctor` says that no hook has run yet, which is expected. It prints a `warn`
 line for the first hour after the install and exits 0. Start the

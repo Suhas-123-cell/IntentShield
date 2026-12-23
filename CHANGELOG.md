@@ -27,7 +27,8 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
   ([rules](docs/rules.md#commands-variables-and-groups)).
 - What a function, `set --`, `bash -c '...' _ ARGS` or an array hands to a command is read there, and so is a variable made of other
   variables: `clean() { rm -rf "$1"; }; clean ~`, `a=(--force); git push "${a[@]}"` and `x='rm -rf'; y=$x; $y ~` were allowed
-  ([rules](docs/rules.md#commands-variables-and-groups)).
+  ([rules](docs/rules.md#commands-variables-and-groups)). `a[0]=x`, `${x%/}` and `${x:-other}` are followed too.
+- `git rm` of a harness's hook settings, or of IntentShield's rules in a repository, is asked about.
 - The GitHub Action no longer runs Python modules that lie in the checked repository, and installs only the locked dependencies, by
   their hashes.
 - `gsutil cat`, `rclone cat` and `aws s3 cp ... -` piped into a shell or an interpreter count as downloaded code. The `aws` form was
@@ -42,6 +43,8 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
   A rule that cannot hold anything with the installed hooks is said when it is added and by `doctor`.
 - **Rules for a repository:** `intentshield rule ... --repository` writes them to `.intentshield/rules.json`, to be committed for
   everyone who works there. Such a file can refuse a call, never allow one.
+- `intentshield wrap --http` puts the proxy in front of MCP servers that the client reaches by url, when their headers are in the
+  file ([guide](docs/guide.md#guard-an-agent-harness-claude-code-codex-cli-cursor-gemini-cli)).
 - A [pre-commit](https://pre-commit.com) hook (`intentshield-scan`) and a GitHub Action that check a repository's MCP configs without
   starting a server, and `intentshield scan --fail-on warning` ([guide](docs/guide.md#scan-the-servers-you-use)).
 - `intentshield check` and `intentshield log` name the group of rules that decided (`rule` in `--json`; [ids](docs/rules.md#rule-ids)),
@@ -69,6 +72,7 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
   `gsutil ls`, `gsutil cat` and `rclone ls` whose output is only shown. An undetected injection can now steer such a read without an
   ask.
 - The proxy no longer redacts a sentence that starts with `Basic`, `Bearer` or `Token` in a variable that is no `Authorization` header.
+- `intentshield` alone prints its help. It started the dashboard of the gateway, which is `intentshield serve`.
 - Published how often the infrastructure rules ask: 73 of 1,873 command lines from 24 public projects (`docs/benchmarks.md`).
 - For contributors: `scan.py`, `dangerous/parsing.py` and `dangerous/infra.py` are split into smaller modules with no change of
   behaviour, `scripts/mutation_check.py` breaks the security code on purpose and checks that a test notices (weekly in CI), and

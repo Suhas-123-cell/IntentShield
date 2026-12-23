@@ -71,7 +71,7 @@ what the pages describe; it is not a measurement, and "ahead" can mean only that
 
 **Pick IntentShield when** you do not trust your MCP servers' descriptions and results and want local checks with no key, plus an
 opt-in layer for shell commands (`--builtin-tools`). **Pick another
-tool when** you need wider infrastructure and database rules than our pack of asks, Windows, shared rule packs, HTTP MCP servers,
+tool when** you need wider infrastructure and database rules than our pack of asks, Windows, shared rule packs,
 a model's judgement of each action, or hooks beyond its four harnesses (Claude Code, Codex CLI, Cursor, Gemini CLI).
 
 | Capability | Compared with | IntentShield |
@@ -91,7 +91,7 @@ a model's judgement of each action, or hooks beyond its four harnesses (Claude C
 | Checks on MCP calls (their pages name none) | cc-safety-net, dcg | ahead |
 | Description pinning and rug-pull checks | Doberman, Pipelock, HOL Guard | level |
 | Model review of whether an action fits the request (ours: an optional judge, off) | harness checks | behind |
-| HTTP MCP servers without changing how the client calls them | Pipelock | behind |
+| HTTP MCP servers (ours: `wrap --http`, no OAuth login, no SSE) | Pipelock | behind |
 | Hook plus proxy plus a taint record of untrusted values | Doberman | level |
 | Policy file | Doberman | behind |
 | Log-only mode for the proxy, hash-chained audit log, number of harnesses | Belay | behind |

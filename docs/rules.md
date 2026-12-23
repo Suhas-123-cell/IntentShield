@@ -222,7 +222,9 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
   - the arguments of a function that the line defines: `clean() { rm -rf "$1"; }; clean ~` is `rm -rf ~`, also with `$@`, `${1:-x}`,
     `"${@:2}"`, `shift`, a loop over the arguments and a function that calls another one;
   - those of `set -- ...` and of a shell's code (`bash -c 'rm -rf "$1"' _ ~`, also after `find -exec`);
-  - the words of an array: `a=(--force); git push "${a[@]}"`, `a+=(...)`, `${a[1]}`, `${a[@]:1}`.
+  - the words of an array: `a=(--force); git push "${a[@]}"`, `a+=(...)`, `a[1]=x`, `${a[1]}`, `${a[@]:1}`;
+  - `${x%/}`, `${x,,}` and `${x^^}`, and `${x:-other}` when the line has given `x` a value: each counts as `$x`. One difference:
+    `rm -rf "$d"` is an ask when the line does not show the value of `d` (`d=$(mktemp -d)`), and `rm -rf "${d%/}"` is allowed.
 
   The stricter of the two verdicts counts. IntentShield asks when the line written out this way has more than 300,000 characters,
   or eight times the commands, words or substitutions that it reads of a line. It also asks about more than 25 brackets inside each
@@ -363,7 +365,7 @@ it makes, each text that can come to the shell in one of these ways is also judg
 - More than 500 such texts, or 100,000 characters of them, is an ask.
 
 `scripts/shell_differential.py` checks this against a real bash each week: it runs about 4,250 generated lines around a harmless marker
-in a container without a network. In December 2026 bash ran the marker in 3,850 of them; the guard held 3,727 and allowed 123, all of
+in a container without a network. In December 2026 bash ran the marker in 3,870 of them; the guard held 3,747 and allowed 123, all of
 them of the kind whose letters change (below).
 
 ### Programs that run programs
@@ -833,7 +835,8 @@ verdict stricter:
 - A command built at run time from pieces (`$(printf ...)`, a variable set in an earlier call or read from the environment), an
   interpreter script file and a language one-liner that wraps the real action are not seen.
 - Nor are a function from another file (`. ./lib.sh; clean ~`), one named by a variable or handed to `xargs`, an argument that a
-  command prints (`clean "$(cat list)"`), an array with names for indexes (`declare -A`) and an index that is not a plain number.
+  command prints (`clean "$(cat list)"`), an array with names for indexes (`declare -A`) and an index that is not a plain number below 100.
+- Nor is a value that the shell cuts or replaces (`${x%/*}`, `${x#a}`, `${x/a/b}`), other than the forms listed above.
 - Neither is what a container, a cluster or a test runner runs (`docker run`, `kubectl exec`, `git rebase --exec`, a `Makefile`
   target).
 - A path inside code given to an interpreter with `-c` or `-e`, a path inside a script file, and a directory that an earlier call
@@ -907,8 +910,10 @@ Each of these was run against the current code with `intentshield.dangerous.asse
   that names only their directory or a glob does not: `cat ~/.intentshield/*`, `grep -r x ~/.intentshield`,
   `cp -r ~/.intentshield /tmp/x`, `tar cf x.tar ~/.intentshield`, and a Grep or search tool given that directory.
 - **The settings directory by another way.** These are not read:
-  - `git rm -r .claude`, `cp -r template/.claude ~/`, `rsync -a template/ ~/.claude/` (without `--delete`), `ln -sfn x ~/.claude` and
+  - `cp -r template/.claude ~/`, `rsync -a template/ ~/.claude/` (without `--delete`), `ln -sfn x ~/.claude` and
     `find . -name settings.json -delete` from a project;
+  - what git does to a file it tracks when it stashes, resets or switches the branch: the rules file of a repository goes or
+    changes with the rest;
   - a relative partial glob (`rm -rf .cl*`) and a name built at run time (`rm -rf $(echo .claude)`);
   - `git checkout` or `git restore` of a settings file or of `.mcp.json`, which puts back the committed version, with or without the
     guard in it.
