@@ -3,17 +3,25 @@ name: mutation
 # mutants: breaks the security code on purpose, one place at a time, and fails when no test notices.
 # bash: runs a few thousand generated command lines around a harmless marker in a real bash, in a container with no network, and
 # fails when bash ran the marker in a line that the guard allows.
-# Weekly and by hand, and on a pull request that changes one of the two or the reader of shell commands.
+# Weekly and by hand, and on a pull request or a push to main that changes the code, the tests or one of the two scripts.
 on:
   schedule:
     - cron: "41 5 * * 3"
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - scripts/mutation_check.py
+      - scripts/shell_differential.py
+      - src/intentshield/**
+      - tests/**
+      - .github/workflows/mutation.yml
   pull_request:
     paths:
       - scripts/mutation_check.py
       - scripts/shell_differential.py
-      - src/intentshield/dangerous/**
-      - src/intentshield/shell/**
+      - src/intentshield/**
+      - tests/**
       - .github/workflows/mutation.yml
 
 permissions:

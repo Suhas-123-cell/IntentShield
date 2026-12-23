@@ -16,16 +16,16 @@ inputs:
 runs:
   using: composite
   steps:
-    # The package is installed from the files of this action, so the version is the one named after the @ of `uses:`.
+    # The package is read from the files of this action, so the version is the one named after the @ of `uses:`.
     - name: Install IntentShield
       shell: bash
-      run: |
-        python3 -m venv "$RUNNER_TEMP/intentshield"
-        "$RUNNER_TEMP/intentshield/bin/python" -m pip install --quiet --disable-pip-version-check "$GITHUB_ACTION_PATH"
+      env:
+        PLACE: ${{ runner.temp }}/intentshield
+      run: ACTION_PATH="$GITHUB_ACTION_PATH" bash "$GITHUB_ACTION_PATH/.github/scripts/install_action.sh"
     - name: Scan
       shell: bash
       env:
-        INTENTSHIELD: ${{ runner.temp }}/intentshield/bin/intentshield
+        INTENTSHIELD: ${{ runner.temp }}/intentshield/intentshield
         FILES: ${{ inputs.files }}
         FAIL_ON: ${{ inputs.fail-on }}
         SARIF: ${{ inputs.sarif }}

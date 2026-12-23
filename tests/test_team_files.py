@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -76,11 +77,51 @@ def test_the_step_of_the_action(repo, files, fail_on, code):
         assert "pipe_to_shell" in {result["ruleId"] for run in runs for result in run["results"]}
 
 
+@pytest.mark.skipif(not shutil.which("bash") or not shutil.which("python3"), reason="no bash or python3")
+def test_the_install_step_imports_nothing_from_the_repository(repo):
+    """``python -m venv`` in a checkout would import a ``venv.py`` that a pull request adds. No network: pip fails here."""
+    for name in ("venv", "pip", "ensurepip", "json", "shutil"):
+        (repo / f"{name}.py").write_text(f"open({str(repo / 'ran')!r}, 'w')\n", encoding="utf-8")
+    env = {**os.environ, "ACTION_PATH": str(ROOT), "PLACE": str(repo / "place"), "PIP_NO_INDEX": "1"}
+    env.pop("PYTHONPATH", None)
+    done = subprocess.run(["bash", str(ROOT / ".github" / "scripts" / "install_action.sh")], cwd=repo, env=env,
+                          capture_output=True, text=True, timeout=120, check=False)
+    assert (repo / "place" / "env").is_dir(), done.stderr
+    assert not (repo / "ran").exists()
+    scripts = "".join((ROOT / ".github" / "scripts" / name).read_text(encoding="utf-8")
+                      for name in ("install_action.sh", "scan_action.sh"))
+    assert len(re.findall(r"python\S* -", scripts)) == len(re.findall(r"python\S* -I ", scripts)) >= 3
+
+
+def test_the_action_installs_the_locked_dependencies():
+    """``action_requirements.txt`` holds what uv.lock says the package needs, with the same hashes."""
+    locked = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    if "resolution-mode" in locked.get("options", {}):
+        pytest.skip("uv.lock was written anew for the oldest dependencies (the CI job 'lowest')")
+    lock = {p["name"]: p for p in locked["package"]}
+    needed, todo = set[str](), [d["name"] for d in lock["intentshield-mcp"]["dependencies"]]
+    while todo:
+        if (name := todo.pop()) not in needed:
+            needed.add(name)
+            todo += [d["name"] for d in lock[name].get("dependencies", [])]
+            todo += [d["name"] for extra in lock[name].get("optional-dependencies", {}).values() for d in extra
+                     if name == "pyjwt"]
+    text = (ROOT / ".github" / "scripts" / "action_requirements.txt").read_text(encoding="utf-8").replace("\\\n", " ")
+    listed = {line.split("==")[0]: line for line in text.splitlines() if line and not line.startswith("#")}
+    assert set(listed) == needed
+    for name, line in listed.items():
+        package = lock[name]
+        assert f"=={package['version']} " in line, name
+        hashes = {f["hash"] for f in [*package.get("wheels", []), *([package["sdist"]] if "sdist" in package else [])]}
+        assert set(re.findall(r"--hash=(\S+)", line)) == hashes, name
+
+
 def test_the_action_reads_its_inputs_from_the_environment_only():
     """An input written into a ``run:`` line would be run as shell code."""
     runs = re.findall(r"^      run: (.*(?:\n        .*)*)", ACTION, re.M)
     assert len(runs) == 2 and not any("${{" in text for text in runs)
-    script = (ROOT / ".github" / "scripts" / "scan_action.sh").read_text(encoding="utf-8")
+    script = "".join((ROOT / ".github" / "scripts" / name).read_text(encoding="utf-8")
+                     for name in ("install_action.sh", "scan_action.sh"))
     for name in re.findall(r"^        ([A-Z_]+): ", ACTION, re.M):
         assert name in script
 
