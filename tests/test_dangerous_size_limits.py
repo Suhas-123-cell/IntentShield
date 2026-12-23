@@ -227,6 +227,8 @@ DANGEROUS_BOUNDS = {
     "dangerous._MAX_STAGES": lambda d: "true;" * (core._MAX_STAGES + 1) + d,
     "dangerous._MAX_TOKENS": lambda d: "a " * (core._MAX_TOKENS + 1) + "; " + d,
     "dangerous._MAX_DEPTH": lambda d: nested(d, core._MAX_DEPTH + 1),
+    "dangerous._MAX_FED": lambda d: f"parallel ::: {'true ' * runners._MAX_FED} '{d}'",
+    "dangerous._MAX_FED_TEXT": lambda d: f"parallel ::: 'true {'a' * runners._MAX_FED_TEXT}; {d}'",
     "dangerous._MAX_WORDS": lambda d: "rm -rf " + " ".join(f"{{a,b}}{i}" for i in range(core._MAX_WORDS)) + " "
                     + d.removeprefix("rm -rf "),
     "dangerous._MAX_SUBSTITUTIONS": lambda d: "echo " + "$(true) " * (core._MAX_SUBSTITUTIONS + 1) + f"$({d})",

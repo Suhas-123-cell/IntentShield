@@ -1,6 +1,7 @@
 """Programs that run another program (sudo, env, flock, ssh...): how their words are read to the command behind them."""
 from __future__ import annotations
 
+import posixpath
 import re
 import shlex
 from contextvars import ContextVar
@@ -24,6 +25,7 @@ class _Runner:
     valued: frozenset[str] = frozenset()
     skip: int = 0
     pairs: frozenset[str] = frozenset()   # options that take two words (bwrap --bind SRC DEST)
+    triples: frozenset[str] = frozenset()   # three words (bwrap --overlay RWSRC WORKDIR DEST)
     unless: frozenset[str] = frozenset()
     code: frozenset[str] = frozenset()
     string: bool = False
@@ -34,9 +36,10 @@ class _Runner:
 
 
 def _runner(valued: str = "", skip: int = 0, unless: str = "", code: str = "", string: bool = False, cluster: bool = True,
-            pairs: str = "", shell: bool = False) -> _Runner:
-    return _Runner(frozenset(valued.split()), skip, frozenset(pairs.split()), frozenset(unless.split()), frozenset(code.split()),
-                   string, cluster, shell)
+            pairs: str = "", triples: str = "", shell: bool = False) -> _Runner:
+    more = frozenset(triples.split())
+    return _Runner(frozenset(valued.split()), skip, frozenset(pairs.split()) | more, more, frozenset(unless.split()),
+                   frozenset(code.split()), string, cluster, shell)
 
 
 # The programs that run the program given in their last words, read from the manual pages of coreutils (env, nice, nohup, stdbuf,
@@ -58,20 +61,25 @@ _RUNNERS: dict[str, _Runner] = {
     "linux32": _runner(), "linux64": _runner(),
     "runuser": _runner("-u --user -g --group -G --supp-group -s --shell -w", skip=1, unless="-u --user", code="-c --command"),
     "sg": _runner(skip=1, code="-c", string=True),
-    "script": _runner("-E -I -O -B -m -o -T -t -F", skip=1, code="-c --command"),
+    "script": _runner("-E -I -O -B -m -o -T -t", skip=1, code="-c --command"),
     "strace": _runner("-a -b -e -E -I -o -O -p -P -s -S -u -U -X --output --trace --signal --env --attach"),
     "ltrace": _runner("-a -A -e -F -l -n -o -p -s -u -w -x -D"),
     "time": _runner("-f -o --format --output"),
     "exec": _runner("-a"),
     "stdbuf": _runner("-i -o -e --input --output --error"),
     "caffeinate": _runner("-t -w"),
-    "watch": _runner("-n --interval", string=True),
+    "watch": _runner("-n --interval -q --equexit --shotsdir -s", string=True),
     "arch": _runner("-arch -e -d", cluster=False),
     "busybox": _runner(), "toybox": _runner(),
     "xcrun": _runner("-sdk --sdk -toolchain --toolchain", cluster=False),
     "sandbox-exec": _runner("-f -n -p -D"),
     "parallel": _runner("-j --jobs -n -N --max-args -S --sshlogin -a --arg-file -I -L -P -E -d --delimiter -C --colsep "
-                        "--results", shell=True),
+                        "--results -J --profile --tmpdir --tempdir --nice --env --tagstring --tag-string --memfree --memsuspend "
+                        "--load --noswap-load --timeout --delay --joblog --retries --workdir --wd --basefile --bf --return --trc "
+                        "--halt --halt-on-error --block --block-size --recstart --recend --sshdelay --sshloginfile --slf "
+                        "--header --limit --max-procs --max-chars -s --max-lines -l --max-replace-args --rpl "
+                        "--semaphore-name --id --semaphore-timeout --st --template --termseq --trim --arg-sep --arg-file-sep "
+                        "--compress-program --decompress-program --filter --group-by", shell=True),
     "sshpass": _runner("-p -f -d -P"),
     "ssh-agent": _runner("-a -E -P -t"),
     "pkexec": _runner("--user"),
@@ -95,14 +103,19 @@ _RUNNERS: dict[str, _Runner] = {
     "gdb": _runner(),
     "firejail": _runner(shell=True),
     "bwrap": _runner("--tmpfs --proc --dev --chdir --uid --gid --hostname --unsetenv --perms --size --dir --mqueue --lock-file "
-                     "--sync-fd --userns --userns2 --pidns --cap-add --cap-drop --seccomp --block-fd --info-fd --json-status-fd",
+                     "--sync-fd --userns --userns2 --pidns --cap-add --cap-drop --seccomp --block-fd --info-fd --json-status-fd "
+                     "--remount-ro --overlay-src --tmp-overlay --ro-overlay --argv0 --exec-label --file-label --args "
+                     "--add-seccomp-fd",
                      pairs="--bind --bind-try --dev-bind --dev-bind-try --ro-bind --ro-bind-try --symlink --file --bind-data "
-                           "--ro-bind-data --chmod --setenv --remount-ro"),
+                           "--ro-bind-data --chmod --setenv --bind-fd --ro-bind-fd", triples="--overlay"),
 }
 # Programs that became wrappers after 0.4.4. Their own words are still read by the rule that asks about a key or a credential
 # file named as an argument (see ``_unwrap``), so that reading them as wrappers never gives a weaker verdict than before.
 _ADDED_RUNNERS: dict[str, _Runner] = {
     # Container init programs, user switchers, process supervisors and terminal emulators that run the command given to them.
+    # a package's program, in an environment of its own: ``uvx python -c CODE``, ``uvx --from PKG CMD``
+    "uvx": _runner("--from --with --with-editable --with-requirements -p --python -i --index-url --index --default-index "
+                   "--extra-index-url -f --find-links -c --constraints --env-file --directory --project --cache-dir"),
     "gosu": _runner(skip=1), "su-exec": _runner(skip=1), "setuidgid": _runner(skip=1),
     # runcon CONTEXT COMMAND, or runcon -t TYPE -u USER... COMMAND: the context is a word of its own only when no option gives it
     "runcon": _runner("-t -u -r -l --type --user --role --range", skip=1,
@@ -180,8 +193,9 @@ def _read_runner(spec: _Runner, words: list[str]) -> tuple[list[str], list[str]]
             supplied = supplied or head in spec.unless
             if take and (head in spec.valued or head in spec.pairs or head in spec.code):   # runcon -c is a flag with no value
                 value = argv.pop(0) if argv else ""
-                if head in spec.pairs and argv:
-                    argv.pop(0)
+                for _ in range((head in spec.pairs) + (head in spec.triples)):
+                    if argv:
+                        argv.pop(0)
             if head in spec.code and value:
                 code.append(value)
         if argv and argv[0] == "--":
@@ -406,6 +420,37 @@ def _xargs_files(argv: list[str]) -> list[str]:
     return files
 
 
+_SLOT = re.compile(r"\{(?:\d{1,3}|[#%])?(/\.|//|/|\.)?\}")
+_FEEDS = frozenset({":::", "::::", ":::+", "::::+"})
+_MAX_FED, _MAX_FED_TEXT = 16, 64_000   # values, and characters of all the commands made from them
+
+
+def _parallel_lines(argv: list[str]) -> list[tuple[str, str]]:
+    """The command lines that ``parallel 'rm -rf {}' ::: a b`` runs, one for each value, as ``parallel`` puts them together: the
+    value in the place of ``{}``, or behind the words. Without words before ``:::`` each value is a command of its own."""
+    at = next((k for k, a in enumerate(argv) if a in _FEEDS), None)
+    if at is None or argv[at].startswith("::::"):   # fed from its input or a file: the values are not shown
+        return []
+    head, fed = " ".join(argv[:at]), [a for a in argv[at + 1:] if a not in _FEEDS]
+
+    slots = len(_SLOT.findall(head)) or 1
+    if sum(len(head) + slots * (len(value) + 2) for value in fed[:_MAX_FED]) > _MAX_FED_TEXT:
+        return [("limit", "the commands that parallel makes from its values are too long to read")]
+
+    def filled(value: str) -> str:
+        def put(slot: re.Match[str]) -> str:
+            given = {"/": posixpath.basename(value), "//": posixpath.dirname(value) or "."}.get(slot[1] or "", value)
+            return given if given.startswith(("~", "$")) else shlex.quote(given)
+        if not head:
+            return value
+        return _SLOT.sub(put, head) if _SLOT.search(head) else f"{head} {put(_SLOT.match('{}'))}"  # type: ignore[arg-type]
+
+    lines = [("code", filled(value)) for value in fed[:_MAX_FED]]
+    if len(fed) > _MAX_FED:
+        lines.append(("limit", f"more than {_MAX_FED} values for parallel, too many to read each command it runs"))
+    return lines
+
+
 def _runner_tail(name: str, argv: list[str]) -> list[str]:
     """What is left of a runner's words once its own settings are read: ``setarch``'s architecture, and the placeholders of
     ``parallel`` and the values it is fed after ``:::``."""
@@ -474,6 +519,8 @@ def _unwrap(stage: _Stage) -> tuple[_Stage, list[tuple[str, str]]]:
         if name in _RUNNERS:
             argv, code = _read_runner(_RUNNERS[name], argv)
             inner.extend(("code", c) for c in code)
+            if name == "parallel":
+                inner.extend(_parallel_lines(argv))
             argv = _runner_tail(name, argv)
             if (_RUNNERS[name].shell or _RUNNERS[name].string) and ";" in argv:
                 # the words are joined with spaces and run by a shell, which reads a word ``;`` as the end of a command

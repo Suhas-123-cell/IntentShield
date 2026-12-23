@@ -50,6 +50,7 @@ FORMS = {
          "gdb": "gdb --args {c}",
     "firejail": "firejail --quiet {c}", "bwrap": "bwrap --ro-bind / / {c}",
     "tmux": "tmux new-session -d -s x {q}", "osascript": "osascript -e {a}",
+    "uvx": "uvx --from x {c}",
     "gosu": "gosu root {c}", "su-exec": "su-exec root {c}", "setuidgid": "setuidgid root {c}", "runcon": "runcon -t t_t {c}",
     "chpst": "chpst -u nobody {c}", "dumb-init": "dumb-init {c}", "tini": "tini -- {c}", "watchexec": "watchexec -w src -- {c}",
     "entr": "entr {c}", "dtach": "dtach -n /tmp/s {c}", "abduco": "abduco -n x {c}", "rlwrap": "rlwrap {c}",

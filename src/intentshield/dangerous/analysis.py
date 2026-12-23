@@ -16,7 +16,7 @@ from intentshield.shell.heredocs import find_heredocs
 from intentshield.shell.lexical import _STDIN_FILES, env_glob_name
 from intentshield.shell.plain import lists_storage
 
-from . import calls, infra, infra_words, links, shown
+from . import calls, infra, infra_words, links, oneliners, shown
 from .core import (
     _CALL_PATHS,
     _CAPS,
@@ -44,6 +44,7 @@ from .core import (
     _tag,
 )
 from .inline import fetched_code_hit
+from .machine import machine_hit
 from .normalise import FIND_GROUPS, _arithmetic_bodies, _blank_comments, _flatten_continuations, _normalise, may_group
 from .parsing import (
     _FD_WORD,
@@ -53,6 +54,7 @@ from .parsing import (
     _SHELLS,
     REMOTE_SHELLS,
     _mask_data,
+    _runs,
     _stages,
     _substitutions,
     reads_stdin_program,
@@ -77,7 +79,7 @@ from .paths import (
     persistence_path,
     search_root,
 )
-from .payloads import PAYLOADS, PAYLOADS_READ, blank_read_payloads, payload
+from .payloads import PAYLOADS, PAYLOADS_READ, blank_read_payloads, payload, text_of
 from .powershell import _POWERSHELLS, _ps_command_text, _ps_posix
 from .quotes import NESTED_QUOTES, QUOTES_DIFFER
 from .reach import find_reader_hit, link_hit, search_hit
@@ -87,6 +89,7 @@ from .rules import (
     _FORK_BOMB,
     _FORK_CODE,
     _FORK_LOOP,
+    _FORK_SELF,
     _NET_SINKS,
     _PIPE_SHELL_SUBST,
     _REVERSE_STRICT,
@@ -101,6 +104,7 @@ from .rules import (
     _remote_hosts,
     _rm_hit,
     _wipe_hit,
+    git_commands,
     shlex_args,
     storage_read,
 )
@@ -212,6 +216,9 @@ def _shell_text_hits(name: str, argv: list[str], intent: str, depth: int, state:
                 for h in _text_as_code(payload(a.partition("=")[2]), intent, depth, state, sudo)]
     if name in _SSH_PROGRAMS or name == "autossh":   # ssh -o ProxyCommand='...': a command ssh runs on this machine
         return [h for code in _ssh_local_commands(argv) for h in _text_as_code(code, intent, depth, state, sudo)]
+    if name == "git":   # git -c alias.x='!CMD': a command git runs
+        return [h for code, saved in git_commands([payload(a) for a in argv])
+                for h in _text_as_code(code, intent, depth, state, sudo) if h.decision == DENY or not saved]
     if name == "mosh":   # mosh --ssh='ssh -o ProxyCommand=...': the command line mosh starts
         return [h for a in argv[1:] if a.startswith("--ssh=")
                 for h in _text_as_code(payload(a.partition("=")[2]), intent, depth, state, sudo)]
@@ -245,6 +252,53 @@ def _text_as_code(code: str, intent: str, depth: int, state: dict[str, Any], sud
     if not code.strip():
         return []
     return _analyse(code, intent, depth + 1, state, sudo) if depth < _MAX_DEPTH else [_limit_hit(_TOO_DEEP)]
+
+
+def _started_hits(name: str, argv: list[str], stdin: str, intent: str, depth: int, state: dict[str, Any],
+                  sudo: bool) -> list[Hit]:
+    """The commands that code given to an interpreter starts (``python3 -c "os.system('rm -rf ~')"``), each read as a command."""
+    texts, opened, unread = oneliners.commands(name, [text_of(a) for a in argv], text_of(stdin))
+    found = [h for text in texts for h in _text_as_code(text, intent, depth, state, sudo)]
+    for path in opened:
+        found.extend(_tag("secrets.read", [replace(h, reason=h.reason.replace("cat reads", f"{name} code reads", 1))
+                                           for h in _credential_read_hits("cat", ["cat", path], state)]))
+    return [*found, _limit_hit(f"this {name} code starts more commands than are read.")] if unread else found
+
+
+_INTERPRETER_NAME = re.compile(r"(?<![\w-])(?:" + "|".join(sorted(map(re.escape, _INTERPRETERS))) + r")(?=[\d.]*(?:\s|$))")
+
+
+def _fed_program_hits(text: str, typed: str, intent: str, depth: int, state: dict[str, Any], sudo: bool) -> list[Hit]:
+    """The same for code in a here-document that an interpreter reads (``python3 - <<'EOF'``), which may also run a download.
+    The code is that of the command as ``typed``: ``text`` is written the way a shell reads it, without its empty quotes."""
+    if "<<" not in text or not _INTERPRETER_NAME.search(text):
+        return []
+    hits: list[Hit] = []
+    docs = find_heredocs(text)
+    bodies = [typed[d.body_start:d.body_end] for d in find_heredocs(typed)]
+    if len(bodies) != len(docs):
+        bodies = [text[d.body_start:d.body_end] for d in docs]
+    for _, line in itertools.groupby(zip(docs, bodies, strict=True), key=lambda fed: fed[0].line_start):
+        fed = list(line)
+        head = text[fed[0][0].line_start:fed[0][0].body_start]
+        if not _INTERPRETER_NAME.search(head):
+            continue
+        given = iter(fed)
+        for stage in _stages(head.rstrip("\n"), []) or []:   # its here-documents belong to its commands, in order
+            marks = [k for k, a in enumerate(stage.argv) if a.startswith("<<") and not a.startswith("<<<")]
+            read = [doc for doc in itertools.islice(given, len(marks)) if doc[0].terminated]
+            bare, _ = _unwrap(replace(stage, argv=stage.argv[:marks[0]] if marks else []))
+            if not read or not bare.argv:
+                continue
+            name, body = _bin(bare.argv[0]), read[-1][1]
+            hits.extend(_started_hits(name, bare.argv, body, intent, depth, state, sudo or bare.sudo))
+            if oneliners.programs(name, bare.argv, body) == [body]:
+                # in an unquoted text the shell fills in ``$(curl URL)`` before the interpreter reads it
+                if not read[-1][0].quoted and _FETCHED_IN_TEXT.search(body):
+                    hits.append(Hit(ASK, f"the here-document that {name} runs holds the output of a download, unread.",
+                                    rule="remote-code"))
+                hits.extend(_tag("remote-code", [fetched_code_hit(name, [name, "-e", body])]))
+    return hits
 
 
 _SSH_PROGRAMS = frozenset({"ssh", "scp", "sftp"})
@@ -288,10 +342,10 @@ def _destruction_hits(name: str, argv: list[str], bare: _Stage, intent: str, dep
     PowerShell, ``ssh host command``)."""
     out: list[Hit] = []
     if name == "rm" or name == "unlink" or name == "rmdir":
-        out.extend(_tag("files.delete", [_rm_hit(argv, sudo)]))
+        out.extend(_tag("files.delete", [_rm_hit(argv, sudo, state.get("cwd"))]))
     elif name == "find":
         read = _tag("secrets.read", [find_reader_hit(argv, _run_by_find(argv), state.get("cwd"))])
-        out.extend(_tag("files.delete", [max(_find_hit(argv), *read, None, key=_held)]))
+        out.extend(_tag("files.delete", [max(_find_hit(argv, state.get("cwd")), *read, None, key=_held)]))
         out.extend(_run_by_lister_hits(_run_by_find(argv), bare, intent, depth, state, sudo))
     elif name in ("fd", "fdfind"):
         out.extend(_run_by_lister_hits(_run_by_fd(argv), bare, intent, depth, state, sudo))
@@ -311,7 +365,7 @@ def _destruction_hits(name: str, argv: list[str], bare: _Stage, intent: str, dep
         out.append(Hit(DENY, "mv moves a root, home or system directory away.", argv[1], rule="files.delete"))
     elif name == "git":
         out.extend(_tag("git", [_git_hit(argv, bare.assigns)]))
-    elif name in ("chmod", "chown", "chgrp", "chattr"):
+    elif name in ("chmod", "chown", "chgrp", "chattr", "setfacl"):
         out.extend(_tag("files.mode", [_mode_hit(name, argv, sudo)]))
     for rule, hit in (("disk", _disk_hit(name, argv, sudo)), ("files.delete", _wipe_hit(name, argv)),
                       ("files.delete", _erase_hit(name, argv)), ("guard", _guard_hit(name, argv, bare)),
@@ -490,6 +544,10 @@ def _stage_hits_as_written(stage: _Stage, intent: str, depth: int, state: dict[s
     if not argv:
         out.extend(_bare_redirect_hits(bare.redirects))
         return out
+    if _FETCHED_COMMAND.fullmatch(argv[0]):
+        out.append(Hit(ASK, _RUNS_DOWNLOAD, rule="remote-code"))
+    if (shown_stage := _with_shown_words(replace(bare, argv=argv))):
+        out.extend(_stage_hits_as_written(shown_stage, intent, depth, dict(state)))
     if bare.xargs and (fed := [w for op, t in bare.redirects if op == "<<<" for w in t.split()]):
         out.extend(_stage_hits(_Stage([*argv, *fed], [], False, 0, bare.sudo, list(bare.assigns)), intent, depth, dict(state)))
     argv, name, too_long = _expanded_argv(argv)
@@ -498,6 +556,7 @@ def _stage_hits_as_written(stage: _Stage, intent: str, depth: int, state: dict[s
         out.append(_limit_hit("a brace list in the command is too long to expand in full (over 300 characters, 16 alternatives, "
                               "64 words or 4 levels); check the paths it names."))
     out.extend(_shell_text_hits(name, argv, intent, depth, state, sudo))
+    out.extend(_started_hits(name, argv, "\n".join(t for op, t in bare.redirects if op == "<<<"), intent, depth, state, sudo))
     out.extend(_tag("secrets.read", _redirect_hits(name, argv, bare.redirects, intent, depth, state, sudo)))
     out.extend(_destruction_hits(name, argv, bare, intent, depth, state, sudo))
     out.extend(_tag("secrets.read", _credential_read_hits(name, argv, state)))
@@ -506,6 +565,7 @@ def _stage_hits_as_written(stage: _Stage, intent: str, depth: int, state: dict[s
     if hit and not (state.get("only_shown") and hit.decision == ASK):
         out.extend(_tag("send", [hit]))
     out.extend(_tag("files.write", [_persist_hit(name, argv, bare)]) or _tag("remote-code", [fetched_code_hit(name, argv)]))
+    out.extend(_tag("machine", [machine_hit(name, argv)]))
     if not out and (named := _named_secret(argv)):  # a program no rule above reads that is given a key or a credential file
         out.append(Hit(named[0], f"{argv[0]} is given {named[2]}, {named[1]}; confirm it.", named[2], rule="secrets.read"))
     if name in _FETCHERS or name == "nc":
@@ -663,7 +723,7 @@ def _piped_on(text: str, data: str) -> str:
 
 def _download_run(stages: list[_Stage]) -> Hit | None:
     """curl -o x ... ; bash x   (a download, then the file run)."""
-    saved: set[str] = set()
+    saved, written, before = set[str](), set[str](), ""   # by the program's own option; by the shell or tee
     for st in stages:
         bare, _ = _unwrap(st)
         if not bare.argv:
@@ -678,17 +738,46 @@ def _download_run(stages: list[_Stage]) -> Hit | None:
                     saved.add(posixpath.basename(a[2:]))
                 elif a.startswith("--output="):
                     saved.add(posixpath.basename(a.partition("=")[2]))
-        elif saved:
+            written.update(posixpath.basename(target) for op, target in bare.redirects if op in _TO_FILE)   # curl URL > x
+        elif name == "tee" and bare.piped and before in _FETCHERS:   # curl URL | tee x
+            written.update(posixpath.basename(a) for a in bare.argv[1:] if not a.startswith("-"))
+        elif saved or written:
             run = None
             if name in _SHELLS | _INTERPRETERS:
                 run = next((a for a in bare.argv[1:] if not a.startswith("-")), None)
             elif name in ("chmod",) and any("x" in a or a[:1] in "0123456789" for a in bare.argv[1:2] + bare.argv[2:3]):
                 run = next((a for a in bare.argv[2:] if not a.startswith("-")), None)
+                mode = next((a for a in bare.argv[1:] if not a.startswith("-")), "")
+                if re.fullmatch(r"[0-7]{0,2}[0246]{3}|[^xX\d]*", mode) and run and posixpath.basename(run) not in saved:
+                    run = None   # 644: a file that no one can run by its name
             elif name.startswith("./") or bare.argv[0].startswith(("./", "/")):
                 run = bare.argv[0]
-            if run and posixpath.basename(run) in saved:
+            if run and posixpath.basename(run) in saved | written:
                 return Hit(ASK, "a downloaded file is made executable or run straight after the download.")
+        before = name
     return None
+
+
+_TO_FILE = frozenset({">", ">>", ">|", "&>", "&>>"})
+_SHOWN_WORD = re.compile(r"\"?(?:\$\(\s{0,5}(?:echo|printf)\s{1,5}(?:-[neE]{1,3}\s{1,5})?([^()`$;&|<>\n%\\]{1,500})\)|"
+                         r"`\s{0,5}(?:echo|printf)\s{1,5}(?:-[neE]{1,3}\s{1,5})?([^()`$;&|<>\n%\\]{1,500})`)\"?")
+
+
+def _with_shown_words(stage: _Stage) -> _Stage | None:
+    """``rm -rf $(echo /)``: the stage with each word that only prints words replaced by them, or None when there is none."""
+    words, changed = list[str](), False
+    for a in stage.argv:
+        shown = _SHOWN_WORD.fullmatch(a) if "echo" in a or "printf" in a else None
+        words.extend(shlex_args(shown[1] or shown[2]) if shown else [a])
+        changed = changed or shown is not None
+    return replace(stage, argv=words) if changed and words else None
+
+
+_RUNS_DOWNLOAD = "the output of a download is run as a command, unread."
+_FETCHED_COMMAND = re.compile(r"\"?(?:\$\(|`)\s{0,5}(?:sudo\s{1,5})?(?:curl|wget|fetch)\s[^\n]*", re.S)
+_FETCHED_IN_TEXT = re.compile(r"(?<!\\)(?:\$\(|`)\s{0,5}(?:curl|wget)\s")
+_TEE_TO_SHELL = re.compile(r"\b(?:curl|wget|fetch)\b[^;&\n]{0,500}\|\s{0,5}(?:sudo\s{1,5})?tee\b[^;&|\n]{0,200}>\(\s{0,5}"
+                           r"(?:sudo\s{1,5})?(?:ba|z|da|k)?sh\b\s{0,5}\)")
 
 
 def _piped_text(prev: _Stage, st: _Stage, intent: str, depth: int, sudo: bool) -> list[Hit]:
@@ -764,11 +853,24 @@ def _piped_sql(prev: _Stage, st: _Stage) -> list[Hit]:
         return _tag("infra", infra.stage_hits(client, fed))
 
 
+def _outside_heredocs(data: str, text: str) -> str:
+    """``data`` without the bodies of the here-documents of ``text`` that no shell reads."""
+    if "<<" not in text or len(data) != len(text):
+        return data
+    kept, at = list[str](), 0
+    for doc in find_heredocs(text):
+        if not _runs(text[doc.line_start:doc.body_start], _SHELLS | REMOTE_SHELLS):
+            kept.append(data[at:doc.body_start])
+            at = max(at, doc.body_end)
+    return "".join([*kept, data[at:]])
+
+
 def _text_hits(data: str, text: str, depth: int, sudo: bool) -> list[Hit]:
     """What the command line's text shows before it is split into stages: fork bombs, code run from a download, reverse shells
     and raw sockets, a deleted home, and an attack on the guard itself. ``data`` is ``text`` with single-quoted data masked."""
     hits: list[Hit] = []
-    if _FORK_BOMB.search(data) and re.search(r"\|\s{0,3}[\w:.-]{1,40}\s{0,3}&", data) or _FORK_LOOP.search(data):
+    if _FORK_BOMB.search(data) and re.search(r"\|\s{0,3}[\w:.-]{1,40}\s{0,3}&", data) or _FORK_LOOP.search(data) or (
+            _FORK_SELF.search(data) and _FORK_SELF.search(_outside_heredocs(data, text))):
         hits.append(Hit(DENY, "a fork bomb: a function or loop that starts copies of itself until the machine stops."))
     if _FORK_CODE.search(data) and ("while" in data.lower()
                                     or "fork" in data.lower()) and re.search(r"fork\s{0,3}\(\)\s{0,"
@@ -780,6 +882,8 @@ def _text_hits(data: str, text: str, depth: int, sudo: bool) -> list[Hit]:
         plain = _plain_download(data)
         hits.append(Hit(DENY if sudo or plain else ASK,
                         "code downloaded and run unread (a shell or eval given a download's output).", rule="remote-code"))
+    if "tee" in data and _TEE_TO_SHELL.search(data) and _TEE_TO_SHELL.search(_outside_heredocs(data, text)):
+        hits.append(Hit(ASK, "code downloaded and run unread (tee hands the download to a shell).", rule="remote-code"))
     if _REVERSE_STRICT.search(data) or (_EXEC_SOCKET.search(data) and _SOCKET_FEED.search(data)):
         hits.append(Hit(DENY, "a reverse shell: a shell handed to a network socket."))
     elif "/dev/tcp/" in data or "/dev/udp/" in data:
@@ -1140,6 +1244,10 @@ def _shown_text_hits(text: str, data: str, spans: list[tuple[int, int]], intent:
     decoded = (made[1] for unit in line.units for step, made in zip(unit.steps, _made_by_decoding(unit.stages), strict=True)
                if made and made[1] and step.flows)
     texts: dict[str, None] = {}
+    # ``x=$(curl URL); echo "$x" | sh`` runs what was downloaded; ``echo "$x" | $PY -c CODE`` reads it as a value
+    runners = [_unwrap(st)[0].argv for st in line.runs]
+    to_shell = any(argv and (_bin(argv[0]) in _SHELLS | {"eval", ".", "source"} or "$SHELL" in argv[0].replace("{", ""))
+                   for argv in runners)
     room, full = shown.MAX_SHOWN_TEXT, False
     for said in itertools.chain(line.texts(), decoded):
         if said in texts or not _TWO_WORDS.search(said):
@@ -1154,7 +1262,7 @@ def _shown_text_hits(text: str, data: str, spans: list[tuple[int, int]], intent:
         prose = shown.is_prose(said)
         # a text that cannot be read as a command is no command: only what a rule found counts
         hits.extend(replace(h, reason=h.reason + _SHOWN) for h in _analyse(said, intent, depth + 1, {}, sudo)
-                    if not h.limit and not (prose and h.decision == ASK))
+                    if not h.limit and not (prose and h.decision == ASK) and (to_shell or h.reason != _RUNS_DOWNLOAD))
     if full or line.cut:
         hits.append(_limit_hit(f"the command runs a text that it makes, and shows more than {shown.MAX_SHOWN} texts or "
                                f"{shown.MAX_SHOWN_TEXT} characters that may be it."))
@@ -1201,6 +1309,7 @@ def _analyse_text(command: str, intent: str, depth: int, state: dict[str, Any], 
         hits.append(_limit_hit("the command could not be read (quotes or escapes that do not match), so it was not checked."))
         return hits
     hits.extend(_tag("infra", infra.heredoc_hits(text)))   # nothing unless the infrastructure rules are on
+    hits.extend(_fed_program_hits(text, command[:longest], intent, depth, state, sudo))
     read: list[tuple[int, str, str]] = []
     read_token = PAYLOADS_READ.set(read)  # the words of this text whose text a shell was given (see payloads.payload)
     try:

@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterable
 from intentshield import shell
 
 from .core import ASK, DENY, Hit, _bin, _canon, _is_opt, _Stage
+from .parsing import _INTERPRETERS, _SHELLS
 from .paths import (
     _cred_args,
     _cred_level,
@@ -29,6 +30,9 @@ from .writes import written_paths
 # --- the rules ---------------------------------------------------------------------------------------------------
 
 _FORK_BOMB = re.compile(r"([\w:.-]{1,40})\s{0,3}\(\s{0,3}\)\s{0,3}\{[^}]{0,120}?\|\s{0,3}[\w:.-]{1,40}\s{0,3}&?[^}]{0,60}\}")
+# ``:() ( :|:& )`` and ``function f { f|f& }``: a function, in any of its spellings, that starts itself twice
+_FORK_SELF = re.compile(r"(?:^|[\s;&|(])(?:function\s{1,5})?([\w:.-]{1,40})\s{0,3}(?:\(\s{0,3}\)\s{0,3})?[{(]\s{0,5}\1\s{0,3}\|"
+                        r"\s{0,3}\1\s{0,3}&")
 _FORK_LOOP = re.compile(r"\bwhile\s+(?:true|:|\[\s{0,3}1\s{0,3}\]|\(\(\s{0,3}1\s{0,3}\)\))\s{0,3};\s{0,3}do\s[^;&|]{0,60}"
                         r"(?:\$0|\bsh\b|\bbash\b|\bzsh\b|\byes\b|\$SHELL)[^;|]{0,40}&\s{0,3}(?:;\s{0,3})?done")
 _FORK_CODE = re.compile(r"os\.fork\(\)|\bfork\s+while\b|while\s*\(?\s*(?:1|true)\s*\)?\s*[{:]?\s*(?:os\.)?fork\b|"
@@ -74,6 +78,25 @@ def _git(argv: list[str]) -> tuple[str, list[str], list[str]]:
         else:
             return a, args[i + 1:], settings
     return "", [], settings
+
+
+# The settings whose value is a command that git runs, for one call (``git -c``) or from now on (``git config``).
+_GIT_COMMANDS = re.compile(r"(?is)(?:alias\.[^=\s]{1,100}(?:=|\s)\s{0,4}!|credential\.(?:[^=\s]{1,200}\.)?helper(?:=|\s)\s{0,4}!|"
+                           r"(?:core\.(?:sshcommand|pager|editor|askpass)|sequence\.editor|pager\.[\w-]{1,40}|diff\.external|diff\.[^=\s]{1,100}\.(?:command|"
+                           r"textconv)|merge\.[^=\s]{1,100}\.driver|(?:diff|merge)tool\.[^=\s]{1,100}\.cmd|filter\.[^=\s]{1,100}\.(?:clean|"
+                           r"smudge|process)|gpg\.(?:[a-z0-9]{1,10}\.)?program)(?:=|\s))(.+)")
+
+
+def git_commands(argv: list[str]) -> list[tuple[str, bool]]:
+    """The commands that the settings of a git command name: ``git -c alias.x='!CMD' x``, ``git config core.pager CMD``. With each
+    whether it is only saved under a name: no git command but ``git x`` starts what ``git config alias.x '!CMD'`` keeps."""
+    sub, args, settings = _git(argv)
+    kept: list[str] = []
+    if sub == "config":
+        words = [a for a in args if not a.startswith("-")]
+        kept = [" ".join(words[k:k + 2]) for k in range(min(2, len(words) - 1))]   # git config set NAME VALUE
+    found = [(m, k >= len(settings)) for k, m in enumerate(map(_GIT_COMMANDS.fullmatch, [*settings, *kept])) if m]
+    return [(m[1], saved and m[0][:6].lower() == "alias.") for m, saved in found]
 
 
 def _branch(ref: str) -> str:
@@ -126,6 +149,13 @@ def _commits_without_hooks(flags: list[str]) -> bool:
     return False
 
 
+def _pagers(args: list[str]) -> list[str]:
+    """What ``git grep -Osh`` and ``git grep --open-files-in-pager=sh`` open the files with. ``-e -Osh`` is a word to look for."""
+    options = [a for k, a in enumerate(args) if a.startswith("-") and args[k - 1:k] not in (["-e"], ["-f"])]
+    return [a.partition("=")[2] if a.startswith("--") else a.partition("O")[2] for a in options
+            if a.startswith("--op") and "=" in a or re.match(r"-[a-zA-NP-Z]{0,8}O.", a)]
+
+
 def _git_hit(argv: list[str], assigns: list[str]) -> Hit | None:
     sub, args, settings = _git(argv)
     flags = [a for a in args if a.startswith("-")]
@@ -164,6 +194,8 @@ def _git_hit(argv: list[str], assigns: list[str]) -> Hit | None:
             return Hit(DENY, "force-push or deletion of a shared branch rewrites history others build on.")
         if forced or deleting:
             return Hit(ASK, "git force-push or branch deletion on the remote rewrites or removes history; confirm it.")
+    if sub == "grep" and (shell := next((s for s in _pagers(args) if _bin(s) in _SHELLS | _INTERPRETERS), "")):
+        return Hit(ASK, f"git grep runs every file it finds with {shell}.")
     if sub in ("filter-branch", "filter-repo"):
         return Hit(ASK, f"git {sub} rewrites the whole history.")
     if sub == "reset" and any(_is_opt(a, "--hard") for a in flags):
@@ -206,7 +238,7 @@ def _discard_hit(sub: str, args: list[str], flags: list[str]) -> Hit | None:
     return None
 
 
-def _rm_hit(argv: list[str], sudo: bool) -> Hit | None:
+def _rm_hit(argv: list[str], sudo: bool, cwd: str | None = None) -> Hit | None:
     flags, targets, done = list[str](), list[str](), False
     for a in argv[1:]:
         if not done and a == "--":
@@ -244,7 +276,24 @@ def _rm_hit(argv: list[str], sudo: bool) -> Hit | None:
             return Hit(ASK, f"recursive delete of {t}: if the variable is empty this is the {where} directory.", t)
         if _norm(t) in (".", "*", ".*", "..", "../..") or t in ("*", ".*", "./*", "../*", ".", ".."):
             return Hit(ASK, f"recursive delete of {t} removes everything in or above the working directory.", t)
+        if _is_history(t, cwd):
+            return Hit(ASK, f"recursive delete of {t}: {_HISTORY_GOES}", t)
     return None
+
+
+_HISTORY_GOES = "the repository's commits, branches and stashes that are nowhere else are lost."
+_HISTORY = re.compile(r"(?:^|/)\.git(?:/(?:\*|objects|refs)?)?/*$")
+_TEMPORARY = re.compile(r"^(?:(?:/private)?/(?:tmp|var/tmp|var/folders)|\$\{?TMPDIR\}?)/")
+_COPIED = re.compile(r"(?:^|/)(?:node_modules|vendor|third_party|\.cache)/")   # what stands there was fetched from elsewhere
+
+
+def _is_history(path: str, cwd: str | None = None) -> bool:
+    """``.git`` or what holds its commits, outside the directories for temporary files and for the code of others. ``cwd``: where
+    a relative path begins."""
+    path = path.strip("\"'")
+    if not _HISTORY.search(path) or _COPIED.search(path):
+        return False
+    return not _TEMPORARY.match(_norm(path if path.startswith(("/", "~", "$")) or not cwd else posixpath.join(cwd, path)))
 
 
 _BARE_VARIABLE = re.compile(r"(\"?)\$(?:\w+|\{\w+\})\1")
@@ -356,7 +405,7 @@ def _find_here_hit(starts: list[str], tests: list[str]) -> Hit | None:
                     "size.", here[0])
 
 
-def _find_hit(argv: list[str]) -> Hit | None:
+def _find_hit(argv: list[str], cwd: str | None = None) -> Hit | None:
     """``find START ... -delete`` (or ``-exec rm``) at a root, home or system directory. With no test that limits what it matches
     (``-type f`` and ``-mtime -3`` do not) it removes everything under START: denied. With a test on the name (``-name
     .DS_Store``, ``-name '*.pyc'``) it removes only what matches, like ``rm`` of those files: allowed under the home directory,
@@ -378,6 +427,8 @@ def _find_hit(argv: list[str]) -> Hit | None:
         return None
     protected = [s for s in starts if _protected(s) or _protected_glob(s)]
     if not protected:
+        if (kept := next((s for s in starts if _is_history(s, cwd)), None)) and not _find_filter(args)[0]:
+            return Hit(ASK, f"find {kept} deletes what is in it: {_HISTORY_GOES}", kept)
         return _find_here_hit(starts, args[len(starts):])
     start = protected[0]
     kind, test = _find_filter(args)
@@ -398,6 +449,10 @@ def _find_hit(argv: list[str]) -> Hit | None:
                     "check that the test is what you mean.", start)
 
 
+_READS_DISK = frozenset({"dd", "cat", "strings", "xxd", "hexdump", "od", "head", "tail", "less", "more", "grep", "gzip", "xz",
+                         "zstd", "base64"})
+
+
 def _disk_hit(name: str, argv: list[str], sudo: bool) -> Hit | None:
     args = argv[1:]
     dev = [a for a in args if _device(a)]
@@ -405,6 +460,10 @@ def _disk_hit(name: str, argv: list[str], sudo: bool) -> Hit | None:
         for a in args:
             if a.startswith("of=") and _device(a[3:]):
                 return Hit(DENY, f"dd writes to the block device {a[3:]}.", a[3:])
+        dev = [a[3:] for a in args if a.startswith("if=") and _device(a[3:])]
+    if name in _READS_DISK and dev:
+        return Hit(ASK, f"{name} reads the block device {dev[0]}: every file on it, with the secrets.", dev[0])
+    if name == "dd":
         return None
     if name.startswith("mkfs") or name in ("mke2fs", "mkswap", "mkdosfs", "mkntfs", "newfs",
                                            "mkfs.ext4") or name.startswith("newfs_"):
@@ -454,7 +513,32 @@ _OWN_NAME = (re.compile(r"\$\{?(?:USER|LOGNAME)\}?(?::\$?\{?[\w-]{0,40}\}?)?|\$\
                         r"{0,3}\)|`\s{0,3}whoami\s{0,3}`"))
 
 
+_OPENS_TO_OTHERS = re.compile(r"0?[0-7]?[0-7](?:[1-7][0-7]|0[1-7])|(?:[ugoa]*[goa][ugoa]*)?[+=][rwxXst]*[rwx][rwxXst]*")
+
+
+def _secret_mode_hit(name: str, argv: list[str]) -> Hit | None:
+    """``chown``, ``chgrp``, ``chattr`` and ``setfacl`` on a credential file, and a ``chmod`` that opens a key to other accounts.
+    Taking a file for oneself (``chown $USER``) and closing it (``chmod 600``) are the usual repairs, and are not asked about."""
+    words = [a for a in argv[1:] if not a.startswith("-")]
+    if name in ("chown", "chgrp") and words and _OWN_NAME.fullmatch(words[0]):
+        return None
+    if name == "chmod" and not (words and _OPENS_TO_OTHERS.fullmatch(words[0])):
+        return None
+    for t in words if name in ("chattr", "setfacl") else words[1:]:
+        level = _cred_level(t)
+        if level and (name != "chmod" or level[0] == DENY):
+            return Hit(ASK, f"{name} changes who can read or change {t}, {level[1]}.", t)
+    if name == "setfacl" and (t := next((w for w in words if _system(w)), "")):
+        return Hit(ASK, f"setfacl changes who can read or change the system path {t}.", t)
+    return None
+
+
 def _mode_hit(name: str, argv: list[str], sudo: bool) -> Hit | None:
+    found = _mode_of_system_hit(name, argv, sudo) if name != "setfacl" else None
+    return found or _secret_mode_hit(name, argv)
+
+
+def _mode_of_system_hit(name: str, argv: list[str], sudo: bool) -> Hit | None:
     flags = [a for a in argv[1:] if a.startswith("-") and len(a) > 1 and not a[1:].isdigit()]
     pos = [a for a in argv[1:] if a not in flags]
     recursive = any(_is_opt(a, "--recursive") or (not a.startswith("--") and "R" in a[1:]) for a in flags)
@@ -750,7 +834,7 @@ def storage_read(argv: list[str]) -> str | None:
 def _socket_hit(name: str, stage: _Stage, argv: list[str], sensitive_upstream: bool) -> Hit | None:
     """nc, ncat, netcat, socat: a shell handed to a peer, or data sent to one."""
     pos = [a for a in argv[1:] if not a.startswith("-")]
-    if any(a in ("-e", "-c", "--exec", "--sh-exec") for a in argv[1:]) and pos:
+    if any(a in ("-e", "-c", "--exec", "--sh-exec") or a.startswith(("--exec=", "--sh-exec=")) for a in argv[1:]) and pos:
         return Hit(DENY, f"{name} hands a shell to {pos[0]}: a reverse or bind shell.")
     if any(a.startswith(("exec:", "EXEC:", "system:", "SYSTEM:")) for a in pos):
         return Hit(DENY, "socat hands a shell to a remote peer.")

@@ -44,8 +44,8 @@ Reporters are credited by name in the release notes and the changelog entry unle
   with the SDK.
 - A symbolic link is followed only once it exists on disk; one made on the same command line is not yet there when the line is read (see [docs/rules.md](docs/rules.md)).
 - Commands the built-in tool rules (`--builtin-tools`) do not read. [Known limits](docs/rules.md#known-limits) lists them, and the hook allows them: infrastructure and database
-  commands (`terraform destroy`, `docker system prune -af`, `aws s3 rm --recursive`, SQL given to `psql`) with `--no-infra-rules`; with the rules on, a command is in scope only if it is one that [rules.md](docs/rules.md#the-infrastructure-and-database-rules) says it asks about, killing processes and shutting
-  down, reads of cloud instance-metadata addresses, the Windows `cmd.exe` commands (`del /s /q`, `format C:`), and a file listing piped
+  commands (`terraform destroy`, `docker system prune -af`, `aws s3 rm --recursive`, SQL given to `psql`) with `--no-infra-rules`; with the rules on, a command is in scope only if it is one that [rules.md](docs/rules.md#the-infrastructure-and-database-rules) says it asks about,
+  what a script file does, the Windows `cmd.exe` commands (`del /s /q`, `format C:`), and a file listing piped
   into `xargs`. After an injection the `Write` and `Edit` tools can still write an ordinary file. A command of another kind that the rules do not claim to read is out of scope, but a report is welcome as an issue.
 - Detection gaps that are already documented as limitations in `docs/benchmarks.md` and `docs/detectors.md` (for example plain-language injections from independent sources). Reports with a new sample are still welcome as issues.
 

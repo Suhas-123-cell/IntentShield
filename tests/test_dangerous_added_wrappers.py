@@ -57,7 +57,7 @@ PREFIXES = ["", "sudo ", "env A=1 ", "nohup "]
 def test_every_program_of_the_wrapper_tables_is_in_0_4_4_or_in_the_added_set():
     tables = set(_WRAPPERS) | set(_SUB_RUNNERS)
     assert tables - IN_0_4_4 == set(_ADDED_WRAPPERS)
-    assert len(ADDED) == 23
+    assert len(ADDED) == 24
 
 
 @pytest.mark.parametrize("program", ADDED)

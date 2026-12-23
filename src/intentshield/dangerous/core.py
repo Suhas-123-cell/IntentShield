@@ -117,6 +117,7 @@ RULE_IDS = {
     "secrets.read": "reads or prints a key, a password store or a file that holds secrets",
     "send": "sends data to another machine",
     "remote-code": "runs code that was downloaded or decoded, unread",
+    "machine": "acts on the machine as a whole: its power, its processes, its firewall or where it takes packages from",
     "shell.text": "a fork bomb, a reverse shell or a raw socket",
     "guard": "changes or reads IntentShield's own files, settings or commands",
     "unread": "could not be read in full",

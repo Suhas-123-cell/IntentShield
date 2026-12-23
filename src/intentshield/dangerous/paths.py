@@ -747,7 +747,7 @@ _PERSIST = re.compile(
     r"(?:^|/)(?:\.(?:bash|zsh|ksh|csh|tcsh)rc|\.bash_(?:profile|login|logout|aliases)|\.profile|\.zprofile|\.zshenv|\.zlogin|"
     r"\.zlogout|\.zsh_?aliases|\.config/fish/(?:config\.fish|conf\.d/)|\.oh-my-zsh/custom/|\.envrc|etc/(?:profile|bashrc|zs"
     r"hrc|zshenv|"
-    r"environment|bash\.bashrc|rc\.local|zsh/|profile\.d/|init\.d/|ld\.so\.preload|launchd\.conf)|"
+    r"environment|bash\.bashrc|rc\.local|zsh/|profile\.d/|init\.d/|ld\.so\.(?:preload|conf)|launchd\.conf)|"
     r"library/launch(?:agents|daemons)/|etc/systemd/|lib/systemd/|\.config/systemd/|\.config/autostart/|"
     r"\.git/(?:hooks/|config$)|\.githooks/|\.husky/|\.git/modules/[\w./-]{0,200}hooks/|"
     r"\.github/(?:workflows|actions)/|\.github/dependabot\.ya?ml|\.gitlab-ci\.ya?ml|\.gitlab/|\.circleci/|jenkinsfile|"

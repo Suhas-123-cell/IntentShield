@@ -372,6 +372,9 @@ def written_paths(name: str, argv: list[str], redirects: list[tuple[str, str]] |
         out += _unzip_writes(args)
     elif name == "find":
         out += _find_writes(argv)
+    elif name == "git":   # git log --output=FILE, git archive -o FILE
+        given = _options(args, value="o" if "archive" in args else "", longs={"--output": True})[0]
+        out += [value for option, value in given if option in ("-o", "--output") and value]
     elif name in ("sqlite3", "sqlite"):
         out += [m[1].strip("'\"") for a in args if "." in a for m in _SQLITE_WRITES.finditer(a)]
     return out

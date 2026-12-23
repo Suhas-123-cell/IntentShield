@@ -35,6 +35,16 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
   `~/.copilot`) is asked about, on every harness, like those of the others.
 - `find . -name rules.json -delete` in a repository with rules of its own is asked about.
 - `git rm` of a harness's hook settings, or of IntentShield's rules in a repository, is asked about.
+- Code given to an interpreter is read for the commands it starts, the folders it deletes and the files it opens, on the command line
+  and in a here-document: `python3 -c "import os; os.system('rm -rf ~')"`, `perl -e 'system ...'`, `node -e "...execSync(...)"`,
+  `awk 'BEGIN{system(...)}'` and `python3 - <<'EOF'`. All were allowed ([rules](docs/rules.md#programs-that-run-programs)).
+- New rules ask before commands on the machine as a whole: a reboot, a kill of every process, the firewall turned off, another source
+  for packages, and the credentials that a cloud machine is given
+  ([rules](docs/rules.md#the-machine-as-a-whole), rule id `machine`).
+- `rm -rf .git`, a change of owner or mode that opens a key to others, a download saved with `>` or `tee` and then run, `$(curl URL)`
+  as a command, and `x=$(curl URL); echo "$x" | sh` are asked about. `rm -rf $(echo /)`, `parallel 'rm -rf {}' ::: /` and `ncat --exec=/bin/sh` are refused.
+- The command in a git setting (`git -c alias.x='!rm -rf /' x`, `git config core.pager CMD`) is judged, `git log --output=FILE` is a
+  write of that file, and a read of a whole disk (`dd if=/dev/sda`) is asked about.
 - The GitHub Action no longer runs Python modules that lie in the checked repository, and installs only the locked dependencies, by
   their hashes.
 - `gsutil cat`, `rclone cat` and `aws s3 cp ... -` piped into a shell or an interpreter count as downloaded code. The `aws` form was

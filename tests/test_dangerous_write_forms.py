@@ -178,11 +178,17 @@ def test_a_cd_before_an_interpreter_moves_its_relative_paths_too(at_home, home):
 
 
 @pytest.mark.parametrize("home", HOMES)
-def test_a_relative_name_inside_code_given_with_c_is_not_read(at_home, home):
-    """The limit that is documented: the text of ``python3 -c`` or ``bash -c`` is read as written, so a name in it is not
-    read from the working directory."""
+def test_a_relative_name_that_code_opens_is_read_from_the_working_directory(at_home, home):
     at_home(home)
-    assert verdict("python3 -c \"open('shadow').read()\"", "/etc") == verdict("python3 -c \"open('shadow').read()\"")
+    assert verdict("python3 -c \"open('shadow').read()\"", "/etc") == verdict("cat shadow", "/etc") == "deny"
+    assert verdict("python3 -c \"open('shadow').read()\"") == "allow"
+
+
+@pytest.mark.parametrize("home", HOMES)
+def test_a_relative_name_that_code_only_mentions_is_not_read(at_home, home):
+    """The limit that is documented: other text of ``python3 -c`` is read as written."""
+    at_home(home)
+    assert verdict("python3 -c \"print('shadow')\"", "/etc") == "allow"
 
 
 def test_code_given_to_an_interpreter_is_not_taken_for_a_path(at_home):

@@ -116,7 +116,7 @@ not commit a wrapped project file or a `--scope project` hook file. Formats, the
 | An MCP tool named as deleting or dropping something, when no prompt of yours used such a word (ask) | Other unrequested MCP calls made with values the model chose, such as sending mail |
 | Dangerous `path` and `command` arguments of MCP tools (ask or deny) | Arguments nested in others or under other names, such as `uri` or `args` alone |
 | A hook that cannot start or crashes: `install` adds a launcher that turns it into a refusal (POSIX shells) | A Codex hook you have not trusted yet: Codex skips it silently |
-| With `--builtin-tools`: destructive `rm`, `git` and `chmod`, secret reads and uploads, pipe-to-shell, asks before infrastructure deletes ([rules][rules]) | Even then: killing processes, `shutdown`, cloud-metadata reads and many infrastructure commands ([limits][rule-limits]) |
+| With `--builtin-tools`: destructive `rm`, `git` and `chmod`, secret reads and uploads, pipe-to-shell, asks before infrastructure deletes ([rules][rules]) | Even then: script files, commands inside containers and many infrastructure commands ([limits][rule-limits]) |
 
 The left column lists the categories the rules were written for; the catch rate on injection text they were not written for is low
 ([Results](#results)). The only figures for poisoned descriptions are from sets the rules were written from

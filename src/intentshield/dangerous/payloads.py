@@ -143,6 +143,14 @@ def payload(word: str) -> str:
     return found.given
 
 
+def text_of(word: str) -> str:
+    """The same text, for a program that is no shell: what a shell would read in ``word`` is still to be read (``payload`` notes
+    the word as read, and ``blank_read_payloads`` then takes it out)."""
+    payloads = PAYLOADS.get()
+    found = payloads.get(word) if payloads else None
+    return word if found is None else found.given
+
+
 def blank_read_payloads(text: str, data: str, read: list[tuple[int, str, str]]) -> str:
     """``data`` (``text`` with data masked, same length) with the single-quoted parts of each word of ``text`` whose text a shell
     was given (``read``, from :func:`payload`) blanked: the shell that runs the word reads what is in it, with its

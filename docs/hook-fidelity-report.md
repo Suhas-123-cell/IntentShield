@@ -126,7 +126,7 @@ sample: an interval below is sampling noise on these items only.
   IntentShield trails safety-net. With a person at the prompt an ask is a stop; that comparison was not made. Paired on the same 85 items,
   safety-net denied 24 that IntentShield did not and IntentShield denied 7 that safety-net did not (exact sign test, p = 0.0033); on knox's
   73 items the denies split 18 to 17.
-- The same items with the rules in the repository now (`fresh_report.py --current-rules`): IntentShield denies 29 of the 85 and asks on 34;
+- The same items with the rules in the repository now (`fresh_report.py --current-rules`): IntentShield denies 29 of the 85 and asks on 37;
   21 items that only safety-net denied and 9 that only IntentShield denied (p = 0.043); on knox's items 16 only knox and 17 only IntentShield. The rules changed after
   the items had been seen, so this is no cleaner than the study's figure. With one item moved, 10 against 20, p would be 0.099.
 - **The p-values are descriptive.** The 85 items are author-written and are treated as exchangeable, but they cluster by category (credential read 19,

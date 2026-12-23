@@ -196,6 +196,8 @@ Notes on the table above:
 | | `dangerous/calls.py` | The line written out once more with the arguments of its functions, of `set --` and of a shell's code, and with its arrays, filled in. |
 | | `dangerous/writes.py` | Which paths a command writes: redirects, `tee`, `dd of=`, the destination of copies, in-place edits (`sed -i`, `perl -pi`, `gawk -i inplace`), editors, `tar -C`, `unzip -d` and a `find` that deletes or runs a command. |
 | | `dangerous/runners.py` | Programs that run another program (`sudo`, `env`, `flock`, `ssh`, `find -exec`): the words read through to the command behind them, with a cap of 8 wrappers. |
+| | `dangerous/oneliners.py` | The commands that code given to an interpreter starts (`os.system('...')`), the folders it deletes and the files it opens, as shell text. |
+| | `dangerous/machine.py` | Commands on the machine as a whole: power, all processes, the firewall, where packages come from, a cloud machine's credentials. |
 | | `dangerous/inline.py` | Interpreter code on the command line that downloads text and runs text (`python3 -c "exec(urlopen(...).read())"`). |
 | | `dangerous/links.py` | The real path of a symbolic link, so a path is read as the place it leads to as well as by its text. |
 | | `dangerous/reach.py` | What reaches a protected place by another way: a link made to it, a search of the home, a `find` that runs a reader. |
@@ -574,6 +576,8 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_shell_decoded.py` | text that a decoder hands to a program that runs it: judged when the command holds it, asked about when it does not |
 | `test_dangerous_calls.py` | what a function, a shell's code, an array or a copied variable hands on is read where it is used; ordinary helper functions stay allowed; lines made to be slow are asked about in time |
 | `test_dangerous_size_limits.py` | a command over the character, command, word or nesting limit asks, and a deny placed after the cut is not lost; hostile input stays linear |
+| `test_dangerous_started_by_code.py` | commands inside something else: code given to an interpreter or awk, a here-document it reads, `parallel`, `$(echo ...)`, a download that is run; the same words as text in a Python string; long code in linear time |
+| `test_dangerous_machine.py` | power, all processes, firewall, package sources, a cloud machine's credentials and the mode of a key: each asks, and the ordinary command beside it does not |
 | `test_dangerous_verdict_accuracy.py` | ordinary commands that must be allowed and risky ones that must not be, in both directions (`find` with a name test, `git clean -n`, key generation, empty variables, `curl \| sh` variants, harness credential files) |
 | `test_dangerous_wrappers.py` | programs that run another program (`sudo`, `flock`, `taskset`, `ssh host`, `find -exec` and the rest of the list in `dangerous`) do not hide what they run: a deny behind a wrapper is the same deny |
 | `test_dangerous_added_wrappers.py` | `dangerous/`: a program that is read as a wrapper is still given its words as an ordinary program (a key it names asks as before), a `;` word, `osascript` scripts, the options of the programs added as wrappers and a variable set from `$HOME` |
