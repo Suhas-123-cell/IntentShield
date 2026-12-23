@@ -158,6 +158,17 @@ def test_wrap_twice_and_a_dry_run_change_nothing_more(config, capsys):
     assert "already wrapped" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("http", [True, False])
+@pytest.mark.parametrize("entry, page", [({"type": "sse", "url": URL}, "over-sse"),
+                                         ({"url": URL, "oauth": {"clientId": "x"}}, "over-sse"),
+                                         ({"url": URL, "headers": ["X: 1"]}, "real-mcp-proxy")])
+def test_a_server_that_a_bridge_can_reach_is_sent_to_the_page_about_it(config, capsys, entry, page, http):
+    config.write_text(json.dumps({"mcpServers": {"s": entry}}), encoding="utf-8")
+    install.wrap(config, proxy=PROXY, allow_ephemeral=True, http=http)
+    said = next(line for line in capsys.readouterr().out.splitlines() if "s: " in line)
+    assert page in said and "intentshield/blob/main/docs/" in said.lower()
+
+
 def test_the_command_takes_the_option_and_says_what_a_login_needs(config, capsys, monkeypatch):
     monkeypatch.setattr(install.hooks, "executable", lambda name: PROXY)
     from intentshield.__main__ import main

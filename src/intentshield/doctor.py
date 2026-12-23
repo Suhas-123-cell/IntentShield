@@ -634,7 +634,7 @@ def _check_servers(report: Report, path: Path, connect: list[tuple[Path, str, di
         report.line("--", str(path), f"{len(remote)} HTTP or SSE server(s) ({names}) are not behind the proxy, so nothing "
                                      f"checks their tool descriptions. `intentshield wrap --http {shlex.quote(str(path))}` puts "
                                      "it in front of those that need no login through the client (OAuth) and do not speak SSE; "
-                                     f"for the others there is the gateway: {install.records.GATEWAY_DOC}")
+                                     f"for the others there is a bridge: {install.records.BRIDGE_DOC}")
     return wrapped
 
 

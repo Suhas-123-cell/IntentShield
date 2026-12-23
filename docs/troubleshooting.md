@@ -45,8 +45,8 @@ Any other option that a reinstall drops prints `replaced the previous install; n
 
 ## doctor
 
-`intentshield doctor` checks every harness's user and project settings file, then the MCP configs it finds (Claude Code, Cursor and
-Gemini CLI, Codex CLI and VS Code).
+`intentshield doctor` checks every harness's user and project settings file, then the MCP configs it finds (Claude Code, Cursor,
+Gemini CLI, Codex CLI, Copilot CLI and VS Code).
 - A line is `ok`, `note`, `warn`, `FAIL` or `--` (no IntentShield hooks for that harness). It exits 1 when any line is `FAIL`; `note`
   and `warn` lines do not change the exit code.
 - A `note` line is a measured fact about your harness version (for example that a hook which prints nothing lets the call run). It
@@ -78,7 +78,7 @@ Gemini CLI, Codex CLI and VS Code).
 | `warn <file>: <n> stdio server(s) not behind the transparent proxy, so their tool descriptions go unchecked: <names>` | those servers are not wrapped | `intentshield wrap <file>` |
 | `warn <file>: <n> stdio server(s) not behind the transparent proxy, so their tool descriptions go unchecked, and intentshield wrap skips them as written: <name> (<reason>)` | `wrap` would skip these entries: the command line uses `${...}`, `$VAR` or `%VAR%`, or the entry is malformed | write the entry without the interpolation, or move the value to `env`; `intentshield wrap --dry-run <file>` says what to change |
 | `warn <file>: <n> entry(ies) are not servers a client can start, and intentshield wrap skips them: <name> (<reason>)` | the entry is not an object, or has no `command` or `url`; `wrap` skips it and exits 1, and `scan` lists it as `not scanned: malformed entry` | fix or delete each entry |
-| `-- <file>: <n> HTTP or SSE server(s) (<names>) are not behind the proxy` | nothing checks their tool descriptions; the last line of `doctor` says so too | `intentshield wrap --http <file>`, or [the gateway](gateway.md#real-mcp-proxy) for a server you log in to through the client or that speaks SSE |
+| `-- <file>: <n> HTTP or SSE server(s) (<names>) are not behind the proxy` | nothing checks their tool descriptions; the last line of `doctor` says so too | `intentshield wrap --http <file>`, or [a bridge](layers.md#a-server-with-a-login-or-over-sse) for a server you log in to through the client or that speaks SSE |
 | `warn <pins file>: the proxy blocks <n> tool(s) of <server> that changed since you accepted them` | the server's tool reads differently from what an earlier session served ([the note below](#a-tool-changed-and-is-blocked)) | read the new text in the line; if you trust it, `intentshield scan --accept <server>`, then restart the client |
 | `-- <harness>: its hooks are in <file>, which only a session started with <variable>=<dir> reads`, and a last line `nothing is guarded in this environment` | `install` ran with `CLAUDE_CONFIG_DIR` or `CODEX_HOME` set, and this shell does not have it | set the variable for the harness too, or run `intentshield install <harness>` once without it |
 | `warn <file>: <server>: the proxy hides <n> of its <m> tool(s) (<names>)`, and a last line `the proxy hid <n> tool(s) of your servers, <w> warning(s) above; no check failed` | `doctor --connect` started the server through its proxy, which hid tools whose descriptions matched a rule (see [the note below](#a-tool-has-gone-from-the-clients-list)) | `intentshield scan <file>` names the rules that matched |

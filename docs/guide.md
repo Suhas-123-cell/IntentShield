@@ -12,7 +12,7 @@ third-party hook, and threat memory. Messages and fixes are in [troubleshooting.
 ```sh
 uv tool install intentshield-mcp       # or: pipx install intentshield-mcp
 intentshield demo                      # sample calls through the real hook; nothing runs and no settings change
-intentshield install claude            # or codex, cursor, gemini; add --builtin-tools to guard shell, file and web tools too
+intentshield install claude            # or codex, copilot, cursor, gemini; add --builtin-tools to guard shell, file and web tools too
 intentshield wrap .mcp.json            # put the proxy in front of the stdio servers in a file; unwrap undoes it
 intentshield doctor                    # after you start the harness and send any prompt
 ```
@@ -107,7 +107,7 @@ them. By hand, the entry looks like this:
 Servers reached over HTTP (`"url"`) are left alone unless you add `--http`. The client then starts the proxy, which connects to the
 server with the headers of the entry; their values move to its `env`, as `INTENTSHIELD_HEADER_1` and
 so on. The address, with any key in its path, goes into the proxy's settings, a file that only you can read. This does not work for a server that you log in to through the
-client (OAuth), nor for SSE: guard those with the [gateway](gateway.md#real-mcp-proxy).
+client (OAuth), nor for SSE: those need [a bridge](layers.md#a-server-with-a-login-or-over-sse) or the [gateway](gateway.md#real-mcp-proxy).
 
 **Check the install.** Right after `install`, `intentshield doctor` says that no hook has run yet, which is expected. It prints a `warn`
 line for the first hour after the install and exits 0. Start the
@@ -129,7 +129,7 @@ your allow list is `allow.json`. [SECURITY.md](../SECURITY.md#what-is-stored-loc
 ### Built-in tools and the dangerous-command rules
 
 By default the hooks check MCP calls only. `intentshield install <harness> --builtin-tools` also sends the harness's own shell,
-file and web tools to the hook, which then denies or asks about dangerous commands. It is opt-in and best effort, not a sandbox. It also asks about commands that delete infrastructure or data or publish a package (`terraform destroy`, `kubectl delete`, `DROP TABLE` in `psql`, `npm publish`; [rules](rules.md#the-infrastructure-and-database-rules)); `--no-infra-rules` turns those off.
+file and web tools to the hook, which then denies or asks about dangerous commands. It is opt-in and best effort, not a sandbox: [use one behind it](layers.md#behind-the-hooks-a-sandbox-of-the-operating-system). It also asks about commands that delete infrastructure or data or publish a package (`terraform destroy`, `kubectl delete`, `DROP TABLE` in `psql`, `npm publish`; [rules](rules.md#the-infrastructure-and-database-rules)); `--no-infra-rules` turns those off.
 `INTENTSHIELD_HOOK_BUILTIN_TOOLS=1` sets the same switch on the hook command, but the harness sends these tools only to a hook entry whose
 matcher selects them, which `install --builtin-tools` writes. Every rule, the limits on what is read and what is not read are on one page: [rules.md](rules.md).
 
@@ -520,7 +520,7 @@ exists makes the launcher refuse each call the hook guards, and a wrapped server
 which harnesses have hooks and which files are wrapped.
 
 ```sh
-intentshield uninstall claude         # repeat for codex, cursor and gemini; add --scope project for a project install
+intentshield uninstall claude         # repeat for codex, copilot, cursor and gemini; add --scope project for a project install
 intentshield unwrap .mcp.json         # for each file you wrapped: ~/.claude.json, .cursor/mcp.json, ~/.codex/config.toml, ...
 uv tool uninstall intentshield-mcp    # or: pipx uninstall intentshield-mcp, or pip uninstall intentshield-mcp
 rm -r ~/.intentshield                 # last: the databases, a judge key, the proxy configs and the backups the first two commands read

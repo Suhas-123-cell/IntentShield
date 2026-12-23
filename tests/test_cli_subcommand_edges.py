@@ -192,7 +192,7 @@ def test_doctor_names_the_http_servers_that_are_not_wrapped_and_says_so_in_its_l
     lines = capsys.readouterr().out.splitlines()
     line = next(ln for ln in lines if "HTTP or SSE server(s)" in ln)
     assert "2 HTTP or SSE server(s) (docs, web) are not behind the proxy" in line
-    assert "intentshield wrap --http" in line and "gateway.md#real-mcp-proxy" in line
+    assert "intentshield wrap --http" in line and "layers.md#a-server-with-a-login-or-over-sse" in line
     assert not line.startswith(("warn", "FAIL"))  # information, not a failure
     last = [ln for ln in lines if ln.startswith(("no problems found", "nothing is installed"))][0]
     assert "2 HTTP or SSE server(s) are not behind the proxy and were not checked" in last

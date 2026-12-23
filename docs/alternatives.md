@@ -4,8 +4,8 @@ This page is as read on the projects' public pages on 2026-12-16 to 2026-12-23. 
 own pages are the authority. The table marks IntentShield ahead, level or behind on
 what the pages describe; it is not a measurement, and "ahead" can mean only that a page does not name it.
 
-One guard here was run on the same calls as ours (we wrote them): of 85 harmful calls in cc-safety-net's scope it refused 41;
-our hook (`--builtin-tools`) refused 24 and asked about 36
+Of 85 harmful calls that we wrote for cc-safety-net's scope, it refused 41. Our hook (`--builtin-tools`) refused 24 and
+asked about 36; 29 and 34 after rule changes made with them in view
 ([study](hook-fidelity-report.md#5-how-intentshields-hook-compares-with-other-guards)).
 
 ## Shell and git guards
@@ -83,8 +83,8 @@ a model's judgement of each action, or hooks beyond its five harnesses.
 | Terraform, AWS, gcloud and Azure rules (ours: with `--builtin-tools`, ask only) | cc-safety-net | level |
 | kubectl, docker and SQL client rules (ours: with `--builtin-tools`, ask only) | cc-safety-net | ahead |
 | Packs for backup, storage, DNS, CI, secrets and ansible (ours asks) | dcg | behind |
-| Harnesses (it has hooks for 4) and Windows | cc-safety-net, dcg, ai-guardian | behind |
-| Harnesses with a hook (4 against 1) | Prempti | ahead |
+| Harnesses (ours: hooks for 5) and Windows | cc-safety-net, dcg, ai-guardian | behind |
+| Harnesses with a hook (5 against 1) | Prempti | ahead |
 | Windows | Prempti | behind |
 | Log-only mode for the hooks (TracineHQ's keeps trust-root denies) | TracineHQ, Prempti | level |
 | Decision log | Doberman | level |
@@ -94,7 +94,7 @@ a model's judgement of each action, or hooks beyond its five harnesses.
 | Checks on MCP calls (their pages name none) | cc-safety-net, dcg | ahead |
 | Description pinning and rug-pull checks | Doberman, Pipelock, HOL Guard | level |
 | Model review of whether an action fits the request (ours: an optional judge, off) | harness checks | behind |
-| HTTP MCP servers (ours: `wrap --http`, no OAuth login, no SSE) | Pipelock | behind |
+| HTTP MCP servers (ours: `wrap --http`; OAuth, SSE by a bridge) | Pipelock | behind |
 | Hook plus proxy plus a taint record of untrusted values | Doberman | level |
 | Policy file | Doberman | behind |
 | Log-only mode for the proxy, hash-chained audit log, number of harnesses | Belay | behind |
@@ -107,7 +107,7 @@ a model's judgement of each action, or hooks beyond its five harnesses.
 | Offline scan with no key, SARIF output | Credenzo, Belay | level |
 | Cross-server capability combinations | Credenzo | level |
 | Config-entry checks (its page also lists missing auth and typosquats), a lock file to commit | Credenzo | behind |
-| Clients a scan reads (7 against 14) | Snyk agent-scan | behind |
+| Clients a scan reads (8 against 14) | Snyk agent-scan | behind |
 | `check` on one command (its `explain` also traces the match) | dcg | behind |
 | CI and pre-commit scan (ours: MCP configs only) | dcg | behind |
 | CI integration, package-install checks | HOL Guard | behind |

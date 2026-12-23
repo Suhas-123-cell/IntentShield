@@ -22,6 +22,11 @@ def is_sse(server: dict[str, Any]) -> bool:
     return server.get("type") == "sse" or str(server.get(url_key(server))).rstrip("/").endswith("/sse")
 
 
+def needs_bridge(server: dict[str, Any]) -> bool:
+    """A program between the two could make it a server that the proxy takes (``records.BRIDGE_DOC``)."""
+    return is_sse(server) or any(server.get(key) for key in _CLIENT_LOGIN)
+
+
 def obstacle(server: dict[str, Any]) -> str:
     """Why the proxy cannot stand in front of this HTTP server as its entry is written, or ""."""
     if is_sse(server):

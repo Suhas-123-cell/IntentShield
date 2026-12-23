@@ -17,6 +17,7 @@ from . import hooks, records, remote
 from .hooks import _PROXY, _refuse_ephemeral
 from .records import (
     _SEEN,
+    BRIDGE_DOC,
     GATEWAY_DOC,
     _backup_path,
     _client_data,
@@ -205,15 +206,17 @@ _BY_HAND = ("wrap does not rewrite an HTTP server of a TOML file. Write the entr
 
 def _remote_reason(path: Path, server: dict[str, Any], http: bool) -> tuple[str, bool]:
     """(why ``wrap`` leaves this HTTP server alone or "", whether that is something to fix)."""
+    way = (f"a bridge in front of it helps, see {BRIDGE_DOC}" if remote.needs_bridge(server) else
+           f"guard it with the gateway, see {GATEWAY_DOC}")
     if not http:
         if why := remote.obstacle(server):
-            return f"not a stdio server, and {why} (guard it with the gateway, see {GATEWAY_DOC})", False
+            return f"not a stdio server, and {why} ({way})", False
         if _is_toml(path):
             return f"not a stdio server, and {_BY_HAND}", False
         return ("not a stdio server. `intentshield wrap --http` puts the proxy in front of it too, unless you log in to it "
                 f"through the client ({GATEWAY_DOC})"), False
     if why := remote.obstacle(server):
-        return f"{why} (guard it with the gateway, see {GATEWAY_DOC})", True
+        return f"{why} ({way})", True
     if _is_toml(path):
         return _BY_HAND, True
     if _URL_INTERPOLATION.search(server[remote.url_key(server)]):
@@ -307,7 +310,7 @@ def _say_wrapped(path: Path, wrapped: Wrapped, groups: list[tuple[str, dict[str,
             if over_http:
                 print(f"note: {', '.join(over_http)}: the proxy connects with the headers of the entry only. If you log in to "
                       "one through the client (OAuth), it answers with an error now: run `intentshield unwrap` with "
-                      "`--server NAME`.")
+                      f"`--server NAME`, and put a bridge in front of it ({BRIDGE_DOC}).")
             if len(over_http) < len(wrapped):
                 print("note: a wrapped server sees only the variables in its env entry plus basics such as PATH and HOME, not "
                       "your shell's environment. Name each variable it needs in that env entry "

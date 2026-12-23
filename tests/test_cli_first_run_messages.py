@@ -252,8 +252,8 @@ def test_wrap_points_a_remote_server_to_a_url_not_to_a_path_only_a_clone_has(tmp
     install.wrap(mcp, out_dir=tmp_path / "proxies", proxy="/opt/is/bin/intentshield-mcp", allow_ephemeral=True)
     said = capsys.readouterr().out
     assert "skipped remote: not a stdio server" in said
-    assert "https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/gateway.md#real-mcp-proxy" in said
-    assert " docs/gateway.md" not in said.replace("/blob/main/docs/gateway.md", "")
+    assert "https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/layers.md#a-server-with-a-login-or-over-sse" in said
+    assert "docs/" not in said.replace("/blob/main/docs/layers.md", "")
 
 
 # --- doctor on wrapped servers ----------------------------------------------------------------------------------------------

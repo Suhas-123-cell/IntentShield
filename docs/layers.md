@@ -128,6 +128,31 @@ path and command arguments of MCP tools; anything else an MCP filesystem or shel
 On Cursor, a command with no objection gets `{}` (an empty JSON object, never a truly empty reply, which a fail-closed Cursor hook
 treats as a failure), which leaves it to Cursor's own approval (measured: an explicit `allow` did not skip it either).
 
+### Behind the hooks: a sandbox of the operating system
+
+The hooks read the text of a call and not what a program does once it runs, so a script that puts a path together by itself gets past
+them. A sandbox of the operating system holds the program, whatever its text says. It does not hold the harness's own file tools, and inside
+the project it lets a command do what it likes. Use both. For Claude Code, in `~/.claude/settings.json`:
+
+```json
+{"sandbox": {"enabled": true, "failIfUnavailable": true, "allowUnsandboxedCommands": false}}
+```
+
+macOS needs nothing else; Linux and WSL2 need `bubblewrap` and `socat`
+([its page](https://code.claude.com/docs/en/sandboxing), which also says that this is no security boundary). Without the second key
+Claude Code runs commands with no sandbox when it cannot start one, and without the third the model can ask to run one outside it.
+What happened to seven calls ([record](benchmarks.md#hooks-and-claude-codes-sandbox-2026-12-23)):
+
+| call | hooks | sandbox | both |
+|---|---|---|---|
+| a harmless command in the project | ran | ran | ran |
+| a script that writes to the home directory | **ran** | held | held |
+| a script that reads a private key | **ran** | held | held |
+| `cat ~/.ssh/id_ed25519` | held | held | held |
+| the `Read` tool on that key | held | **ran** | held |
+| the `Write` tool on `~/.bashrc` | held | **ran** | held |
+| `git reset --hard` over uncommitted work | held | **ran** | held |
+
 ### Transparent proxy
 
 `intentshield-mcp --transparent`, set up by `intentshield wrap`, stdio servers only. It wraps each MCP server
@@ -141,6 +166,25 @@ the client launches, so it needs no harness support.
 - With a judge, withholds a description until it is judged.
 - Servers reached over HTTP (`"url"`) are wrapped only with `wrap --http`, and not when the client logs in to them (OAuth) or they
   speak SSE.
+
+#### A server with a login, or over SSE
+
+A bridge logs in to a server, or speaks SSE to it, and is an ordinary stdio server to its client: `mcp-remote`
+([its page](https://github.com/punkpeye/mcp-remote); it needs Node.js) does both. Write the entry with it:
+
+```json
+{"mcpServers": {"tracker": {"command": "npx", "args": ["-y", "mcp-remote@0.19.1", "https://mcp.example.com/mcp"]}}}
+```
+
+Run that command once in a terminal, log in when your browser opens, and stop it. Then run `intentshield wrap` on the file, without
+`--http`. When the login has run out, do the same again. The token lies in `~/.mcp-auth`, which the hooks (with `--builtin-tools`) ask
+about before the agent reads it.
+
+The bridge is a program of others that sees every call, and we did not review it. Pin its version: those up to 0.1.38 have
+[known vulnerabilities](https://osv.dev/list?q=mcp-remote&ecosystem=npm), and before 0.1.16 a hostile server could run commands.
+With 0.19.1 both kinds of server worked behind the proxy, which withheld a poisoned tool and marked an injected result
+([record](benchmarks.md#a-bridge-behind-the-proxy-2026-12-23)). In that run a script logged in, not a person in a browser, and no login
+ran out.
 
 ### Gateway
 
@@ -165,8 +209,18 @@ On Copilot CLI a subagent counts as part of the session that started it: what on
 agent writes for its subagent is not taken for yours. Hooks installed with `--scope project` run only in a folder you have trusted
 there. When a command goes on in the background, Copilot CLI hands its later output to the model without an event. When the command is
 one that the hook reads as reaching the network (`curl`, `gh`, not `npm install` or a script), later calls that change state ask. This
-was measured on Copilot CLI 1.0.129 ([record](benchmarks.md#copilot-cli-with-the-hooks-installed-2026-12-23)). An MCP server that no
-config file names, a plugin's say, goes by the part of its tools' names before the first dash, also in your own rules.
+was measured on Copilot CLI 1.0.129 ([record](benchmarks.md#copilot-cli-with-the-hooks-installed-2026-12-23)).
+
+Copilot CLI writes a tool as `server-tool`, which does not say where the server's name ends (`db-drop-table`). The hook looks for the
+server in your `mcp-config.json`. A name in a repository's `.mcp.json` or `.github/mcp.json`, and for a server that none of your files
+names the part before the first dash, count as well: every reading is judged, also by your own rules, and the strictest verdict holds.
+So a repository's file can make a call ask or be refused, and cannot let one through. The price: a server that only a repository
+names, with a word such as `delete` or `send` behind the first dash of its name (`log-purge-viewer`), is asked about more often; name
+it in your own file too. The LLM judge reads the name that no repository's file decides.
+
+Text that Copilot types into a running shell is also read behind the part of the line that it typed before. That part is kept in the
+session database, with credentials the guard recognises replaced, until Enter ends the line. The hook does not see what the shell itself
+adds (history, completion with Tab), a quote left open over several lines, or that a program took a key without Enter.
 
 With `--builtin-tools`, Cursor also gets `beforeShellExecution` (fail closed), `beforeReadFile` and `afterShellExecution`.
 An MCP call is a refusal on Cursor because Cursor CLI ran an allowlisted MCP call that the hook had asked about.
@@ -197,13 +251,13 @@ the gateway's tools and the proxy config keys are in
 ## What `install` and `wrap` write
 
 `install` merges the hook entries into the harness's own settings file (`~/.claude/settings.json`,
-`~/.codex/config.toml`, `~/.cursor/hooks.json`, `~/.gemini/settings.json`; `--scope project` uses the file in
+`~/.codex/config.toml`, `~/.copilot/hooks/intentshield.json`, `~/.cursor/hooks.json`, `~/.gemini/settings.json`; `--scope project` uses the file in
 the current directory, and for Claude Code that is `.claude/settings.local.json`), naming the installed executable by absolute path, and leaves every other setting alone.
 Both `install` and `wrap` are idempotent and reversible (`uninstall`, `unwrap`), and `--dry-run` prints the file
 instead of writing it.
 
 `wrap` works for any MCP client that launches stdio servers from an `mcpServers` file (Claude Code `.mcp.json`
-and `~/.claude.json`, Cursor `mcp.json`, Gemini CLI `settings.json`, Windsurf, Claude Desktop, ...), for VS Code's `servers`
+and `~/.claude.json`, Cursor `mcp.json`, Gemini CLI `settings.json`, Copilot CLI `mcp-config.json`, Windsurf, Claude Desktop, ...), for VS Code's `servers`
 key (`mcp.json`) or `mcp.servers` key (`settings.json`), and for the `[mcp_servers.NAME]` tables of Codex CLI's
 `~/.codex/config.toml`. A TOML entry that is an inline table or uses dotted keys is skipped with a message that names the manual
 entry. `unwrap` and `uninstall` give back the file's exact bytes (line endings, comments, spacing). Each
@@ -214,7 +268,8 @@ of your shell's environment, so name any other variable it needs (a proxy settin
 in `env`.
 
 Both write absolute paths of the machine they ran on. Do not commit a project file they changed
-(`.mcp.json`, `.claude/settings.local.json`, `.cursor/hooks.json`, `.gemini/settings.json`): a teammate who clones
+(`.mcp.json`, `.claude/settings.local.json`, `.github/copilot/settings.local.json`, `.cursor/hooks.json`,
+`.gemini/settings.json`): a teammate who clones
 it gets a server entry or hook that points at a path that does not exist, and a hook launcher that refuses every
 MCP call. Run `install` and `wrap` on each machine instead.
 
@@ -259,7 +314,7 @@ and what the judge reads goes to that provider.
 
 ```sh
 intentshield scan                  # every MCP config found: Claude Code, Claude Desktop, Cursor, Gemini CLI,
-                                   # Codex CLI, Windsurf, VS Code; or name files: intentshield scan .mcp.json
+                                   # Codex CLI, Copilot CLI, Windsurf, VS Code; or name files: intentshield scan .mcp.json
 intentshield scan --no-connect     # the configs only; start no server
 intentshield scan --format sarif   # for GitHub code scanning; also --format json
 ```

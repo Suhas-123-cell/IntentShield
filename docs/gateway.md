@@ -34,7 +34,7 @@ from a clone, the Gemini proposal path and the REST API. What each placement of 
 - MCP poisoning defense: description scanning with quarantine, cross-server shadowing detection, and rug-pull fingerprints over descriptions, schemas and annotations, kept across restarts (`pin_tools`)
 - Tool-output injection scanning (including user impersonation and task hijack) with session taint, and argument-provenance blocking of attacker-supplied values
 - Self-disclosure parameter redaction: parameters that ask for the agent's model, system prompt or conversation are hidden from the agent and never reach the server with a value
-- Harness hooks for Claude Code, Codex CLI, Cursor and Gemini CLI (`intentshield-hook`), bound to the user's real prompt
+- Harness hooks for Claude Code, Codex CLI, Copilot CLI, Cursor and Gemini CLI (`intentshield-hook`), bound to the user's real prompt
 - Transparent proxy mode (`intentshield-mcp --transparent`) for the MCP servers a harness launches
 - Gemini-native function calling for the web proposal path (the optional LLM judge can also use Groq; see [detectors.md](detectors.md#llm-judge-on-tool-results-plain-language-injections))
 - Evidence-only detection and grounding agents feeding the deterministic policy engine

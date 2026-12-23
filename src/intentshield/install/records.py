@@ -62,6 +62,8 @@ def _exact_text(path: Path) -> str:
 
 # Where the manual way of putting the proxy in front of a server is written down (the wheel carries no docs/ directory).
 GATEWAY_DOC = "https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/gateway.md#real-mcp-proxy"
+# How a server that needs a login, or speaks SSE, gets behind the proxy all the same.
+BRIDGE_DOC = "https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/layers.md#a-server-with-a-login-or-over-sse"
 # What a file that does not parse is told to do instead: `install` prints hook entries, which only the hooks need.
 _BY_HAND_HOOKS = "or add the entries by hand from the output of `intentshield install <harness> --dry-run`"
 _BY_HAND_DRY_RUN = "or add the entries printed above by hand"  # the same command with --dry-run has just printed them

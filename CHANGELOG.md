@@ -31,6 +31,9 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
 - The notice that a background command or a subagent has ended, which Claude Code and Copilot CLI hand to the hooks as if it were your
   prompt, no longer counts as your words. An agent wrote part of that text, and a target it named was then asked about where it had
   been refused, or allowed where it had been asked about ([what is trusted](docs/layers.md#security-boundary)).
+- A read of Copilot CLI's own credential files (`config.json`, `providers.json`, `mcp-config.json` and `mcp-oauth-config/` in
+  `~/.copilot`) is asked about, on every harness, like those of the others.
+- `find . -name rules.json -delete` in a repository with rules of its own is asked about.
 - `git rm` of a harness's hook settings, or of IntentShield's rules in a repository, is asked about.
 - The GitHub Action no longer runs Python modules that lie in the checked repository, and installs only the locked dependencies, by
   their hashes.
@@ -48,6 +51,9 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
   everyone who works there. Such a file can refuse a call, never allow one.
 - `intentshield wrap --http` puts the proxy in front of MCP servers that the client reaches by url, when their headers are in the
   file ([guide](docs/guide.md#guard-an-agent-harness)).
+- How to put a server with an OAuth login, or one over SSE, behind the proxy with a bridge
+  ([measured](docs/layers.md#a-server-with-a-login-or-over-sse)); `wrap` and `doctor` point to it. A read of `~/.mcp-auth`, where the
+  bridge keeps the login, is asked about.
 - GitHub Copilot CLI: `intentshield install copilot`, with `--builtin-tools` for its shell, file and web tools. `scan`, `doctor` and
   `wrap` read its MCP servers. Run with Copilot CLI 1.0.129 and a scripted model
   ([what ran and what did not](docs/benchmarks.md#copilot-cli-with-the-hooks-installed-2026-12-23)).
@@ -61,6 +67,8 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
 - `intentshield scan --accept <server>` finds the proxy's record by itself. `doctor` and `scan` name each tool that the proxy
   blocks because it changed, how it reads now, and the command that accepts it
   ([troubleshooting](docs/troubleshooting.md#a-tool-changed-and-is-blocked)).
+- What Claude Code's own sandbox holds that the hooks cannot, and the other way round, with the settings to use both
+  ([measured](docs/layers.md#behind-the-hooks-a-sandbox-of-the-operating-system)).
 - `doctor` names hooks that were installed for another `CLAUDE_CONFIG_DIR` or `CODEX_HOME`.
 - With `--builtin-tools`, an ask before `git stash drop` and `clear`, `git worktree remove --force`, `rclone purge` and `delete`, and
   before reading your own `~/.cursor/mcp.json` or another client's MCP settings.

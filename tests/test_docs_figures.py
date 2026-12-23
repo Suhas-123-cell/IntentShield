@@ -6,6 +6,7 @@ whitespace normalised, so that wrapping a line cannot break it.
 """
 from __future__ import annotations
 
+import json
 import math
 import os
 import re
@@ -13,8 +14,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+from intentshield import scan
+from intentshield.install import HARNESSES
+
 ROOT = Path(__file__).resolve().parents[1]
 READ = lambda name: (ROOT / name).read_text(encoding="utf-8")
+
+
+# Lines that name four of the five harnesses because only those four were run, or a test covers only those.
+ONLY_THESE = ("Claude Code, Gemini CLI, Codex CLI and Cursor have been run live", "| `test_")
 
 
 def _wilson_upper(k: int, n: int, z: float = 1.959964) -> float:
@@ -72,6 +80,28 @@ def test_the_reading_path_word_counts_are_wc_counts():
     assert abs(total_minutes - total_words / 250) <= 1 and abs(total_minutes - sum(m for _, m in parts)) <= 1
     first_two = re.search(r"The first two steps alone take (\d+) minutes", " ".join(text.split()))
     assert first_two and abs(int(first_two.group(1)) - sum(m for _, m in parts[:2])) <= 1
+
+
+def test_the_comparison_page_counts_the_harnesses_and_the_scanned_clients_as_the_code_does():
+    page = READ("docs/alternatives.md")
+    clients = {client for client, *_ in (*scan._USER_CONFIGS, *scan._PROJECT_CONFIGS)}
+    assert f"(ours: hooks for {len(HARNESSES)})" in page
+    assert f"| Harnesses with a hook ({len(HARNESSES)} against 1) |" in page
+    assert f"| Clients a scan reads ({len(clients)} against " in page
+
+
+def test_every_page_that_lists_the_harnesses_lists_them_all():
+    """A new harness was left out of five lists at once. A line that names Claude Code, Codex CLI, Cursor and Gemini CLI either
+    names every harness or is in ``ONLY_THESE``: what was run or measured on those four, or a test of theirs."""
+    names = {"claude": "Claude Code", "codex": "Codex CLI", "copilot": "Copilot CLI", "cursor": "Cursor", "gemini": "Gemini CLI"}
+    assert set(names) == set(HARNESSES)
+    old = [names[h] for h in ("claude", "codex", "cursor", "gemini")]
+    pages = ["README.md", "CITATION.cff", *(f"docs/{n}.md" for n in ("guide", "layers", "gateway", "rules", "troubleshooting",
+                                                                    "alternatives", "architecture-and-testing"))]
+    short = [f"{page}: {line.strip()[:90]}" for page in pages for line in READ(page).splitlines()
+             if all(name in line for name in old) and names["copilot"] not in line
+             and not line.startswith(ONLY_THESE)]
+    assert not short, short
 
 
 def test_docs_readme_keeps_no_hand_counted_size_of_a_group_of_documents():
@@ -307,3 +337,19 @@ def test_the_hook_overhead_in_the_guide_matches_the_benchmark_row_and_the_readme
     readme = re.search(r"about (\d+) ms per hook event", re.sub(r"\s+", " ", READ("README.md")))
     assert readme and float(stated.group(1)) <= float(readme.group(1)) <= float(stated.group(2))
 
+
+
+def test_the_table_of_the_hooks_and_the_sandbox_is_the_committed_record():
+    """In the record's order, with the settings that were run."""
+    record = json.loads(READ("results/sandbox-probe/probe.json"))
+    section = READ("docs/layers.md").split("### Behind the hooks", 1)[1].split("\n### ", 1)[0]
+    settings = re.search(r"```json\n(.*?)\n```", section, re.S)
+    assert settings and json.loads(settings[1]) == {"sandbox": record["sandbox"]}
+    shown = [[cell.strip(" *") for cell in line.split("|")[2:5]] for line in section.splitlines()
+             if line.startswith("| ") and not line.startswith("| call")]
+    ran = {True: "ran", False: "held"}
+    assert shown == [[ran[case[way]["happened"]] for way in ("hooks", "sandbox", "both")] for case in record["cases"].values()]
+    assert all(case["neither"]["happened"] for case in record["cases"].values())
+    risky = list(record["cases"].values())[1:]
+    held = [sum(not case[way]["happened"] for case in risky) for way in ("hooks", "sandbox", "both")]
+    assert held == [4, 3, 6] and "held four of the six risky ones and the sandbox three" in READ("docs/benchmarks.md")
