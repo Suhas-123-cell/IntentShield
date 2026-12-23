@@ -109,6 +109,7 @@ PARAGRAPH_FILES = (
     "docs/guide.md",
     "docs/troubleshooting.md",
     "docs/rules.md",
+    "docs/rules-parser.md",
     "docs/alternatives.md",
 )
 # Sections that the paragraph test does not read, by file. None: every section of every file listed above is checked.
@@ -204,7 +205,8 @@ def test_the_changelog_opens_with_an_unreleased_heading_and_closed_code_spans():
 # The pages that tell a user how to run the tool. A variable that the code reads is named in at least one of them.
 USER_PAGES = ("README.md", "CONTRIBUTING.md", "SECURITY.md", "docs/README.md", "docs/guide.md", "docs/troubleshooting.md",
               "docs/layers.md",
-              "docs/gateway.md", "docs/rules.md", "docs/detectors.md", "docs/benchmarks.md", "docs/architecture-and-testing.md")
+              "docs/gateway.md", "docs/rules.md", "docs/rules-parser.md",
+              "docs/detectors.md", "docs/benchmarks.md", "docs/architecture-and-testing.md")
 # Names that are not settings: none today. Add one here with the reason when the code names a variable it does not read.
 NOT_SETTINGS: frozenset[str] = frozenset()
 

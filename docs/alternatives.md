@@ -1,11 +1,11 @@
 # Other tools and when to pick them
 
-This page is as read on the projects' public pages on 2026-12-16 to 2026-12-23. Projects change, so their
+All as read on the projects' public pages on 2026-12-16 to 2026-12-23. Projects change, so their
 own pages are the authority. The table marks IntentShield ahead, level or behind on
 what the pages describe; it is not a measurement, and "ahead" can mean only that a page does not name it.
 
-Of 85 harmful calls we wrote for cc-safety-net's scope, it refused 41. Our hook (`--builtin-tools`) refused 24 and
-asked about 36; 29 and 37 after rule changes made with them in view
+Of our 85 harmful calls for cc-safety-net's scope, its code of 2026-10-30 refused 41. Our hook (`--builtin-tools`)
+refused 24 and asked about 36; 29 and 37 after rule changes made with them in view
 ([study](hook-fidelity-report.md#5-how-intentshields-hook-compares-with-other-guards)). Also
 [four guards on published lists](benchmarks.md#four-guards-on-the-command-lists-that-three-of-them-publish-2026-12-23).
 

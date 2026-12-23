@@ -33,7 +33,7 @@ harness: [layers.md](layers.md#what-each-layer-sees-and-stops).
 ## Which files are which
 
 - **Product documentation** (using, checking and changing the tool): the [README](../README.md),
-  [guide.md](guide.md), [rules.md](rules.md), [layers.md](layers.md), [gateway.md](gateway.md), [detectors.md](detectors.md),
+  [guide.md](guide.md), [rules.md](rules.md), [rules-parser.md](rules-parser.md), [layers.md](layers.md), [gateway.md](gateway.md), [detectors.md](detectors.md),
   [benchmarks.md](benchmarks.md), [security-review.md](security-review.md), [alternatives.md](alternatives.md),
   [architecture-and-testing.md](architecture-and-testing.md), [CONTRIBUTING.md](../CONTRIBUTING.md), [SECURITY.md](../SECURITY.md)
   and [CHANGELOG.md](../CHANGELOG.md). A user needs only the README and the guide.
@@ -69,7 +69,8 @@ Where to go next, by what you want:
 - [layers.md](layers.md): what each placement of the guard (hooks, transparent proxy, gateway) sees and stops, what `install`, `wrap`, `scan` and the judge options do in full, and the upstream configuration.
 - [guide.md](guide.md): guarding Claude Code, Codex CLI, Copilot CLI, Cursor, Gemini CLI and OpenCode with hooks and the transparent proxy, what to do when the guard blocks something legitimate, wrapping a third-party hook, scanning the servers you use, the decision log and log-only mode, troubleshooting, and threat memory and packs.
 - [troubleshooting.md](troubleshooting.md): every message of `install`, `wrap`, `scan` and `doctor` with its cause and the command that fixes it, and notes on the longer cases.
-- [rules.md](rules.md): what the hook denies and asks about for shell, file and web tools (`--builtin-tools`), as tables by command class, the infrastructure and database rules, the allow list and the limits on what it reads.
+- [rules.md](rules.md): what the hook denies and asks about for shell, file and web tools (`--builtin-tools`), as tables by command class, the infrastructure and database rules, the allow list and the limits on what it reads. It opens with a table of a dozen lines.
+- [rules-parser.md](rules-parser.md): how a command line is read before the rules judge it, for when a verdict surprises you.
 - [gateway.md](gateway.md): the gateway (an MCP server your agent calls through `intentshield_call`), the dashboard, the REST API, production settings and the Gemini proposal path.
 - [benchmarks.md](benchmarks.md): every benchmark protocol and table (MSB, MCPTox, InjecAgent, AgentDojo, judge, self-disclosure, live harness checks, replayed incidents) and the limits of each.
 - [detectors.md](detectors.md): the optional learned detectors, their training, evaluation, negative results, the adaptive attacker and how the operator teaches them.

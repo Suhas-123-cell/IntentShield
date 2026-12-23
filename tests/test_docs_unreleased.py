@@ -14,15 +14,14 @@ ROOT = Path(__file__).resolve().parents[1]
 # Every Markdown file that describes the product; none may carry an "on main, after <version>" qualifier.
 QUALIFIER_FILES = (
     "README.md", "CONTRIBUTING.md", "SECURITY.md", "docs/guide.md", "docs/troubleshooting.md", "docs/rules.md", "docs/layers.md",
-    "docs/gateway.md",
-    "docs/detectors.md", "docs/alternatives.md",
+    "docs/gateway.md", "docs/rules-parser.md", "docs/detectors.md", "docs/alternatives.md",
     "docs/benchmarks.md", "docs/security-review.md", "docs/architecture-and-testing.md", "docs/hook-fidelity-report.md",
     "docs/hook-fidelity-report-appendix.md", "docs/contribution.md", "results/hook-fidelity/README.md",
 )
 # The pages that tell a reader how to use the tool: none may date a statement by a release ("since 0.4.4", "in 0.4.3 it").
 USAGE_FILES = (
     "README.md", "SECURITY.md", "docs/guide.md", "docs/troubleshooting.md", "docs/rules.md", "docs/layers.md", "docs/gateway.md",
-    "docs/detectors.md",
+    "docs/rules-parser.md", "docs/detectors.md",
     "docs/architecture-and-testing.md", ".github/ISSUE_TEMPLATE/bug_report.md", ".github/ISSUE_TEMPLATE/feature_request.md",
 )
 QUALIFIER = re.compile(r"\bon main,? after \d+\.\d+\.\d+", re.I)
@@ -157,7 +156,7 @@ def test_each_weaker_verdict_the_upgrading_list_shows_as_a_command_is_allowed_by
 
 # One line at the top of each page that describes main, for a reader whose package is the release on PyPI. It is there while the
 # README still has its note, and a release removes the note and these lines together.
-BANNER_PAGES = ("docs/guide.md", "docs/troubleshooting.md", "docs/rules.md", "docs/gateway.md")
+BANNER_PAGES = ("docs/guide.md", "docs/troubleshooting.md", "docs/rules.md", "docs/rules-parser.md", "docs/gateway.md")
 BANNER = re.compile(
     r"^> Describes main; the PyPI release (\d+\.\d+\.\d+) differs: "
     r"see \[CHANGELOG\.md#unreleased\]\(\.\./CHANGELOG\.md#unreleased\)\.$", re.M)

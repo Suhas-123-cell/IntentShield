@@ -148,7 +148,7 @@ Notes on the table above:
 | | `harness/__main__.py` | Runs the hook with `python -m intentshield.harness`. |
 | | `harness/guard.py` | The per-session guard: stored intent and taint, and the checks of calls and results against them. |
 | | `harness/events.py` | A hook event of each harness read as a call, a result or a prompt, and the reply the harness expects. |
-| | `harness/copilot.py` | Copilot CLI: its hook events written as those of Claude Code (argument names, results, the server of an MCP tool), and the replies it reads. |
+| | `harness/copilot.py` | Copilot CLI: its hook events written as those of Claude Code (argument names, results, the server of an MCP tool), and the replies it reads. A name with several readings is judged by each; the LLM judge gets the reading that no repository's file decides. |
 | | `harness/opencode.py` | OpenCode: the events its plugin sends written as those of Claude Code (argument names, the server of an MCP tool). |
 | | `harness/builtin.py` | The built-in tools (`--builtin-tools`) and the MCP tools whose arguments name a command, a path or text to write. |
 | | `harness/store.py` | The sessions database: intent, taint, flags, and when each harness last ran a hook. Kept at a schema version in `PRAGMA user_version`, with ordered migrations; a database from a newer release still works. |

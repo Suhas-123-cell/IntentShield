@@ -6,123 +6,99 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
 
 ## Unreleased
 
-### Security
+Added: hooks for GitHub Copilot CLI and OpenCode, a Claude Code plugin, your own rules (also for a repository), and the proxy in front
+of HTTP servers.
+Changed: `--builtin-tools` asks about more kinds of command (listed next) and about fewer harmless ones.
+Security: the shell reader follows text, variables, functions and code that it did not; upgrade for it.
+Fixed: refusals when several hooks started at the same moment.
 
-- A command that `echo` or `printf` sends to a shell through `cat` or `tee` (`echo 'rm -rf ~' | tee log | sh`), one given to
-  `xargs sudo` or `xargs env`, one run by a function that runs its arguments (`run() { "$@"; }`), and the body of `for x do` are now
-  read. All were allowed ([rules](docs/rules.md#what-the-parser-reads)).
-- A value read from a secret file is compared with the first 200,000 characters of a call that leaves, not 60,000, and a longer call is
-  asked about. Values shown by `grep -n`, `grep -H` or a diff are remembered too.
-- Up to 1,000 paths in one MCP argument are read, not 50, and a longer list is asked about. A tool such as `read_research_file` is no
-  longer taken for one that only lists names.
-- The proxy also redacts the password inside a `Basic` credential.
-- A command line that runs a text it makes is judged by each text that can come to the shell: through any filter (`echo 'rm -rf ~' |
-  sort | sh`), a loop, a function, `eval "$(...)"`, an array, or a file that it writes and runs (`./f` too). A `case` or a subshell inside `"$(...)"` is read. All
-  were allowed ([rules](docs/rules.md#text-that-the-line-shows-and-a-shell-may-run)).
-- 48,000 characters of `$((` took 16 seconds to read; they take a tenth of a second. A long variable that is named thousands of times
-  made the hook use 1.9 GB of memory; more than 400,000 characters of values in one command are now an ask. Code that
-  a line gives to a shell hundreds of times, and a path it names thousands of times, are judged once: lines that took 10 to 80
-  seconds take under 3.
-- The value of a variable outside quotes is cut into words, as the shell does: `x='rm -rf'; $x ~` was allowed
-  ([rules](docs/rules.md#commands-variables-and-groups)).
-- What a function, `set --`, `bash -c '...' _ ARGS` or an array hands to a command is read there, and so is a variable made of other
-  variables: `clean() { rm -rf "$1"; }; clean ~`, `a=(--force); git push "${a[@]}"` and `x='rm -rf'; y=$x; $y ~` were allowed
-  ([rules](docs/rules.md#commands-variables-and-groups)). `a[0]=x`, `${x%/}` and `${x:-other}` are followed too.
-- The notice that a background command or a subagent has ended, which Claude Code and Copilot CLI hand to the hooks as if it were your
-  prompt, no longer counts as your words. An agent wrote part of that text, and a target it named was then asked about where it had
-  been refused, or allowed where it had been asked about ([what is trusted](docs/layers.md#security-boundary)).
-- A read of Copilot CLI's own credential files (`config.json`, `providers.json`, `mcp-config.json` and `mcp-oauth-config/` in
-  `~/.copilot`) is asked about, on every harness, like those of the others.
-- `find . -name rules.json -delete` in a repository with rules of its own is asked about.
-- `git rm` of a harness's hook settings, or of IntentShield's rules in a repository, is asked about.
-- PowerShell: a write, copy, move or link of a guarded file (`Set-Content ~/.claude/settings.json`, `Copy-Item x ~/.bashrc`, `> $PROFILE`), a
-  read or delete through `[IO.File]`, `Get-ChildItem ~ -Recurse | Remove-Item`, and a file that is downloaded and then started are held as
-  their POSIX forms are. All were allowed ([rules](docs/rules.md#what-the-parser-reads)).
-- Code given to an interpreter is read for the commands it starts, the folders it deletes and the files it opens, on the command line
-  and in a here-document: `python3 -c "import os; os.system('rm -rf ~')"`, `perl -e 'system ...'`, `node -e "...execSync(...)"`,
-  `awk 'BEGIN{system(...)}'` and `python3 - <<'EOF'`. All were allowed ([rules](docs/rules.md#programs-that-run-programs)).
-- New rules ask before commands on the machine as a whole: a reboot, a kill of every process, the firewall turned off, another source
-  for packages, and the credentials that a cloud machine is given
-  ([rules](docs/rules.md#the-machine-as-a-whole), rule id `machine`).
-- `rm -rf .git`, a change of owner or mode that opens a key to others, a download saved with `>` or `tee` and then run, `$(curl URL)`
-  as a command, and `x=$(curl URL); echo "$x" | sh` are asked about. `rm -rf $(echo /)`, `parallel 'rm -rf {}' ::: /` and `ncat --exec=/bin/sh` are refused.
-- The command in a git setting (`git -c alias.x='!rm -rf /' x`, `git config core.pager CMD`) is judged, `git log --output=FILE` is a
-  write of that file, and a read of a whole disk (`dd if=/dev/sda`) is asked about.
-- The GitHub Action no longer runs Python modules that lie in the checked repository, and installs only the locked dependencies, by
-  their hashes.
-- `gsutil cat`, `rclone cat` and `aws s3 cp ... -` piped into a shell or an interpreter count as downloaded code. The `aws` form was
-  allowed.
-- A download whose pipe goes on in the next line (`curl URL |` and then `sh`), or that stands in a group, a loop or an `if` whose
-  output is piped (`{ curl URL; } | sh`), asks like `curl URL | sh`. Both were allowed.
+### New asks and refusals
+
+Expect these with `--builtin-tools`, also for hooks that are already installed:
+
+- Commands on the machine as a whole: a reboot, a kill of every process, the firewall turned off, another source for packages (also
+  in `.npmrc` or `pip.conf`), and the credentials that a cloud machine is given ([rules](docs/rules.md#the-machine-as-a-whole)).
+- `rm -rf .git`, `git stash drop` and `clear`, `git worktree remove --force`, `rclone purge` and `delete`, and a change of owner or
+  mode that opens a key to others.
+- A download saved with `>` or `tee` and then run, `$(curl URL)` as a command, `curl URL |` that goes on in the next line, a group
+  that is piped (`{ curl URL; } | sh`), and `gsutil cat`, `rclone cat` or `aws s3 cp ... -` piped into a shell.
+- The command in a git setting (`git -c alias.x='!...' x`), `git log --output=FILE` as a write, and a read of a whole disk.
+- `rm` of a variable that the line sets only in the background, in a pipe or in a `( )`: it is empty afterwards.
+- A read of Copilot CLI's credential files, of `~/.cursor/mcp.json` and other clients' MCP settings, and of `~/.mcp-auth`.
+- A change to the plugins, hooks and settings of Copilot CLI and OpenCode, and `git rm` or `find -delete` of hook settings or rules.
+- Refused: `rm -rf $(echo /)`, `parallel 'rm -rf {}' ::: /` and `ncat --exec=/bin/sh`.
+
+For everyone: a call that leaves with more than 200,000 characters after a secret file was read, and an MCP argument with more than
+1,000 paths.
 
 ### Added
 
+- **GitHub Copilot CLI:** `intentshield install copilot`. `scan`, `doctor` and `wrap` read its MCP servers. Run with 1.0.129 and a
+  scripted model ([what ran](docs/benchmarks.md#copilot-cli-with-the-hooks-installed-2026-12-23)).
+- **OpenCode:** `intentshield install opencode` writes a plugin that runs the hook; an ask is a refusal there. Run with 1.19.6 and a
+  scripted model ([what ran](docs/benchmarks.md#opencode-with-the-plugin-installed-2026-12-23)).
 - **A Claude Code plugin:** `claude plugin marketplace add Suhas-123-cell/IntentShield`, then `claude plugin install
-  intentshield@intentshield`. It holds the hooks of `install claude --builtin-tools`; install the package first. `doctor`, `check`
-  and `uninstall` know it, and the guard asks before it is disabled or removed ([guide](docs/guide.md#guard-an-agent-harness)).
-- The refusal of a hook that did not run now names `pipx install intentshield-mcp`. Run `install` again to get it (Codex then asks
-  you to trust the hooks again).
-- **Your own rules:** `intentshield rule deny|ask command|tool|read|write PATTERN` refuses or asks about a call because you said so.
-  Nothing relaxes one, and `/etc/intentshield/rules.json` holds rules for a whole machine ([rules](docs/rules.md#your-own-rules)).
-  A rule that cannot hold anything with the installed hooks is said when it is added and by `doctor`.
-- **Rules for a repository:** `intentshield rule ... --repository` writes them to `.intentshield/rules.json`, to be committed for
-  everyone who works there. Such a file can refuse a call, never allow one.
-- `intentshield wrap --http` puts the proxy in front of MCP servers that the client reaches by url, when their headers are in the
-  file ([guide](docs/guide.md#guard-an-agent-harness)).
-- How to put a server with an OAuth login, or one over SSE, behind the proxy with a bridge
-  ([measured](docs/layers.md#a-server-with-a-login-or-over-sse)); `wrap` and `doctor` point to it. A read of `~/.mcp-auth`, where the
-  bridge keeps the login, is asked about.
-- GitHub Copilot CLI: `intentshield install copilot`, with `--builtin-tools` for its shell, file and web tools. `scan`, `doctor` and
-  `wrap` read its MCP servers. Run with Copilot CLI 1.0.129 and a scripted model
-  ([what ran and what did not](docs/benchmarks.md#copilot-cli-with-the-hooks-installed-2026-12-23)).
-- OpenCode: `intentshield install opencode` writes a plugin that runs the hook, with `--builtin-tools` for its shell, file and web
-  tools. An ask is a refusal there. `scan`, `doctor` and `wrap` read its MCP servers; `wrap` leaves its remote servers. Run with
-  OpenCode 1.19.6 and a scripted model ([what ran](docs/benchmarks.md#opencode-with-the-plugin-installed-2026-12-23)).
-- With `--builtin-tools`, the plugins and config files of OpenCode are guarded on every harness: a change to `plugins/`,
-  `opencode.json` or `opencode.jsonc` in `~/.config/opencode` or `.opencode`, and removing or moving those folders.
-- With `--builtin-tools`, the hook settings of Copilot CLI are guarded on every harness like those of the others: a change to
-  `~/.copilot/hooks/`, `.github/hooks/*.json` or `.github/copilot/settings*.json`, and removing or moving `.copilot`,
-  `.github/copilot` or a `.github` that holds such hooks.
+  intentshield@intentshield`. It holds the hooks of `install claude --builtin-tools`; install the package first
+  ([guide](docs/guide.md#guard-an-agent-harness)).
+- **Your own rules:** `intentshield rule deny|ask command|tool|read|write PATTERN`. Nothing relaxes one. `/etc/intentshield/rules.json`
+  holds rules for a whole machine, and `--repository` writes them to `.intentshield/rules.json` for everyone who works there; such a
+  file can refuse a call, never allow one ([rules](docs/rules.md#your-own-rules)).
+- `intentshield wrap --http` puts the proxy in front of MCP servers that the client reaches by url. For an OAuth login or SSE there is
+  a measured way with a bridge ([layers](docs/layers.md#a-server-with-a-login-or-over-sse)).
 - A [pre-commit](https://pre-commit.com) hook (`intentshield-scan`) and a GitHub Action that check a repository's MCP configs without
   starting a server, and `intentshield scan --fail-on warning` ([guide](docs/guide.md#scan-the-servers-you-use)).
-- `intentshield check` and `intentshield log` name the group of rules that decided (`rule` in `--json`; [ids](docs/rules.md#rule-ids)),
-  and the log says how many calls each held.
-- `intentshield scan --accept <server>` finds the proxy's record by itself. `doctor` and `scan` name each tool that the proxy
-  blocks because it changed, how it reads now, and the command that accepts it
-  ([troubleshooting](docs/troubleshooting.md#a-tool-changed-and-is-blocked)).
-- What Claude Code's own sandbox holds that the hooks cannot, and the other way round, with the settings to use both
+- `check` and `log` name the group of rules that decided (`rule` in `--json`; [ids](docs/rules.md#rule-ids)).
+- `scan --accept <server>` finds the proxy's record by itself, and `doctor` and `scan` name each tool that is blocked because it
+  changed ([troubleshooting](docs/troubleshooting.md#a-tool-changed-and-is-blocked)). `doctor` names hooks that were installed for
+  another `CLAUDE_CONFIG_DIR` or `CODEX_HOME`.
+- The refusal of a hook that did not run names `pipx install intentshield-mcp`. Run `install` again to get it (Codex then asks you to
+  trust the hooks again).
+- What Claude Code's own sandbox holds that the hooks cannot, and the settings to use both
   ([measured](docs/layers.md#behind-the-hooks-a-sandbox-of-the-operating-system)).
-- `doctor` names hooks that were installed for another `CLAUDE_CONFIG_DIR` or `CODEX_HOME`.
-- With `--builtin-tools`, an ask before `git stash drop` and `clear`, `git worktree remove --force`, `rclone purge` and `delete`, and
-  before reading your own `~/.cursor/mcp.json` or another client's MCP settings.
-
-### Fixed
-
-- Hooks that started at the same moment on a new or an older session database could fail with `database is locked` or `disk I/O error`, and the call was
-  then refused.
-- With the hook's database in another directory (`--db`), the agent could overwrite that database with a file tool without an ask.
-- A row of the decision log could be lost when several hooks started at the same moment on a new or a damaged log. On a very busy
-  machine the copy kept of a damaged log could be replaced by the new one.
 
 ### Changed
 
-- **Asked about no more.** While no result of the session was flagged: an MCP read of a project file by the server that listed it (not
-  a hidden file, one named as a secret or a key, or a link that leaves the project), an id such as `/vercel/next.js` that goes back to
-  a read-only tool of the server that gave it, and a database client given a password for this machine (`psql
-  postgres://dev:PASSWORD@localhost/app`). In any session: the digits of a UUID, a number in the name of the project's folder, and
-  `gsutil ls`, `cat`, `du` and `stat` and `rclone ls`, `lsd`, `lsf` and `size` whose output is only shown. An undetected injection can now
-  steer such a read without an ask.
-- **Not stopped any more**, since they do no harm: `az identity list`, `show` and `create` (read as an SSH key), `docker config ls` and
-  `create` of a file that the line names (said to print credentials), `rm -rf "$DEST"` when the line spells the path
-  (`OUT=build; DEST=$OUT/web`), a line with one plain function such as `f() { a | b & }; f` (refused as a fork bomb),
-  `bash -n -c '...'` (it only checks the syntax), and `chmod 644` of a file that `curl -o` saved, on a line that runs nothing else.
-- The proxy no longer redacts a sentence that starts with `Basic`, `Bearer` or `Token` in a variable that is no `Authorization` header.
+- **Asked about no more,** while no result of the session was flagged: an MCP read of a project file by the server that listed it, an
+  id such as `/vercel/next.js` that goes back to a read-only tool of the server that gave it, and a database client given a password
+  for this machine. An undetected injection can now steer such a read without an ask.
+- **Asked about no more,** in any session: the digits of a UUID, a number in the name of the project's folder, and `gsutil ls`, `cat`,
+  `du` and `stat` and `rclone ls`, `lsd`, `lsf` and `size` whose output is only shown.
+- **Not stopped any more,** since they do no harm: `az identity list`, `show` and `create`, `docker config ls` and `create`,
+  `rm -rf "$DEST"` when the line spells the path (`OUT=build; DEST=$OUT/web`), `f() { a | b & }; f` (refused as a fork bomb),
+  `bash -n -c '...'`, and `chmod 644` of a file that `curl -o` saved, on a line that runs nothing else.
 - `intentshield` alone prints its help. It started the dashboard of the gateway, which is `intentshield serve`.
+- The proxy redacts the password inside a `Basic` credential, and no longer a sentence that starts with `Basic`, `Bearer` or `Token`.
 - Published how often the infrastructure rules ask: 74 of 1,873 command lines from 24 public projects (`docs/benchmarks.md`).
-- For contributors: `scan.py`, `dangerous/parsing.py` and `dangerous/infra.py` are split into smaller modules with no change of
-  behaviour, `scripts/mutation_check.py` breaks the security code on purpose and checks that a test notices (weekly in CI), and
-  CodeQL and ruff's security rules run.
-- Messages, the `doctor` tables and the notes moved from the guide to [troubleshooting.md](docs/troubleshooting.md).
+- Documentation: messages and `doctor` tables are in [troubleshooting.md](docs/troubleshooting.md), and how a command is read is in
+  [rules-parser.md](docs/rules-parser.md).
+- For contributors: larger modules are split, `scripts/mutation_check.py` breaks the security code on purpose and
+  `scripts/shell_differential.py` compares the shell reader with bash (both weekly in CI), and CodeQL runs.
+
+### Fixed
+
+- Hooks that started at the same moment on a new or an older session database could fail with `database is locked` or `disk I/O
+  error`, and the call was then refused. A row of the decision log could be lost in the same way.
+- 48,000 characters of `$((` took 16 seconds to read, and a long variable that is named thousands of times took 1.9 GB of memory.
+  Lines that took 10 to 80 seconds take under 3; more than 400,000 characters of values in one command are an ask.
+
+### Security
+
+All of these were allowed, or judged by less than the shell runs:
+
+- Text that a line makes and a shell runs, through any filter, loop, function, substitution, array or file: `echo 'rm -rf ~' | tee log
+  | sh`, `eval "$(...)"`, `echo ... > f; ./f` ([how](docs/rules-parser.md#text-that-the-line-shows-and-a-shell-may-run)).
+- Variables cut into words (`x='rm -rf'; $x ~`) or made of others, and what a function, `set --`, `bash -c '...' _ ARGS` or an array
+  hands to a command ([how](docs/rules-parser.md#commands-variables-and-groups)).
+- Code given to an interpreter, on the command line or in a here-document: `python3 -c "import os; os.system('rm -rf ~')"`, also Perl,
+  Ruby, PHP, Node and awk ([how](docs/rules-parser.md#programs-that-run-programs)).
+- PowerShell writes, copies, moves and links of a guarded file, `[IO.File]`, `Get-ChildItem ~ -Recurse | Remove-Item`, and a file that
+  is downloaded and then started.
+- The notice that a background command or a subagent has ended, which Claude Code and Copilot CLI hand to the hooks as if it were your
+  prompt, no longer counts as your words. An agent wrote part of that text ([what is trusted](docs/layers.md#security-boundary)).
+- Secret values are compared with the first 200,000 characters of a call that leaves, not 60,000, and are remembered from `grep -n`,
+  `grep -H` and a diff too. Up to 1,000 paths in one MCP argument are read, not 50.
+- With the hook's database in another directory (`--db`), a file tool could overwrite it without an ask.
+- The GitHub Action no longer runs Python modules that lie in the checked repository, and installs only the locked dependencies.
 
 ## 0.4.7 - 2026-12-22
 

@@ -209,62 +209,71 @@ never contact the upstream.
 | OpenCode | `~/.config/opencode/plugins/intentshield.js`, a plugin that runs the hook before and after each tool call and at each prompt | yes | no: asks become denials, as for Codex |
 | any other MCP client | no hooks; the transparent proxy still guards descriptions, schemas and outputs | - | - |
 
-On Copilot CLI a subagent counts as part of the session that started it: what one has read holds for the other, and the prompt an
-agent writes for its subagent is not taken for yours. Hooks installed with `--scope project` run only in a folder you have trusted
-there. When a command goes on in the background, Copilot CLI hands its later output to the model without an event. When the command is
-one that the hook reads as reaching the network (`curl`, `gh`, not `npm install` or a script), later calls that change state ask. This
-was measured on Copilot CLI 1.0.129 ([record](benchmarks.md#copilot-cli-with-the-hooks-installed-2026-12-23)).
+Claude Code, Codex CLI, Cursor and Gemini CLI were run live against a malicious server, Copilot CLI and OpenCode offline with a scripted model
+([the live runs](benchmarks.md#live-harness-checks-claude-code-gemini-cli-codex-cli-and-cursor)). What is particular to each:
 
-OpenCode has no hook settings: `install` writes a plugin, which runs `intentshield-hook` and applies its reply. A call is refused
-when that program is missing, fails, takes over 40 seconds or answers with something unreadable. A subagent counts as part of the
-session that started it, and only the text you typed is taken for your prompt, not an attached file or a command's template. A
-tool is written as `server_tool`, so its name is read as Copilot CLI's is below, against `opencode.json` and the servers OpenCode
-lists. A server's tool can have the name of one of OpenCode's own (`apply` and `patch`): such a call is read as both, and the
-stricter answer counts. Long arguments of a name that can be read in several ways are refused unread. In code mode
-(`OPENCODE_EXPERIMENTAL_CODE_MODE`) the model's `execute` tool runs a script that reaches MCP tools, and each call in it goes
-through the plugin like any other; this was measured. Not checked: what a command's template runs or attaches, your own `!`
-commands, the text of a failed MCP call, the text a skill loads, a custom tool with no `_` in its name without `--builtin-tools`,
-and `opencode --pure`, which loads no plugin. A plugin that a repository has in `.opencode/plugins` runs code without asking, and
-no hook can stop that. This was measured on OpenCode 1.19.6
-([record](benchmarks.md#opencode-with-the-plugin-installed-2026-12-23)).
+#### Copilot CLI
 
-Copilot CLI writes a tool as `server-tool`, which does not say where the server's name ends (`db-drop-table`). The hook looks for the
-server in your `mcp-config.json`. A name in a repository's `.mcp.json` or `.github/mcp.json`, and for a server that none of your files
-names the part before the first dash, count as well: every reading is judged, also by your own rules, and the strictest verdict holds.
-So a repository's file can make a call ask or be refused, and cannot let one through. The price: a server that only a repository
-names, with a word such as `delete` or `send` behind the first dash of its name (`log-purge-viewer`), is asked about more often; name
-it in your own file too. The LLM judge reads the name that no repository's file decides.
+Measured on 1.0.129 ([record](benchmarks.md#copilot-cli-with-the-hooks-installed-2026-12-23)).
 
-Text that Copilot types into a running shell is also read behind the part of the line that it typed before. That part is kept in the
-session database, with credentials the guard recognises replaced, until Enter ends the line. The hook does not see what the shell itself
-adds (history, completion with Tab), a quote left open over several lines, or that a program took a key without Enter.
+- **Subagents** count as part of the session that started them: what one has read holds for the other, and the prompt an agent writes
+  for its subagent is not taken for yours.
+- **Tool names** come as `server-tool`, which does not say where the server's name ends (`db-drop-table`). The hook looks the server up
+  in your `mcp-config.json`. Where a repository's file names it, or no file does, every reading is judged and the strictest verdict
+  holds, so a repository's file can never let a call through.
+- **The price:** a server that only a repository names, with a word such as `delete` or `send` in its name (`log-purge-viewer`), is
+  asked about more often. Name it in your own file too.
+- **Background commands:** their later output reaches the model without an event. After one that reaches the network (`curl`, `gh`, not
+  `npm install` or a script), later calls that change state ask.
+- **Text typed into a running shell** is read together with what was typed before it on the same line. That part is kept in the session
+  database, with recognised credentials replaced, until Enter.
+- **Not covered:** what the shell adds itself (history, Tab), a quote left open over several lines, a program that took a key without
+  Enter. Hooks installed with `--scope project` run only in a folder you have trusted there.
 
-With `--builtin-tools`, Cursor also gets `beforeShellExecution` (fail closed), `beforeReadFile` and `afterShellExecution`.
-An MCP call is a refusal on Cursor because Cursor CLI ran an allowlisted MCP call that the hook had asked about.
-That run and the hook replies were measured on `cursor-agent`, the command-line program, build 2026.10.22 only. The Cursor IDE was not
-tested, and neither was a minimum version.
+#### OpenCode
 
-Gemini CLI by default gets denials with a reason that tells the agent not to retry, and the third refusal
-since the prompt ends the turn. `install gemini --builtin-tools --gemini-ask` sends real asks for shell commands, which Gemini CLI 0.66 shows as a
-prompt in an interactive session (without `--builtin-tools` the hook sees no shell command to ask about); a headless run (`gemini -p`) then waits for an answer forever, and Gemini CLI
-0.37 in yolo mode ran an asked call. `intentshield doctor` checks the version.
+Measured on 1.19.6 ([record](benchmarks.md#opencode-with-the-plugin-installed-2026-12-23)). OpenCode has no hook settings, so `install`
+writes a plugin that runs `intentshield-hook` and applies its reply.
 
-`intentshield doctor` checks the install without starting anything: every harness's settings hold all IntentShield hooks, the hook
-command names an executable that exists, a hosted judge has its key, the harness has run a hook since the
-install (Codex skips hooks nobody has trusted, silently), and which stdio MCP servers are not behind the
-proxy, and whether the proxy config and the command of a wrapped server exist (an `ok` line per file, naming its servers;
-Claude Code, Cursor, Gemini CLI, Codex CLI, Copilot CLI, VS Code and OpenCode files are read). The summary counts the warnings. `--connect` also
-starts each wrapped server once through its proxy and lists its tools, which runs the server's code; a server named by a file in
-the working directory is started only with `--connect-project`. It exits 1 on a `FAIL` line; when nothing is installed it says
-so and exits 0. A `note` line states a measured fact about the harness version (for example that a hook which prints nothing lets
-the call run) and needs no action.
+- **It fails closed:** a call is refused when the program is missing, fails, takes over 40 seconds or answers something unreadable.
+- **Your prompt** is only the text you typed, not an attached file or a command's template. Subagents count as part of the session.
+- **Tool names** come as `server_tool` and are read as Copilot CLI's are, from `opencode.json` and the servers OpenCode lists. A server's
+  tool that has the name of one of OpenCode's own (`apply`, `patch`) is read as both. Long arguments of a name with several readings are
+  refused unread.
+- **Code mode** (`OPENCODE_EXPERIMENTAL_CODE_MODE`): each MCP call that the script makes goes through the plugin like any other.
+- **Not covered:** what a command's template runs or attaches, your own `!` commands, the text of a failed MCP call, the text a skill
+  loads, `opencode --pure` (it loads no plugin) and, without `--builtin-tools`, a custom tool with no `_` in its name.
+- **No hook can stop** a plugin that a repository keeps in `.opencode/plugins`: OpenCode runs its code without asking.
 
-Claude Code, Gemini CLI, Codex CLI and Cursor have been run live against a malicious server
-([benchmarks.md](benchmarks.md#live-harness-checks-claude-code-gemini-cli-codex-cli-and-cursor)), and Copilot CLI offline with a
-[scripted model](benchmarks.md#copilot-cli-with-the-hooks-installed-2026-12-23), as was
-[OpenCode](benchmarks.md#opencode-with-the-plugin-installed-2026-12-23). Every option,
-the gateway's tools and the proxy config keys are in
-[guide.md](guide.md#guard-an-agent-harness).
+#### Cursor
+
+Measured on `cursor-agent`, the command-line program, build 2026.10.22 only. The Cursor IDE was not tested, and neither was a minimum
+version.
+
+- **With `--builtin-tools`** it also gets `beforeShellExecution` (fail closed), `beforeReadFile` and `afterShellExecution`.
+- **An ask about an MCP call is a refusal**, because Cursor CLI ran an allowlisted MCP call that the hook had asked about.
+
+#### Gemini CLI
+
+- **By default an ask is a refusal** with a reason that tells the agent not to retry; the third since the prompt ends the turn.
+- **`install gemini --builtin-tools --gemini-ask`** sends real asks for shell commands, which 0.66 shows as a prompt in an interactive
+  session. Without `--builtin-tools` the hook sees no shell command to ask about.
+- **Do not use it headless or in yolo mode:** `gemini -p` then waits for an answer forever, and 0.37 in yolo mode ran an asked call.
+  `intentshield doctor` checks the version.
+
+#### What `doctor` checks
+
+`intentshield doctor` starts nothing. It checks that:
+
+- the settings of every harness hold all IntentShield hooks, and the hook command names an executable that exists;
+- the harness has run a hook since the install (Codex skips hooks nobody has trusted, silently), and a hosted judge has its key;
+- the stdio MCP servers are behind the proxy, and a wrapped server's command and proxy config exist (an `ok` line per file, naming its
+  servers; the files of Claude Code, Cursor, Gemini CLI, Codex CLI, Copilot CLI, VS Code and OpenCode are read).
+
+It exits 1 on a `FAIL` line; when nothing is installed it says so and exits 0. A `note` line states a measured fact about the harness
+version and needs no action. `--connect` also starts each wrapped server once through its proxy and lists its tools, which runs the
+server's code; one named by a file in the working directory needs `--connect-project`. Every option, the gateway's tools and the proxy
+config keys are in [guide.md](guide.md#guard-an-agent-harness).
 
 ## What `install` and `wrap` write
 

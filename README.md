@@ -15,8 +15,8 @@ of a stdio MCP server and checks its tool descriptions and results.
 The hook reads your prompt to tell which values and text in a call came from you, and asks about an MCP tool whose name says it
 destroys something you did not ask for. It does not otherwise judge whether a call fits your request. The optional *gateway*, an MCP
 server of IntentShield's own forwarding the agent's calls, compares each call with the request the model states. The
-default hook install runs rules and a memory of attacks they confirmed, with no trained model or LLM judge. One author
-([process][authorship]).
+default hook install runs rules and a memory of attacks they confirmed, with no trained model or LLM judge. **Status:** beta, one
+maintainer ([process][authorship]).
 
 Shell guards (cc-safety-net, dcg) cover more shell commands, scanners (Snyk agent-scan) analyse servers, and HOL Guard, Pipelock,
 Doberman and Belay also check MCP calls live: [other tools][alternatives], [the hook study](#the-hook-study).
@@ -29,7 +29,7 @@ Needs Python 3.11+ and [uv][uv] (or `pipx`).
 uv tool install intentshield-mcp   # or: pipx install intentshield-mcp
 intentshield demo                  # sample calls through the real hook; nothing runs, no settings change
 intentshield check 'rm -rf ~'      # what the shell rules say about one command; it is not run
-intentshield install claude        # the hook, for MCP calls; or codex, copilot, cursor, gemini, opencode
+intentshield install claude        # the hook, for MCP calls; or codex, cursor, gemini (after 0.4.7: copilot, opencode)
                                    # add --builtin-tools for shell, file and web tools (best effort)
 intentshield wrap .mcp.json        # the proxy, on your MCP servers' file
 intentshield-mcp-verify --demo --stdio --summary   # optional: checks the proxy against a bundled demo server
@@ -39,7 +39,8 @@ Options of `install`: `--scope project` guards this directory only (not Codex), 
 block (`intentshield log`), and `--no-infra-rules` with `--builtin-tools` drops the asks before `terraform destroy`,
 `kubectl delete`, `DROP TABLE` and `npm publish`. Claude Code can also load the hooks as a [plugin][guide-harness].
 
-> **PyPI has 0.4.7**, which predates some of this page: see [Unreleased](https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#unreleased).
+> **PyPI has 0.4.7**, without `copilot`, `opencode`, `wrap --http` and the plugin:
+> see [Unreleased](https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#unreleased).
 
 What you should see:
 - `demo` prints an `allow`, an `ask` and a `deny` with the rule's reason, then a `deny` for an MCP call, and exits 0.
@@ -98,7 +99,7 @@ intentshield scan .mcp.json          # a project .mcp.json is started only when 
 `wrap` rewrites each stdio server to start through `intentshield-mcp --transparent`, which hides poisoned or changed tool
 descriptions and flags injected results. A tool that changed since an earlier session stays blocked until
 `intentshield scan --accept` takes it. HTTP servers (`"url"`) need `wrap --http`; a login through the client
-(OAuth) does not reach the proxy ([gateway][gateway-proxy]). `doctor` prints the exact `wrap` command for each config file it finds.
+(OAuth) does not reach the proxy ([a bridge does][bridge]). `doctor` prints the exact `wrap` command for each config file it finds.
 
 `scan` and `doctor --connect` do not start servers named by a config in the current directory unless you name the file
 (`intentshield scan .mcp.json`) or pass `--connect-project`. `install` and `wrap` write absolute paths of this machine, so do
@@ -129,7 +130,7 @@ The first and third figures come from small sets written for this repository; th
 - **Asks on shell, file and web tools (`--builtin-tools`):** 1 of 25 shell commands in the bundled sample sessions asked and none was
   denied (`benchmarks/shell_replay.py`). On a 214-call set, 5 of 110 benign calls asked and none was denied ([appendix][appendix]).
 - **Asks before infrastructure deletes (part of `--builtin-tools`):** 74 of 1,873 command lines (4.0%) from 24 public projects' own
-  files asked, and each of the 73 removes something ([how it was counted][benchmarks]).
+  files asked, and each removes something ([how][benchmarks]).
 - **Asks on MCP calls:** a call asks when its address, path or recipient came only from a tool result, until you name it in your
   prompt, or a destroying tool was not asked for. On the benchmark tasks the gateway held 0.69 to 2.00 benign calls per case ([Results](#results)).
 - **What an ask looks like.** A prompt on Claude Code 2.1.85 or later in an interactive session, and on Copilot CLI; a refusal on Codex
@@ -147,9 +148,9 @@ The first and third figures come from small sets written for this repository; th
   [gateway.md][gateway] and [layers.md][layers].
 - [alternatives.md][alternatives], [benchmarks.md][benchmarks] (protocols and limits) and the [hook study report][report].
 - [SECURITY.md][security], [CONTRIBUTING.md][contributing], [CHANGELOG.md][changelog], [CITATION.cff][citation].
-  Licence: Apache-2.0, [LICENSE][licence].
+  Licence: [Apache-2.0][licence].
 
-The package is in `src/intentshield/`. Most files in the repository are the study's data in `results/`, which it does not ship.
+Most files in the repository are the study's data in `results/`; the package (`src/intentshield/`) does not ship them.
 
 ## What is stored locally
 
@@ -173,7 +174,7 @@ uv tool uninstall intentshield-mcp; rm -r ~/.intentshield         # last
 Give `install` the options you used before: leaving out `--builtin-tools`, `--no-infra-rules` or `--log-only` undoes it.
 
 From an earlier 0.4.x, see the upgrade notes for [0.4.5][upgrade-045], [0.4.4][upgrade-044] and
-[0.4.3][upgrade-043]. Full steps: [Upgrading and removing][upgrading].
+[0.4.3][upgrade-043]. Full steps: [guide][upgrading].
 
 ## Results
 
@@ -230,7 +231,7 @@ model on macOS. Every count and caveat: [report][report].
 [guide]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/guide.md
 [wrap-hook]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/guide.md#wrapping-a-third-party-hook
 [gateway]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/gateway.md
-[gateway-proxy]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/gateway.md#real-mcp-proxy
+[bridge]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/layers.md#a-server-with-a-login-or-over-sse
 [layers]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/layers.md
 [benchmarks]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/benchmarks.md
 [report]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/hook-fidelity-report.md

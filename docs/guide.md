@@ -87,11 +87,12 @@ file (`--scope project` for the current directory, which for Claude Code is `.cl
 cannot ask; `--gemini-ask` (with `--builtin-tools`) for interactive Gemini CLI 0.66 or later, see [layers.md](layers.md#what-each-harness-lets-the-guard-do)); `intentshield uninstall <harness>` removes them. For a manual install the same entries are in
 `configs/harness/` of a repository clone (`install --dry-run` prints them); they call `intentshield-hook` by name, so put the install's `bin` on the harness's `PATH`.
 
-**As a Claude Code plugin.** Install the package first; the plugin holds only the hooks of `install claude --builtin-tools`.
+**As a Claude Code plugin.** Install the package first; the plugin holds only the hooks of `install claude --builtin-tools`, and
+the `doctor` of 0.4.7 does not see it.
 Then run `claude plugin marketplace add Suhas-123-cell/IntentShield` and `claude plugin install intentshield@intentshield`. Use it
 or `install`, not both; `claude plugin uninstall intentshield@intentshield` removes it. Not tried on Windows.
 
-The per-harness table (hook config, argument rewriting, asking the user) is in
+The per-harness table is in
 [layers.md](layers.md#what-each-harness-lets-the-guard-do).
 
 The proxy layer needs no harness support at all: `intentshield wrap <file>` rewrites every stdio

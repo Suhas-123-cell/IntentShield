@@ -51,7 +51,8 @@ from a clone, the Gemini proposal path and the REST API. What each placement of 
 ## Real MCP proxy
 
 IntentShield is an MCP server to the agent and an MCP client to the guarded
-upstream server. The agent never receives a direct upstream connection.
+upstream server. The agent never receives a direct upstream connection. For a server that needs an OAuth login, or one over SSE, see
+[the bridge](layers.md#a-server-with-a-login-or-over-sse).
 
 **From a clone.** This section, [Production settings](#production-settings) and [Run locally](#run-locally) are written for
 a repository clone: they use `.venv/bin/<tool>` and `configs/...` paths. With a pip install, drop the `.venv/bin/`

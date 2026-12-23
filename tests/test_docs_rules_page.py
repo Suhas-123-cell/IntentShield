@@ -10,8 +10,11 @@ from pathlib import Path
 
 import pytest
 
+from intentshield.harness import HarnessGuard, handle
+
 ROOT = Path(__file__).resolve().parents[1]
-RULES = (ROOT / "docs" / "rules.md").read_text(encoding="utf-8")
+# with the page that holds how a command is read
+RULES = "\n".join((ROOT / "docs" / name).read_text(encoding="utf-8") for name in ("rules.md", "rules-parser.md"))
 GUIDE = (ROOT / "docs" / "guide.md").read_text(encoding="utf-8")
 TROUBLESHOOTING = (ROOT / "docs" / "troubleshooting.md").read_text(encoding="utf-8")
 
@@ -31,6 +34,20 @@ def test_every_rule_table_has_a_class_a_verdict_and_a_reason():
         for cells in rows:
             assert len(cells) == 3 and all(cells), (name, cells)
             assert cells[1] in {"deny", "ask", "allow"}, (name, cells)
+
+
+def test_the_table_at_the_top_says_what_the_hook_does(tmp_path):
+    rows = [[cell.strip() for cell in re.split(r"(?<!\\)\|", line.strip("|"))]
+            for line in RULES.split("\n## The rules at a glance\n")[1].split("\n## ")[0].splitlines() if line.startswith("|")][2:]
+    commands = [(command.replace("\\|", "|"), row[1]) for row in rows for command in re.findall(r"`([^`]+)`", row[2])]
+    assert len(rows) > 10 and len(commands) > 30 and {verdict for _, verdict in commands} == {"deny", "ask", "allow"}
+    guard = HarnessGuard(tmp_path / "hooks.db", builtin_tools=True)
+    for command, verdict in commands:
+        event = {"hook_event_name": "PreToolUse", "session_id": "s", "cwd": "/work/app", "tool_name": "Bash",
+                 "tool_input": {"command": command}}
+        reply = handle("claude", event, guard) or {}
+        assert reply.get("hookSpecificOutput", {}).get("permissionDecision", "allow") == verdict, command
+    guard.close()
 
 
 def test_the_page_carries_no_release_history():
