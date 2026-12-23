@@ -1,7 +1,5 @@
 # How a command is read
 
-> Describes main; the PyPI release 0.5.0 differs: see [CHANGELOG.md#unreleased](../CHANGELOG.md#unreleased).
-
 The rules for shell commands ([rules.md](rules.md)) judge what the shell would do. This page says how a command line is read before
 they see it: which spellings count as the same command, and which are not followed. You need it when a verdict surprises you, or to
 change the reader. A size limit that is passed is an ask ([limits](rules.md#limits-on-what-is-read)), and what is not read at all is

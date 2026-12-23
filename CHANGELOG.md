@@ -6,11 +6,14 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
 
 ## Unreleased
 
-Security: a `cd` or a variable that the shell forgets no longer relaxes the commands after it.
+## 0.5.1 - 2026-12-23
+
+Security: a `cd` or a variable that the shell forgets no longer relaxes the commands after it; upgrade for it.
 Changed: four asks of ordinary work are gone.
+There is nothing to run after the upgrade: installed hooks and wrapped servers keep working.
 
 - **Security:** a `cd` or an assignment in a comment, a `( )`, a pipe, a background list or a function counted for the commands after
-  it. `(cd /tmp/w); rm -rf .git` was allowed and asks, and so was `D=~; (D=build); rm -rf "$D"`, which is refused
+  it. `(cd /tmp/w); rm -rf .git` was allowed and is asked about; `D=~; (D=build); rm -rf "$D"` was allowed and is refused
   ([details](docs/rules-parser.md#the-directory-and-the-variables-that-the-shell-keeps)).
 - `rm -rf "$tmp"` is not asked about after `tmp=$(mktemp -d)` ([when](docs/rules-parser.md#a-temporary-directory)).
 - While no result of the session was flagged, an MCP call is not asked about for the link of a pull request or an issue that the

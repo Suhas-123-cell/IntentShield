@@ -1,7 +1,5 @@
 # Running IntentShield: hooks, proxy and scan
 
-> Describes main; the PyPI release 0.5.0 differs: see [CHANGELOG.md#unreleased](../CHANGELOG.md#unreleased).
-
 This guide covers what the [README](../README.md) leaves out: guarding an agent harness with hooks and the
 transparent proxy, what to do when the guard blocks something legitimate, scanning the servers you already use, wrapping a
 third-party hook, and threat memory. Messages and fixes are in [troubleshooting.md](troubleshooting.md). The gateway, dashboard, REST API and production settings are in
