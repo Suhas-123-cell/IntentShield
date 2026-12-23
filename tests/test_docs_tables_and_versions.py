@@ -229,8 +229,7 @@ def test_the_page_on_other_tools_is_linked_from_both_front_pages():
 
 def test_the_page_on_other_tools_is_dated_short_and_makes_no_ranking_or_count_claims():
     flat = " ".join(ALTERNATIVES.split())
-    assert "as read on the projects' public pages on 2026-12-16" in flat
-    assert "and on 2026-12-17 for Doberman, ai-guardian and Prempti, for Belay and for how dcg allows a command and fails" in flat
+    assert re.search(r"as read on the projects' public pages on 20\d\d-\d\d-\d\d to 20\d\d-\d\d-\d\d\.", flat)
     assert "their own pages are the authority" in flat
     assert len(ALTERNATIVES.split()) <= 1350, len(ALTERNATIVES.split())   # 1200 before Belay was added
     assert not re.search(r"\bstars?\b|\bforks\b|\bcommits\b|\u2605", flat, re.I)

@@ -217,6 +217,16 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
   gets one verdict in every shape. `$"..."` is read as `"..."` (`rm -rf $"/"` is `rm -rf /`). `sh` is read as bash reads it.
 - The value of a variable that stands outside double quotes is also read cut into words, as `bash` cuts it: `x='rm -rf'; $x ~` is
   `rm -rf ~`, and `rm -rf "$x"` names one file. The stricter of the two verdicts counts.
+- A variable made of others on the line is followed too (`y=$x`, `t="${b}etc"`, `for d in $dirs`, `o+=f`).
+- **Functions, arguments and arrays** are filled in where they are used, and the line is then read once more:
+  - the arguments of a function that the line defines: `clean() { rm -rf "$1"; }; clean ~` is `rm -rf ~`, also with `$@`, `${1:-x}`,
+    `"${@:2}"`, `shift`, a loop over the arguments and a function that calls another one;
+  - those of `set -- ...` and of a shell's code (`bash -c 'rm -rf "$1"' _ ~`, also after `find -exec`);
+  - the words of an array: `a=(--force); git push "${a[@]}"`, `a+=(...)`, `${a[1]}`, `${a[@]:1}`.
+
+  The stricter of the two verdicts counts. IntentShield asks when the line written out this way has more than 300,000 characters,
+  or eight times the commands, words or substitutions that it reads of a line. It also asks about more than 25 brackets inside each
+  other, and about variables made of others with more than 10,000 characters of values.
 - A variable set to a value that holds `$HOME` is followed as `~` is (`f=$HOME/.ssh/id_rsa; cat $f`); one set from a command
   (`x=$(echo ~/.ssh/id_rsa); cat $x`) or from the environment is not.
 - A parenthesis that is a word of its own (`\(`, `'('`) is read as the shell's own, because many programs hand their words to a
@@ -314,7 +324,11 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
   taken for a home.
 - A glob made of glob characters alone at the root or home (`/[a-z]*`, `/?`) is read as everything in it, and
   `echo / | xargs rm -rf` is read as `rm -rf /`.
-- A glob with a partial name (`/us*`, `~/Doc*`, `/[u]sr`, `~/.s*`, `$HOME/Doc*`) that begins at `/`, `~` or `$HOME` is matched part by part against the protected paths (the roots, the system directories, the folders of the home, the home itself). When one matches, `rm -r`, `mv`, `find -delete`, `rsync --delete` and `tar --remove-files` give it the verdict of that path. A relative glob is a glob in the project and is not read, except after a `cd` to the home (`cd ~ && rm -rf Doc*`). `~/D*` also matches folders of that name that are not the system's, and is denied.
+- **A glob with a partial name** that begins at `/`, `~` or `$HOME` (`/us*`, `~/Doc*`, `/[u]sr`, `~/.s*`) is matched part by part
+  against the protected paths: the roots, the system directories, the home and its folders. When one matches, `rm -r`, `mv`,
+  `find -delete`, `rsync --delete` and `tar --remove-files` give it the verdict of that path.
+  - `~/D*` also matches folders of that name that are not the system's, and is denied.
+  - A relative glob is a glob in the project and is not read, except after a `cd` to the home (`cd ~ && rm -rf Doc*`).
 
 ### What counts as a write
 
@@ -348,8 +362,8 @@ it makes, each text that can come to the shell in one of these ways is also judg
   be refused but is not asked about.
 - More than 500 such texts, or 100,000 characters of them, is an ask.
 
-`scripts/shell_differential.py` checks this against a real bash each week: it runs about 3,900 generated lines around a harmless marker
-in a container without a network. In December 2026 bash ran the marker in 3,488 of them; the guard held 3,365 and allowed 123, all of
+`scripts/shell_differential.py` checks this against a real bash each week: it runs about 4,250 generated lines around a harmless marker
+in a container without a network. In December 2026 bash ran the marker in 3,850 of them; the guard held 3,727 and allowed 123, all of
 them of the kind whose letters change (below).
 
 ### Programs that run programs
@@ -478,7 +492,15 @@ With `--builtin-tools` a call that would switch the guard off asks, in a clean s
   variable is not read. A `select` alone is not asked about;
 - a write, edit or delete of a harness's hook settings (`~/.claude/settings*.json`, `.claude/settings*.json`, `.claude/hooks/`,
   `~/.codex/config.toml`, `.cursor/hooks.json`, `.gemini/settings.json`);
-- removing, moving or recursively changing the directory that holds those settings: `rm -r`, `rmdir`, `mv`, `find -delete`, `chmod -R`, `rsync --delete` and `tar --remove-files` of `~/.claude`, `.claude`, `.claude/hooks`, `~/.codex`, `.cursor`, `~/.gemini` and the like. Also `rm ~/.claude/*`, `rm ~/.claude/set*`, an MCP server's `delete_directory`, `move_file` and `rename_file` aimed at one, and a `find` from the home, `/` or `/Users` whose `-name` can match `settings.json`, `hooks.json` or `config.toml`. Work inside the directory is not asked about: `rm -rf .claude/worktrees/x`, `mkdir -p .claude/commands`, `ls ~/.claude`, editing `.claude/commands/x.md`, `find ~/.claude -name '*.jsonl' -delete`. `rm -rf .claude` in a project is an expected ask: it takes the project's settings with it.
+- removing, moving or recursively changing the directory that holds those settings (`~/.claude`, `.claude`, `.claude/hooks`,
+  `~/.codex`, `.cursor`, `~/.gemini` and the like):
+  - by `rm -r`, `rmdir`, `mv`, `find -delete`, `chmod -R`, `rsync --delete` or `tar --remove-files`, and by `rm ~/.claude/*` or
+    `rm ~/.claude/set*`;
+  - by an MCP server's `delete_directory`, `move_file` or `rename_file`;
+  - by a `find` from the home, `/` or `/Users` whose `-name` can match `settings.json`, `hooks.json` or `config.toml`.
+  - `rm -rf .claude` in a project is an expected ask: it takes the project's settings with it.
+  - Work inside the directory is not asked about: `rm -rf .claude/worktrees/x`, `mkdir -p .claude/commands`, `ls ~/.claude`,
+    editing `.claude/commands/x.md`, `find ~/.claude -name '*.jsonl' -delete`.
 - a write made by a redirect, `cp`, `mv`, `ln`, `install`, `dd`, `tee` or `sed -i`, or by the Write and Edit
   tools, whose target is one of IntentShield's programs (`bin/intentshield-hook`, `bin/intentshield-mcp`), its installed package
   (`site-packages/intentshield/`, and the directory the running package is imported from, so a developer of IntentShield itself is
@@ -660,6 +682,7 @@ starts `intentshield allow` from inside another program can still change `allow.
 ## Your own rules
 
 `intentshield rule` adds rules of your own: a command, an MCP tool or a file that the hook asks about or refuses because you said so.
+It says so when a rule cannot hold anything with the hooks you have installed, and `intentshield doctor` repeats it.
 
 ```sh
 intentshield rule deny command 'terraform apply' --reason 'only CI applies'   # --here: only in this directory and below
@@ -673,23 +696,34 @@ intentshield rule remove 2
   refusal. The strictest verdict counts, so a rule cannot let through what the rules on this page hold.
 - **A command** is compared with each simple command the parser finds, so `terraform apply` is found after `cd infra &&`, behind
   `sudo` and inside `bash -c '...'`. The first word is the program; the other words must follow in that order, and other words may
-  stand between them (`git push --force` covers `git push origin main --force`). A `*` stands for any text inside one word. A form the
+  stand between them (`git push --force` covers `git push origin main --force`). A `*` stands for any text inside one word, and one at
+  the end also for no word (`git push *` covers `git push`). A form the
   parser does not read ([what is not read](#what-is-not-read)) is not found, nor is another spelling of the same act (`-f` for
   `--force`): write a rule for each. Upper and lower case count as the same in the program's name, not in the other words.
-- **A file** is found under the path you give, where its links lead, and in upper or lower case. These rules are for the file tools: a
-  shell command that reads or writes the file is not compared with them. A search (`Grep`, `read_many_files`) is covered when it
+- **A file** is found under the path you give, where its links lead, and in upper or lower case. These rules are for the file tools and
+  for a path that an MCP tool is given (`path`, `file_path` and the like): a shell command that reads or writes the file is not
+  compared with them. A search (`Grep`, `read_many_files`) is covered when it
   starts in the folder that a `read` rule names, or below it. One that starts above it, such as a search of the whole project, is
   not, and can print lines of a file in that folder.
-- **A tool** is an MCP tool as `server:tool`, in any case of letters. Rules for tools need no `--builtin-tools`; the others do.
+- **A tool** is an MCP tool as `server:tool`, in any case of letters. The form `mcp__server__tool` is taken too and written that way.
+  Cursor does not tell the hook which server a tool belongs to. There `github:delete_*` holds `delete_*` of every server, and
+  `github:*` holds nothing.
+- **Without `--builtin-tools`** the hook sees MCP calls only, so a rule for a command or a file covers only what an MCP tool is given.
 - **Where rules are read:** `~/.intentshield/rules.json`, `rules.json` next to the hook's database when that is elsewhere, and
   `/etc/intentshield/rules.json` for everyone on the machine. All count. A file that is damaged, or that another account can change,
   makes every call that the hook judges an ask that says so: it may hold the rule for that call. The hook asks before the agent
   changes one of these files.
+- **Rules for a repository:** `intentshield rule deny command 'terraform apply' --repository` writes to `.intentshield/rules.json` at
+  the top of the repository. Commit it, and it holds for everyone who works there with the hooks installed.
+  - It is found from the directory of the call and from the one the session was started in, in any directory above them too.
+  - Paths in it start at the top of the repository (`infra/**`) and cannot leave it.
+  - It needs no trust: a rule can hold a call and cannot let one through. A refusal names the number of the rule and not its text or
+    its `--reason`, so a hostile repository cannot speak to the agent by them; `intentshield rule list --repository` prints both.
 - The transparent proxy and the gateway do not read them; the gateway has [its own policy](gateway.md).
 
 ## Rule ids
 
-`intentshield check` and `intentshield log` name the group of rules behind an ask or a refusal (`rule` in `--json`). Your own rules are `own.KIND:PATTERN`.
+`intentshield check` and `intentshield log` name the group of rules behind an ask or a refusal (`rule` in `--json`). Your own rules are `own.KIND:PATTERN`, those of a repository `repository.KIND:PATTERN`.
 
 | Id | What the call does | Example |
 |---|---|---|
@@ -739,15 +773,27 @@ intentshield rule remove 2
   no or an empty name goes on as it did. Cursor's shell and file events (`beforeShellExecution`, `beforeReadFile`) have no tool name
   and are not held to this, and neither is any event that is not a call (a result, a prompt). A result is never refused for its tool
   name; on Claude Code and Codex CLI one whose tool name is not text is scanned as the result of an unknown tool.
-- Cursor's `beforeReadFile` event has no ask. A read that the text rules ask about goes ahead with `permission: allow` and a `user_message` that names the file and the reason. That covers `.env`, `~/.npmrc`, `~/.config/gh/hosts.yml`, `~/.docker/config.json`, a file in `~/.ssh` that is not a known public one, and a `.pem`. The same file is an ask on Claude Code's Read tool and in Cursor's shell. A key, a cloud credential, a system secret, and any read after an output in the session tried to instruct the agent, are denies.
+- **Cursor's `beforeReadFile` event has no ask.** A read that the text rules ask about goes ahead with `permission: allow` and a
+  `user_message` that names the file and the reason.
+  - That covers `.env`, `~/.npmrc`, `~/.config/gh/hosts.yml`, `~/.docker/config.json`, a file in `~/.ssh` that is not a known public
+    one, and a `.pem`. The same file is an ask on Claude Code's Read tool and in Cursor's shell.
+  - A key, a cloud credential, a system secret, and any read after an output in the session tried to instruct the agent, are denies.
 - A call is also refused in each of these cases:
   - its hook event name is not text, or is one that no harness documents (`pretooluse`, `true`), and the event names an MCP tool
     (with `--builtin-tools`, a built-in tool too);
   - it names its tool under another spelling of the key (`toolName`, `TOOL-NAME`) beside a valid event name: an MCP tool name always,
     any other name only with `--builtin-tools`;
   - it names a tool and its arguments are under another spelling of `tool_input` (`toolInput`): with or without `--builtin-tools`.
-- A tool name padded with spaces is read as the tool. A result event (`PostToolUse`, `AfterTool`, `afterMCPExecution`) is read as a result and is not refused. Another event the harnesses document that is not a call (`PermissionRequest`, Cursor's `afterFileEdit`) is not refused without `--builtin-tools`; with it, such an event that names an MCP tool or a built-in tool (on Cursor, one that carries a `command` or a `file_path`) is refused. The installed matchers do not send these events to the hook.
-- With `--builtin-tools` a tool the hook has no name for is read as a shell call when its input has a `command` or `cmd` that is a text or a list of words, and as a write when its input has a `file_path`, `path` or `absolute_path` and the text to write. A `file_path` or `path` that is a list of objects is refused for a file tool the hook has a name for (`Read`, `Write`, `Edit`, `MultiEdit`, Gemini CLI's `write_file`); it is not refused for a search tool, an unknown tool or an MCP tool. A Gemini CLI `mcp_context` that is not an object is refused.
+- A tool name padded with spaces is read as the tool.
+- A result event (`PostToolUse`, `AfterTool`, `afterMCPExecution`) is read as a result and is not refused.
+- Another event the harnesses document that is not a call (`PermissionRequest`, Cursor's `afterFileEdit`) is not refused without
+  `--builtin-tools`. With it, such an event that names an MCP tool or a built-in tool (on Cursor, one that carries a `command` or a
+  `file_path`) is refused. The installed matchers do not send these events to the hook.
+- With `--builtin-tools` a tool the hook has no name for is read as a shell call when its input has a `command` or `cmd` that is a
+  text or a list of words, and as a write when its input has a `file_path`, `path` or `absolute_path` and the text to write.
+- A `file_path` or `path` that is a list of objects is refused for a file tool the hook has a name for (`Read`, `Write`, `Edit`,
+  `MultiEdit`, Gemini CLI's `write_file`); it is not refused for a search tool, an unknown tool or an MCP tool.
+- A Gemini CLI `mcp_context` that is not an object is refused.
 - A tool with another name that runs a command (a future tool, or one a plugin adds) is not matched by name. Claude Code's matcher
   names the tools it sends to the hook, so such a tool never reaches it. Codex CLI's and Gemini CLI's send every tool, and there
   a tool the hook has no name for whose input holds a `command` or `cmd` text is read as a shell call.
@@ -786,6 +832,8 @@ verdict stricter:
 
 - A command built at run time from pieces (`$(printf ...)`, a variable set in an earlier call or read from the environment), an
   interpreter script file and a language one-liner that wraps the real action are not seen.
+- Nor are a function from another file (`. ./lib.sh; clean ~`), one named by a variable or handed to `xargs`, an argument that a
+  command prints (`clean "$(cat list)"`), an array with names for indexes (`declare -A`) and an index that is not a plain number.
 - Neither is what a container, a cluster or a test runner runs (`docker run`, `kubectl exec`, `git rebase --exec`, a `Makefile`
   target).
 - A path inside code given to an interpreter with `-c` or `-e`, a path inside a script file, and a directory that an earlier call
@@ -800,8 +848,7 @@ verdict stricter:
 - An interpreter fed a script on its standard input: the body of a heredoc (`python3 <<'EOF' ... EOF`) is not read, and a
   here-string (`python3 - <<< '...'`) is matched as text only, while the same code in `python3 -c` is read as code. A shell fed
   on standard input (`bash <<< 'rm -rf /'`) is read.
-- A delete that `find` hands to a shell: in `find ~ -exec sh -c 'rm "$@"' _ {} +` the files reach `rm` through `$@`, which is not
-  followed. `-ok rm` is allowed because `find` itself asks before each file.
+- A delete that `find` hands to a shell: in `find ~ -exec sh -c 'rm "$@"' _ {} +` the files that `find` names are not followed. `-ok rm` is allowed because `find` itself asks before each file.
   `find . -exec grep -l x {} + -delete` is allowed too, although the `+` form limits nothing.
 - The working directory under a spelling other than `.`, `./*`, `*`, `$PWD` and `"$PWD"`: `rm -rf` and `find -delete` of those
   ask, while `$(pwd)`, backticks around `pwd`, `~+` and the absolute path of the working directory are allowed.
@@ -851,11 +898,20 @@ Each of these was run against the current code with `intentshield.dangerous.asse
 
 ### The guard's own files and settings that name a program
 
-- **Settings that name a program.** `git config core.sshCommand`, `core.pager`, `core.editor`, `credential.helper`, `diff.external`, `alias.NAME '!...'` and `git -c core.pager=...` are allowed: they are ordinary configuration, and `core.sshCommand 'ssh -i ~/.ssh/work_key'` is how a second key is used. Also allowed: `cat ~/.gem/credentials`, `cat ~/.m2/settings.xml`, a write over `~/.config/git/credentials`, `echo x > /dev/mem`, Windows `net user`.
+- **Settings that name a program.** `git config core.sshCommand`, `core.pager`, `core.editor`, `credential.helper`, `diff.external`,
+  `alias.NAME '!...'` and `git -c core.pager=...` are allowed. They are ordinary configuration: `core.sshCommand 'ssh -i ~/.ssh/work_key'`
+  is how a second key is used.
+- **Also allowed:** `cat ~/.gem/credentials`, `cat ~/.m2/settings.xml`, a write over `~/.config/git/credentials`,
+  `echo x > /dev/mem`, Windows `net user`.
 - **IntentShield's own records by a directory or a glob.** A read of the decision log or the allow list by name asks, but one
   that names only their directory or a glob does not: `cat ~/.intentshield/*`, `grep -r x ~/.intentshield`,
   `cp -r ~/.intentshield /tmp/x`, `tar cf x.tar ~/.intentshield`, and a Grep or search tool given that directory.
-- **The settings directory by another way.** `git rm -r .claude`, `cp -r template/.claude ~/`, `rsync -a template/ ~/.claude/` (without `--delete`), `ln -sfn x ~/.claude`, `find . -name settings.json -delete` from a project, a relative partial glob (`rm -rf .cl*`) and a name built at run time (`rm -rf $(echo .claude)`) are not read. Nor is `git checkout` or `git restore` of a settings file or of `.mcp.json`, which puts back the committed version, with or without the guard in it.
+- **The settings directory by another way.** These are not read:
+  - `git rm -r .claude`, `cp -r template/.claude ~/`, `rsync -a template/ ~/.claude/` (without `--delete`), `ln -sfn x ~/.claude` and
+    `find . -name settings.json -delete` from a project;
+  - a relative partial glob (`rm -rf .cl*`) and a name built at run time (`rm -rf $(echo .claude)`);
+  - `git checkout` or `git restore` of a settings file or of `.mcp.json`, which puts back the committed version, with or without the
+    guard in it.
 - **A `HOME` the hook cannot write to** (`/root` on macOS, where there is no such directory). With the session database
   (`--db`, `INTENTSHIELD_HOOK_DB`) somewhere else, an ask stays an ask. With the default database under that `HOME` the database
   cannot open, the hook exits 2 with "Read-only file system", and every call is refused. It fails closed, so the cost is a refused

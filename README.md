@@ -72,7 +72,7 @@ A *harness* is the agent program you run; a *hook* is a command it runs before e
   [LLM judge][judge] (`--judge`, off by default) sends prompts, arguments and tool text to its provider if hosted.
 - `intentshield-mcp-verify` ends with `PASS 13/13 checks`. It does not check the proxy `wrap` installs; `doctor --connect` starts
   each wrapped server through its proxy.
-- **Platforms:** tested on macOS and Linux (CI, Python 3.11 to 3.14); Windows is untested.
+- **Platforms:** tested on macOS and Linux (CI, Python 3.11 to 3.14). Windows is not supported; CI only reports on it.
 
 ## Threat model
 
@@ -134,7 +134,7 @@ The first and third figures come from small sets written for this repository; th
 - **What an ask looks like.** A prompt on Claude Code 2.1.85 or later in an interactive session; a refusal on Codex CLI and in any
   headless run; on Cursor and Gemini CLI a prompt only for shell commands, with options ([per harness][asks]).
 - **An ask you keep getting:** `intentshield allow` lets a command or file you name pass; never a refused one ([allow list][allow]).
-- **Your own rules:** `intentshield rule deny command 'terraform apply'`; also `ask`, MCP tools and files ([how][own]).
+- **Your own rules** (after 0.4.7): `intentshield rule deny command 'terraform apply'`; also `ask`, MCP tools and files ([how][own]).
 - **Records:** the hooks keep a decision log (`intentshield log`). A proxy and the gateway keep an audit database
   ([stored locally](#what-is-stored-locally)).
 - **Tests:** over 20,000 test cases ([count and platforms][testing]).

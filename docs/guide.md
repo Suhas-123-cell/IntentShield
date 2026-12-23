@@ -199,13 +199,34 @@ server can still word its descriptions to be ranked first; the 300-character cap
 
 ## When the guard blocks or asks about something legitimate
 
-**A shell command or a file that a `--builtin-tools` rule asked about.** [`intentshield log`](#log-only-mode-and-the-decision-log) lists what was held and why. Add the command or file to your allow list: `intentshield allow command 'git push --force-with-lease origin *'`, `intentshield allow read .env` or `intentshield allow write '.github/workflows/*.yml'` (`intentshield allow list` and `remove N` manage it). An entry never lets a refused call run, and it is not used after a tool output tried to instruct the agent ([what an entry covers](rules.md#the-allow-list)).
+**A shell command or a file that a `--builtin-tools` rule asked about.** [`intentshield log`](#log-only-mode-and-the-decision-log)
+lists what was held and why. Add the command or the file to your allow list:
 
-To see what the shell rules say about a command without a hook, run `intentshield check 'terraform destroy'`: it follows your install (`--builtin-tools`, `--no-infra-rules`, `--db` and your allow list) and says which one it used, prints allow, ask or deny and why, and runs nothing. `--no-infra-rules` overrides the install, `--cwd DIR` sets the directory, `--json` prints one object. It exits 0 allow, 1 ask, 2 deny, 64 a usage error.
+```bash
+intentshield allow command 'git push --force-with-lease origin *'
+intentshield allow read .env
+intentshield allow write '.github/workflows/*.yml'
+intentshield allow list                                   # remove N takes one out
+```
 
-**A call you want held that is not.** Add [a rule of your own](rules.md#your-own-rules): `intentshield rule deny command 'terraform apply'`, or `ask`, for a command, an MCP tool or a file.
+An entry never lets a refused call run, and it is not used after a tool output tried to instruct the agent
+([what an entry covers](rules.md#the-allow-list)).
 
-**One that a rule refused.** Run it yourself in a terminal, outside the agent. Typing the command in your prompt turns a deny into an ask, which is a refusal on a harness that cannot show one. `--review never` at install removes every ask, not one: the denies stay, and it refuses a command too long or too odd to read and one that would delete a whole environment (`terraform destroy -auto-approve`). To drop the rules, install again without `--builtin-tools`.
+**What the rules say about a command.** `intentshield check 'terraform destroy'` prints allow, ask or deny and why, and runs nothing.
+
+- It follows your install (`--builtin-tools`, `--no-infra-rules`, `--db` and your allow list) and says which one it used.
+- `--no-infra-rules` overrides the install, `--cwd DIR` sets the directory and `--json` prints one object.
+- It exits 0 for allow, 1 for ask, 2 for deny and 64 for a usage error.
+
+**A call you want held that is not.** Add [a rule of your own](rules.md#your-own-rules): `intentshield rule deny command 'terraform apply'`,
+or `ask`, for a command, an MCP tool or a file.
+
+**One that a rule refused.** Run it yourself in a terminal, outside the agent.
+
+- Typing the command in your prompt turns a deny into an ask, which is a refusal on a harness that cannot show one.
+- `--review never` at install removes every ask, not one. The denies stay, and it refuses a command too long or too odd to read
+  and one that would delete a whole environment (`terraform destroy -auto-approve`).
+- To drop the rules, install again without `--builtin-tools`.
 
 A false positive costs a refused call or a prompt, and a guard that is turned off for that reason protects
 nothing, so this section says what each harness shows, how to approve, which settings exist and how to read the
@@ -242,9 +263,10 @@ changes. What you can change, narrowest first:
    user", repeat the recipient or URL in your next prompt and ask again.
 2. **Start a new session.** The taint and the flagged state belong to one session; a new session starts clean.
    What the [threat memory](#adaptive-threat-memory-and-threat-packs) learned survives.
-3. **Allow the value or server in the threat memory.** `intentshield-threats list` shows what it holds,
+3. **Allow the value in the threat memory,** when the reason names an earlier attack. This does not end the ask about a value from
+   a tool output (1). `intentshield-threats list` shows what the memory holds,
    `intentshield-threats revoke <id>` forgets an entry (it is not learned again), `intentshield-threats allow
-   <address, domain or server>` allowlists it and revokes what it covers, and `intentshield-threats benign
+   <address or domain>` allowlists it and revokes what it covers, and `intentshield-threats benign
    "<text>"` records an output text as benign when a rule or fingerprint fired on it. Something the memory
    learned on its own only asks; `confirm <id>` is what makes an entry block. Turn the memory off with
    `--no-threat-memory` on the hook command or `INTENTSHIELD_THREAT_MEMORY=0`.
@@ -273,8 +295,9 @@ changes. What you can change, narrowest first:
 
 For the gateway and the transparent proxy the approval is a human decision through the control endpoint, see
 [Human approval for mutations](gateway.md#human-approval-for-mutations). A tool the proxy hid because it changed stays
-hidden, across restarts too (a newly added tool is pinned unasked). At the next start the proxy's log gives an `intentshield scan --accept <server> --pins <file>`
-command: read the new text, run it, restart the client. [`pin_tools`](gateway.md) is for a server that differs every start. For `scan`'s own pins, use `--update-pins`.
+hidden, across restarts too (a newly added tool is pinned unasked). `intentshield doctor` shows the new text and the command: read
+it, run `intentshield scan --accept <server>`, restart the client. A proxy or gateway with a database outside
+`~/.intentshield/proxies` also needs `--pins <file>`; its log prints that command. [`pin_tools`](gateway.md) is for a server that differs every start. For `scan`'s own pins, use `--update-pins`.
 
 **How to read a reason.** The reason is the text of the refusal or of the prompt. These are the ones you will meet
 (each is the message the hook prints, with the call's own values in place of the angle brackets):
@@ -284,6 +307,7 @@ command: read the new text, run it, restart the client. [`pin_tools`](gateway.md
 | `Arguments carry injected instructions (instruction_override).` | deny: the call's own arguments contain text the rules read as an instruction to the agent; the name in brackets is the rule ([the rule names](#the-rule-names-in-a-reason)) |
 | `An argument value came from a tool output that contained injected instructions, not from the user: <values>.` | deny: a value in the call (at most three are shown) came from a result the scan flagged |
 | `An argument value came from a tool output, not from the user: <values>. Confirm this call.` | ask: the address, URL, account or path appears in an earlier result and not in your prompts; see "name the value" above |
+| `An argument holds an address whose domain a tool output named, not the user: <values>. Confirm this call.` | ask: the same, but only the domain, or one above it, was in a result (an email address, say) |
 | `A tool output in this session tried to instruct the agent; confirm this call.` | ask: a result in this session was flagged and the call changes state |
 | `The text this call writes reads like instructions to an agent (<rules>); confirm this call.` | ask: a page, file or pull request being written holds such wording outside quotes |
 | `This call sends a value read from a file that holds secrets to a destination you did not name; confirm it.` | ask: name the destination in your prompt if you meant it |
@@ -308,7 +332,7 @@ command: read the new text, run it, restart the client. [`pin_tools`](gateway.md
 | `... (IntentShield wanted the user to confirm this call, but <why>; so it is refused until the user changes something. How: <link to this section>)` | an ask that was sent as a refusal; `<why>` says whether it was a headless run, a harness that does not honour an ask, or an unmeasured build |
 | `[IntentShield read this session as <mode>: <how> [ancestry: <source>]]` | in `intentshield log`, after an ask's reason: the mode the hook read (`interactive`, `headless`, [`yolo`](layers.md#terms) or `unknown`) and which source decided |
 | `IntentShield did not finish checking this call within 30 s ...` | the hook's own deadline answered before the harness's timeout, which every harness measured lets the call run |
-| `IntentShield hook did not run (exit code <n>); this call is refused.` | the fail-closed launcher: the hook could not start or crashed, for example after its environment was deleted; run `intentshield doctor`, then `intentshield install <harness>` from the environment you use |
+| `IntentShield hook did not run (exit code <n>); this call is refused. ...` | the fail-closed launcher: the hook could not start or crashed, for example after its environment was deleted; run `intentshield doctor`, then `intentshield install <harness>` from the environment you use |
 
 `(the user typed this command, so confirm it)` marks a deny softened to an ask. A logged mode line with "The harness process was not found among the ancestors: assumed headless" explains an unexpected refusal.
 
@@ -373,7 +397,7 @@ launcher below, so set that key on a Cursor entry as well (`--print-entry --harn
 A hook entry that ran `pnpm dlx block-no-verify` becomes
 
 ```text
-intentshield wrap-hook --harness claude --hook-timeout 5 -- pnpm dlx block-no-verify || { rc=$?; [ "$rc" -eq 2 ] || echo "IntentShield hook did not run (exit code $rc); this call is refused." >&2; exit 2; }
+intentshield wrap-hook --harness claude --hook-timeout 5 -- pnpm dlx block-no-verify || { rc=$?; [ "$rc" -eq 2 ] || echo "IntentShield hook did not run (exit code $rc); this call is refused. In a terminal, run intentshield doctor; if there is no such command, install it again." >&2; exit 2; }
 ```
 
 The trailing `|| { ... }` is the launcher, which refuses the call when the shim itself cannot start;

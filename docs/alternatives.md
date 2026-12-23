@@ -1,8 +1,6 @@
 # Other tools and when to pick them
 
-This page is as read on the projects' public pages on 2026-12-16, and on 2026-12-17 for Doberman, ai-guardian and Prempti, for
-Belay and for how dcg allows a command and fails; HOL Guard, Pipelock, DefenseClaw, mcp-scanner, the harness reviewers and
-Doberman's recovery guide on 2026-12-22, the mcp-audit-scanner row on 2026-12-21, custom rules, `check` and dcg's CI scan on 2026-12-23. Those projects change, so their
+This page is as read on the projects' public pages on 2026-12-16 to 2026-12-23. Those projects change, so their
 own pages are the authority; this is not a survey. The table marks IntentShield ahead, level or behind on
 what the pages describe; it is not a measurement, and "ahead" can mean only that a page does not name it.
 
@@ -60,6 +58,8 @@ what the pages describe; it is not a measurement, and "ahead" can mean only that
   malware; needs a Snyk token and sends tool names, descriptions and config to Snyk. It also lists a `guard` command that installs, uninstalls or shows the status of an Agent Guard hook. Apache-2.0.
 - **[Cisco mcp-scanner](https://github.com/cisco-ai-defense/mcp-scanner).** Scans MCP tools, prompts and resources with YARA rules
   (no key), LLM and API analysers and source analysis. For server code.
+- **[Credenzo](https://pypi.org/project/mcp-audit-scanner/)** (was mcp-audit). An offline scanner of MCP configs with a lock file of
+  the approved servers to commit, and an MCP server that vets others. Apache-2.0.
 - **[Lasso mcp-gateway](https://github.com/lasso-security/mcp-gateway).** A gateway with secret masking, PII checks and server
   reputation scores; injection checks go through Lasso's API. MIT. Last push 2026-01.
 - **[Invariant Gateway](https://github.com/invariantlabs-ai/invariant-gateway).** A tracing proxy with per-project guardrails in
@@ -85,7 +85,8 @@ a model's judgement of each action, or hooks beyond its four harnesses (Claude C
 | Windows | Prempti | behind |
 | Log-only mode for the hooks (TracineHQ's keeps trust-root denies) | TracineHQ, Prempti | level |
 | Decision log | Doberman | level |
-| Custom rules (ours has no shared packs) | cc-safety-net, dcg | behind |
+| Your own rules, also committed to a repository | cc-safety-net | level |
+| Ready-made rule packs to add | cc-safety-net, dcg | behind |
 | Hook speed (about 70 ms per event) | dcg | behind |
 | Checks on MCP calls (their pages name none) | cc-safety-net, dcg | ahead |
 | Description pinning and rug-pull checks | Doberman, Pipelock, HOL Guard | level |
@@ -100,9 +101,9 @@ a model's judgement of each action, or hooks beyond its four harnesses (Claude C
 | Injection and poisoning checks with no key and no service | Snyk agent-scan, Lasso | ahead |
 | Checks of tool text with no key (its YARA rules) | Cisco mcp-scanner | level |
 | Fail-closed launcher and documented verdict handling per harness | ai-guardian | ahead |
-| Offline scan with no key, SARIF output | mcp-audit-scanner, Belay | level |
-| Cross-server capability combinations | mcp-audit-scanner | level |
-| Config-entry checks (its page also lists missing auth and typosquats) | mcp-audit-scanner | behind |
+| Offline scan with no key, SARIF output | Credenzo, Belay | level |
+| Cross-server capability combinations | Credenzo | level |
+| Config-entry checks (its page also lists missing auth and typosquats), a lock file to commit | Credenzo | behind |
 | Clients a scan reads (7 against 14) | Snyk agent-scan | behind |
 | `check` on one command (its `explain` also traces the match) | dcg | behind |
 | CI and pre-commit scan (ours: MCP configs only) | dcg | behind |

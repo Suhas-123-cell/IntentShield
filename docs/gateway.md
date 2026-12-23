@@ -372,8 +372,8 @@ config with no `database_path` uses `~/.intentshield/intentshield-mcp.db`. `INTE
 database of that name an earlier version left in the working directory keeps being used; move or delete it to switch.
 
 Beside its database a proxy or gateway writes `<database name>.pins.json`, a hash of each tool it served. A tool whose
-description, schema or annotations differ at a later start is blocked until `intentshield scan --accept <server> --pins <file>`
-takes the new text; the log prints the command. Set `"pin_tools": false` only for a server whose tools differ on every start.
+description, schema or annotations differ at a later start is blocked until `intentshield scan --accept <server>`
+takes the new text. Add `--pins <file>` when the database is not in `~/.intentshield/proxies`; the log prints the whole command. Set `"pin_tools": false` only for a server whose tools differ on every start.
 
 `configs/policy.json` is validated strictly: unknown keys, a tool both allowed and prohibited, and catch-all destination patterns are rejected at startup.
 

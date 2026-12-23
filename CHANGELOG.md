@@ -25,6 +25,11 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
   seconds take under 3.
 - The value of a variable outside quotes is cut into words, as the shell does: `x='rm -rf'; $x ~` was allowed
   ([rules](docs/rules.md#commands-variables-and-groups)).
+- What a function, `set --`, `bash -c '...' _ ARGS` or an array hands to a command is read there, and so is a variable made of other
+  variables: `clean() { rm -rf "$1"; }; clean ~`, `a=(--force); git push "${a[@]}"` and `x='rm -rf'; y=$x; $y ~` were allowed
+  ([rules](docs/rules.md#commands-variables-and-groups)).
+- The GitHub Action no longer runs Python modules that lie in the checked repository, and installs only the locked dependencies, by
+  their hashes.
 - `gsutil cat`, `rclone cat` and `aws s3 cp ... -` piped into a shell or an interpreter count as downloaded code. The `aws` form was
   allowed.
 - A download whose pipe goes on in the next line (`curl URL |` and then `sh`), or that stands in a group, a loop or an `if` whose
@@ -34,6 +39,9 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
 
 - **Your own rules:** `intentshield rule deny|ask command|tool|read|write PATTERN` refuses or asks about a call because you said so.
   Nothing relaxes one, and `/etc/intentshield/rules.json` holds rules for a whole machine ([rules](docs/rules.md#your-own-rules)).
+  A rule that cannot hold anything with the installed hooks is said when it is added and by `doctor`.
+- **Rules for a repository:** `intentshield rule ... --repository` writes them to `.intentshield/rules.json`, to be committed for
+  everyone who works there. Such a file can refuse a call, never allow one.
 - A [pre-commit](https://pre-commit.com) hook (`intentshield-scan`) and a GitHub Action that check a repository's MCP configs without
   starting a server, and `intentshield scan --fail-on warning` ([guide](docs/guide.md#scan-the-servers-you-use)).
 - `intentshield check` and `intentshield log` name the group of rules that decided (`rule` in `--json`; [ids](docs/rules.md#rule-ids)),

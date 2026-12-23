@@ -192,6 +192,7 @@ Notes on the table above:
 | | `dangerous/payloads.py` | The words whose text another program runs (`bash -c '...'`), noted while the line is read. |
 | | `dangerous/shown.py` | The second, coarse reading of a line that runs a text it makes: which commands run one, and which texts can come to them. |
 | | `dangerous/variables.py` | Variables, brace lists and the working directory of one command line. |
+| | `dangerous/calls.py` | The line written out once more with the arguments of its functions, of `set --` and of a shell's code, and with its arrays, filled in. |
 | | `dangerous/writes.py` | Which paths a command writes: redirects, `tee`, `dd of=`, the destination of copies, in-place edits (`sed -i`, `perl -pi`, `gawk -i inplace`), editors, `tar -C`, `unzip -d` and a `find` that deletes or runs a command. |
 | | `dangerous/runners.py` | Programs that run another program (`sudo`, `env`, `flock`, `ssh`, `find -exec`): the words read through to the command behind them, with a cap of 8 wrappers. |
 | | `dangerous/inline.py` | Interpreter code on the command line that downloads text and runs text (`python3 -c "exec(urlopen(...).read())"`). |
@@ -567,6 +568,7 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_shown_text.py` | a line that runs a text it makes is judged by the texts it shows; messages and ordinary scripts are not; the lines of `scripts/shell_differential.py` |
 | `test_dangerous_inline_code.py` | interpreter code that runs what it downloads, `find` over the whole working directory, and escaped parentheses, with near-misses |
 | `test_shell_decoded.py` | text that a decoder hands to a program that runs it: judged when the command holds it, asked about when it does not |
+| `test_dangerous_calls.py` | what a function, a shell's code, an array or a copied variable hands on is read where it is used; ordinary helper functions stay allowed; lines made to be slow are asked about in time |
 | `test_dangerous_size_limits.py` | a command over the character, command, word or nesting limit asks, and a deny placed after the cut is not lost; hostile input stays linear |
 | `test_dangerous_verdict_accuracy.py` | ordinary commands that must be allowed and risky ones that must not be, in both directions (`find` with a name test, `git clean -n`, key generation, empty variables, `curl \| sh` variants, harness credential files) |
 | `test_dangerous_wrappers.py` | programs that run another program (`sudo`, `flock`, `taskset`, `ssh host`, `find -exec` and the rest of the list in `dangerous`) do not hide what they run: a deny behind a wrapper is the same deny |
