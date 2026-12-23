@@ -22,6 +22,7 @@ class _Open:
         self.at = self.list = self.part = at
         self.end, self.shell, self.function = end, shell, function   # the function whose body it is
         self.named = ""   # the word before a ``(``: a function when a ``)`` follows at once
+        self.command = False   # that word is in the list of commands, as the ``go`` of ``function go()`` is not
         self.parts: list[tuple[int, int]] = []
 
 
@@ -69,7 +70,7 @@ class Scopes:
             word = words[i]
             i += 1
             if word in _ENDS:
-                self.open.append(_Open(at, _ENDS[word], apart, defined if word == "{" else ""))
+                self.open.append(_Open(at, _ENDS[word], apart, defined))
                 apart, defined = False, ""
                 if word in ("for", "select", "case"):
                     break
@@ -82,6 +83,7 @@ class Scopes:
             elif word not in _GOES_ON:
                 rest = words[i - 1:]
                 break
+        self.defined = "" if rest else defined   # ``function go`` or ``go()``, and the body on a later line
         self.named = defined or (rest[0] if len(rest) == 1 and _NAME.fullmatch(rest[0]) else "")
 
     def place(self, stage: _Stage, words: list[str]) -> None:
@@ -95,7 +97,8 @@ class Scopes:
         """An operator arrived. ``empty``: no command stands before it."""
         if token == "(":
             self.open.append(_Open(len(stages), ")", True, self.defined if empty else ""))
-            self.open[-1].named, self.defined = "" if empty else self.named, ""
+            self.open[-1].named, self.open[-1].command = "" if empty else self.named, not self.defined
+            self.defined = ""
             return
         if token == ")":
             if next((level.end for level in reversed(self.open) if level.end in (")", "esac")), "") == ")":
@@ -103,7 +106,7 @@ class Scopes:
                     self._close(stages)
                 here = self.open[-1]
                 self.defined = here.named if empty and here.at == len(stages) else ""   # ``go()``
-                if self.defined:
+                if self.defined and here.command:
                     self.defines.add(len(stages) - 1)
                 self._close(stages)
                 self.before = ")"
@@ -111,6 +114,8 @@ class Scopes:
             token = ";"   # the end of a pattern of a ``case``
         if token == ";" and empty and self.before in ("&&", "||", "|", "|&"):
             return   # a line that ends in one goes on in the next
+        if token == ";" and self.defined:
+            return   # and so does one that ends in ``go()``: its body follows
         self.before, top = token, self.open[-1]
         if token in ("|", "|&"):
             top.parts.append((top.part, len(stages)))

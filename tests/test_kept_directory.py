@@ -37,7 +37,9 @@ FORGOTTEN = [
     "case x in x) (cd /tmp/w); ls;; esac; ", "if make; then go() { cd /tmp/w; }; fi; ", "{ go() { cd /tmp/w; }; }; ",
     "case x in (x) (cd /tmp/w);; esac; ", "(go() { cd /tmp/w; }); go; ", "function go { cd /tmp/w; }\n", "go() ( cd /tmp/w ); go; ", "coproc cd /tmp/w; ", "sudo cd /tmp/w; ",
     "env cd /tmp/w; ", "nohup cd /tmp/w; ", "/usr/bin/cd /tmp/w; ", "(pushd /tmp/w); ", "(cd /tmp/w; pushd a; popd); ",
-    "! (cd /tmp/w); ", "bash -c 'cd /tmp/w'; ", "x=$(cd /tmp/w; pwd); ",
+    "go()\n{\n  cd /tmp/w\n}\n", "go()\n\n{ cd /tmp/w; }\n", "function go\n{\n  cd /tmp/w\n}\n", "function go() # x\n{ cd /tmp/w; }\n",
+    "go()\n(\n  cd /tmp/w\n)\ngo\n", "go()\nif true; then cd /tmp/w; fi\n", "cd /tmp/w && go()\n{ ls; } & ", "cd /tmp/w | go()\n{ ls; }\n",
+    "coproc { cd /tmp/w; }\n", "! (cd /tmp/w); ", "bash -c 'cd /tmp/w'; ", "x=$(cd /tmp/w; pwd); ",
 ]
 
 
@@ -58,6 +60,7 @@ def test_so_is_any_other_command_that_names_a_file(before):
     "cd /tmp/w; ", "cd /tmp/w && ", "cd /tmp/w\n", "{ cd /tmp/w; }; ", "{ cd /tmp/w; } && ", "if make; then cd /tmp/w; fi; ",
     "command cd /tmp/w; ", "builtin cd /tmp/w; ", "time cd /tmp/w; ", "make & cd /tmp/w; ", "ls | cat; cd /tmp/w; ", "(ls); cd /tmp/w; ",
     "cd /tmp/w; (cd a; ls); ", "cd /tmp/w; cd a & cd b; ", "cd /tmp/w # x; cd y\n", "go() { cd /tmp/w; }; go; ", "go() { cd /tmp/w; }\nif make; then go; fi\n",
+    "go()\n{\n  cd /tmp/w\n}\ngo\n", "function go\n{ cd /tmp/w; }\ngo\n", "go() { cd /tmp/w; }; go\nfunction x()\n{ ls; }\n",
     "a() { cd /tmp/w; }; b() { a; }; b; ", "true | (true); cd /tmp/w; ", "for d in a; do cd /tmp/w; done; ",
     "pushd /tmp/w; ", "case x in x) cd /tmp/w;; esac; ", "cd /tmp/w; ls | while read -r d; do ls; done; ",
     "X=1 cd /tmp/w; ", "cd /tmp/w >/dev/null; ", "cd /tmp/w; diff <(ls) <(ls a); ",
@@ -81,7 +84,7 @@ def test_ordinary_lines_with_a_cd_of_their_own_are_not_stopped(command):
 @pytest.mark.parametrize("command", [
     "# x; D=build\nrm -rf \"$D\"/*", "make # x; D=build\nrm -rf \"$D\"/*", "D=/etc\n# x; D=build\nrm -rf \"$D\"", "D=~; (D=build); rm -rf \"$D\"",
     "D=~; D=build & rm -rf \"$D\"", "D=~; D=build | cat; rm -rf \"$D\"", "D=~; go() { D=build; }; rm -rf \"$D\"", "D=/etc; (D=web); cat $D/shadow",
-    "D=~; (D=build; rm -rf \"$D\"); rm -rf \"$D\"",
+    "D=~; (D=build; rm -rf \"$D\"); rm -rf \"$D\"", "D=~\ngo()\n{\n  D=build\n}\nrm -rf \"$D\"", "D=~/.bashrc; (D=x); echo y > \"$D\"",
 ])
 def test_a_value_that_the_shell_forgets_does_not_stand_for_the_one_it_keeps(command):
     assert verdict(command) in ("ask", "deny")
@@ -123,7 +126,24 @@ def test_the_directories_are_those_of_bash(tmp_path):
             kept.after(stage, frozenset(), None)
         assert printed == [kept.where["cwd"]], line
         compared += 1
-    assert compared == len(FORGOTTEN) + 3
+    assert compared == len(lines) + 4 > 50
+
+
+def where(line: str) -> str | None:
+    """The directory of the shell after ``line``."""
+    kept = Kept(PROJECT)
+    for stage in _stages(line) or []:
+        kept.enter(stage)
+        kept.after(stage, frozenset(), None)
+    return kept.where["cwd"]
+
+
+def test_calls_that_are_too_deep_or_too_many_leave_the_directory_unknown():
+    deep = "f0() { cd /tmp/w; }; " + "".join(f"f{k}() {{ f{k - 1}; }}; " for k in range(1, 7))
+    assert where(deep + "f4") == "/tmp/w" and where(deep + "f6") is None
+    for calls, expected in ((2, PROJECT), (4, None)):   # 9 ** 2 and 9 ** 4 commands
+        wide = "f0() { ls; }; " + "".join(f"f{k}() {{ {f'f{k - 1}; ' * 9}}}; " for k in range(1, calls + 1))
+        assert where(f"{wide}f{calls}") == expected
 
 
 @pytest.mark.parametrize("command", ['"" ls; x', '"$@"; x', "''", '} ; x', 'done; x', ') x; (', 'fi | cat', '{ { x', 'esac; case', "coproc", "function",

@@ -384,7 +384,9 @@ MOVES = ("cd /usr", "cd /", "cd /usr/bin", "cd ..", "pushd /usr >/dev/null", "co
          "x=$(cd /usr)", "cat <(cd /usr; true)")
 AROUND_A_LIST = ("({})", "{{ {}; }}", "if true; then {}; fi", "for i in 1; do {}; done", "case x in x) {};; esac", "( {} )",
                  "if true; then\n{}\nfi", "{{\n{}\n}}", "until false; do {}; break; done",
-                 "f() {{ {}; }}; f", "g() {{ {}; }}", "function g {{ {}; }}")
+                 "f() {{ {}; }}; f", "g() {{ {}; }}", "function g {{ {}; }}",
+                 "f()\n{{\n{}\n}}\nf", "g()\n{{\n{}\n}}", "function g\n{{ {}; }}", "function g()\n\n{{ {}\n}}", "g()\n(\n{}\n)",
+                 "g() if true; then {}; fi")
 
 
 def place_lines(seed: int, count: int) -> list[str]:
@@ -397,7 +399,7 @@ def place_lines(seed: int, count: int) -> list[str]:
             around = chance.choice(AROUND_A_LIST)
             if around.startswith("f()"):   # in a pipe, a function is known in that part alone
                 name = f"f{next(number)}"
-                around = f"{name}() {{{{ {{}}; }}}}; {name}"
+                around = around.replace("f()", f"{name}()").removesuffix("f") + name
                 around = "{{ " + around + "; }}" if piped else around
             return around.format(commands(levels - 1))
         return f"here {next(number)}" if chance.random() < 0.4 else chance.choice(MOVES)

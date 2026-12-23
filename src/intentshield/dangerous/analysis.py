@@ -436,7 +436,8 @@ def _credential_read_hits(name: str, argv: list[str], state: dict[str, Any]) -> 
         if name == "grep" and cred and any(a in ("-l", "-L", "-c", "-q", "--files-with-matches", "-lr", "-rl") for a in argv[1:]):
             cred = None
     if cred:
-        out.append(Hit(cred[0], f"{name} reads {cred[2]}, {cred[1]}.", cred[2]))
+        does = "the command writes to" if name == "tee" else f"{name} reads"   # ``Set-Content`` is read as a ``tee``
+        out.append(Hit(cred[0], f"{does} {cred[2]}, {cred[1]}.", cred[2]))
         if cred[0] == ASK:
             state["weak_secret"] = True
         else:

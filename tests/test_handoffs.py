@@ -220,6 +220,21 @@ def test_a_search_or_a_failed_read_is_no_read_of_the_file(session):
     assert s.ask(READ, {"path": LOGIN}) == "ask"
 
 
+def test_a_read_that_failed_in_gemini_cli_is_no_read_of_the_file(session):
+    server = {"tool_name": "mcp_filesystem_read_text_file", "mcp_context": {"server_name": "filesystem", "tool_name": "read_text_file"}}
+    for result, expected in (({"llmContent": "code"}, None), ({"llmContent": "code", "error": {"message": "File not found"}}, "deny")):
+        s = session("gemini")
+        s.got("run_shell_command", {"command": "find . -name '*.py'"}, {"llmContent": LOGIN})
+        s.got("read_file", {"file_path": LOGIN}, result)
+        assert s.event("BeforeTool", **server, tool_input={"path": LOGIN}).get("decision") == expected   # Gemini CLI has no ask
+
+
+def test_a_record_that_is_sent_as_text_and_as_data_is_one(session):
+    s, made = session(), {"number": 57, "html_url": PR}
+    s.got("mcp__github__create_pull_request", {}, {"content": blocks(made), "structuredContent": made})
+    assert s.ask(COMMENT, {"body": f"Fixed in {PR}"}) == "allow"
+
+
 def test_so_it_is_in_the_other_harnesses(session):
     gemini = session("gemini")
     gemini.got("run_shell_command", {"command": OPENS}, {"llmContent": f"Output: \n{PR}"})

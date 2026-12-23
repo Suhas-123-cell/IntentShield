@@ -95,9 +95,11 @@ the commands after them:
 - one in a comment, and one under a program that moves only itself (`sudo cd /tmp/w`);
 - one in the body of a function, until the function is called: then it counts where the call stands.
 
-The same holds for a variable: `D=~; (D=build); rm -rf "$D"` is a deny, and so is `D=~; f() { local D=build; }; f; rm -rf "$D"`. The line is judged both ways, with these and without, and the
-stricter verdict counts. A `cd` counts as done when it may fail or may not run (`[ -d w ] && cd w`), and a variable that only a function
-sets counts as set also when nothing calls it ([known limits](rules.md#known-limits)).
+The same holds for a variable: `D=~; (D=build); rm -rf "$D"` is a deny, and so is `D=~; f() { local D=build; }; f; rm -rf "$D"`.
+
+The line is judged both ways, with these and without, and the stricter verdict counts. A `cd` counts as done when it may fail or may
+not run (`[ -d w ] && cd w`), and a variable that only a function sets counts as set also when nothing calls it ([known
+limits](rules.md#known-limits)).
 
 ### A temporary directory
 

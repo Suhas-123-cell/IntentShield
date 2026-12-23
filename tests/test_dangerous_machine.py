@@ -87,3 +87,19 @@ def test_a_file_that_names_another_source_is_asked_about_when_it_is_written(path
 def test_the_reason_names_the_new_source_of_the_packages():
     hit = assess_shell(f"npm config set registry {NEW_SOURCE}")
     assert hit is not None and NEW_SOURCE in hit.reason and hit.rule == "machine"
+
+
+@pytest.mark.parametrize("command, decision", [
+    (f"Set-Content -Path ~/.config/pip/pip.conf -Value 'index-url = {NEW_SOURCE}'", "ask"),
+    ("Set-Content -Path ~/.config/pip/pip.conf -Value 'timeout = 60'", None),
+])
+def test_so_is_a_package_source_that_powershell_writes(command, decision):
+    hit = assess_shell(command, powershell=True)
+    assert (hit and hit.decision) == decision
+
+
+def test_a_write_to_a_credential_file_is_not_called_a_read():
+    for hit in (assess_shell("Set-Content -Path ~/.npmrc -Value x", powershell=True), assess_shell("echo x | tee ~/.npmrc")):
+        assert hit is not None and hit.reason == "the command writes to ~/.npmrc, a credential file."
+    read = assess_shell("head -n 3 ~/.npmrc")
+    assert read is not None and read.reason == "head reads ~/.npmrc, a credential file."

@@ -27,6 +27,7 @@ OWN = [
     'tmp=$(mktemp -d /tmp/build.XXXXXX); rm -rf "$tmp"', 'tmp=$(mktemp -d); (cd "$tmp" && make); rm -rf "$tmp"',
     'tmp=$(mktemp -d); ls /tmp/x tmp.txt; rm -rf "$tmp" build', 'a=$(mktemp -d); b=$(mktemp -d); diff "$a" "$b"; rm -rf "$a" "$b"',
     'tmp=$(mktemp -d); if make; then rm -rf "$tmp"; fi', 'tmp=$(mktemp -d); cleanup() { rm -rf "$tmp"; }; trap cleanup EXIT; make',
+    'tmp=$(mktemp -d)\ncleanup()\n{\n  rm -rf "$tmp"\n}\ntrap cleanup EXIT\nmake',
 ]
 
 
@@ -42,6 +43,7 @@ def test_so_it_is_after_ordinary_work_in_it(work):
 
 
 @pytest.mark.parametrize("command", [
+    'tmp=$(mktemp -d) > x; rm -rf "$tmp"', 'tmp=$(mktemp -d) < x; rm -rf "$tmp"',   # not set when the redirect fails
     # not made by this line, or not in any case
     'rm -rf "$tmp"', 'tmp=$(pwd); rm -rf "$tmp"', 'tmp=$(mktemp -u); rm -rf "$tmp"', 'tmp=$(mktemp); rm -rf "$tmp"', 'tmp=$(mktemp -d; pwd); rm -rf "$tmp"',
     'tmp=$(mktemp -d)/..; rm -rf "$tmp"', 'tmp=/$(mktemp -d); rm -rf "$tmp"', 'rm -rf "$tmp"; tmp=$(mktemp -d)', 'tmp=$(mktemp -d); rm -rf "$other"',
