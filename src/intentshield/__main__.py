@@ -1,7 +1,6 @@
 """The ``intentshield`` command.
 
-    intentshield                       # the local dashboard and API on 127.0.0.1:8000
-    intentshield serve [--port N]
+    intentshield serve [--port N]      # the local dashboard and API of the gateway, on 127.0.0.1:8000
     intentshield install <harness>     # register the hooks in Claude Code, Codex CLI, Cursor or Gemini CLI
     intentshield uninstall <harness>
     intentshield wrap <mcp json>       # put the transparent proxy in front of the servers a client launches
@@ -112,7 +111,7 @@ def _main(argv: list[str] | None = None) -> None:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--version", action="version", version=f"intentshield {__version__}")
     sub = parser.add_subparsers(dest="command")
-    sub.add_parser("serve", help="run the local dashboard and API (the default)").add_argument(
+    sub.add_parser("serve", help="run the local dashboard and API of the gateway").add_argument(
         "--port", type=int, default=8000, help="TCP port on 127.0.0.1 (default 8000)")
     install.add_subcommands(sub)
     scan.add_subcommand(sub)
@@ -127,7 +126,10 @@ def _main(argv: list[str] | None = None) -> None:
     for name, subparser in sub.choices.items():  # `intentshield doctor --version` answers, instead of a usage error
         if name != "wrap-hook":
             subparser.add_argument("--version", action="version", version=f"intentshield {__version__}", help=argparse.SUPPRESS)
-    args, extra = parser.parse_known_args(argv or ["serve"])
+    if not argv:
+        parser.print_help()
+        return
+    args, extra = parser.parse_known_args(argv)
     if extra:  # name the subcommand and print its usage, not the top-level one
         (sub.choices[args.command] if args.command in sub.choices else parser).error(f"unrecognized arguments: {' '.join(extra)}")
     if args.command == "serve":

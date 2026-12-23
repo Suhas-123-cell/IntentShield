@@ -63,6 +63,7 @@ class Rule:
     reason: str = ""
     dir: str = ""    # of a command: only for calls that run in this directory or below it
     number: int = 0  # of a rule from a repository's file: its place there; 0 for the user's own
+    written: str = ""   # the path of such a rule as the file holds it: ``pattern`` starts at the root
 
     def shown(self) -> str:
         where = f"  (in {self.dir} and below)" if self.dir else ""
@@ -71,11 +72,11 @@ class Rule:
 
     @property
     def id(self) -> str:
-        return f"{'repository' if self.number else 'own'}.{self.kind}:{self.pattern}"
+        return f"{'repository' if self.number else 'own'}.{self.kind}:{self.written or self.pattern}"
 
     def row(self) -> dict[str, str]:
         """The rule as a file holds it."""
-        return {k: v for k, v in vars(self).items() if v and k != "number"}
+        return {k: v for k, v in vars(self).items() if v and k not in ("number", "written")}
 
 
 def _words(pattern: str) -> list[str]:
@@ -210,14 +211,17 @@ class OwnRules:
             return verdict
         if rule is None:
             return _stricter(verdict, "ask", f"IntentShield: your own rules could not all be read ({self.problems[0]}), so one "
-                                             "of them may be about this call.", "own", review)
+                                             "of them may be about this call. The user can fix that file or move it aside.",
+                             "own", review)
         does = "refuses" if rule.decision == "deny" else "asks about"
         if rule.number:
             return _stricter(verdict, rule.decision, f"IntentShield: rule {rule.number} of this repository ({REPOSITORY_FILE}) "
-                                                     f"{does} this.", rule.id, review)
+                                                     f"{does} this. The user can see it with `intentshield rule list "
+                                                     "--repository`.", rule.id, review)
         why = f": {_show(rule.reason, MAX_PATTERN)}" if rule.reason else ""
         return _stricter(verdict, rule.decision, f"IntentShield: your own rule '{_show(rule.pattern, MAX_PATTERN)}' "
-                                                 f"{does} this{why}.", rule.id, review)
+                                                 f"{does} this{why}. The user's rules are in `intentshield rule list`.",
+                         rule.id, review)
 
 
 def _spelled(pattern: str) -> list[str]:
@@ -320,7 +324,7 @@ def repository_files(*directories: str) -> list[Path]:
 def _repository_rules(file: Path) -> tuple[list[Rule], str]:
     rules, why = load(file, repository=True)
     top = file.parent.parent
-    return [replace(r, pattern=posixpath.normpath(f"{top}/{r.pattern}")) if r.kind in ("read", "write") else r
+    return [replace(r, pattern=posixpath.normpath(f"{top}/{r.pattern}"), written=r.pattern) if r.kind in ("read", "write") else r
             for r in rules], why
 
 
@@ -392,6 +396,9 @@ def _notes(rule: Rule) -> list[str]:
         elif any(c in pattern for c in "./"):
             notes.append("this is compared with the tool's own name. For a tool of one server write SERVER:TOOL, such as "
                          "'github:delete_*'")
+        elif "*" not in pattern:
+            notes.append(f"this names the tools called {pattern}, of any server. All tools of a server called {pattern} are "
+                         f"'{pattern}:*'")
     hooks = _installed()
     if not hooks:
         option = "" if rule.kind == "tool" else " --builtin-tools"
@@ -517,8 +524,10 @@ def _run(args: argparse.Namespace, action: str, path: Path) -> int:
         print("Note: a hook reads this file only when its --db names a database in the same directory.")
     for note in _notes(rule):
         print(f"Note: {note}.")
-    if args.repository:
+    if args.repository and (path.parent.parent / ".git").exists():
         print(f"Commit {REPOSITORY_FILE}: it holds for everyone who works in the repository with IntentShield's hooks.")
+    elif args.repository:
+        print("Note: this directory is in no git repository. The rule holds for calls made in it and below it.")
     option = " --repository" if args.repository else ""
     print(f"`intentshield rule list{option}` prints the rules; `intentshield rule remove N{option}` takes one off.")
     return 0

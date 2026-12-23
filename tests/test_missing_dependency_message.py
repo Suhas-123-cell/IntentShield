@@ -50,8 +50,9 @@ def test_the_dashboard_names_the_missing_package(tmp_path):
     one_line(run(tmp_path, "from intentshield.__main__ import main\nmain(['serve'])"), "uvicorn")
 
 
-def test_the_dashboard_is_the_default_command_and_says_the_same(tmp_path):
-    one_line(run(tmp_path, "from intentshield.__main__ import main\nmain([])"), "uvicorn")
+def test_the_command_alone_prints_its_help_and_starts_nothing(tmp_path):
+    done = run(tmp_path, "from intentshield.__main__ import main\nmain([])")
+    assert done.returncode == 0 and "intentshield install <harness>" in done.stdout and "uvicorn" not in done.stderr
 
 
 @pytest.mark.parametrize("entry", ["mcp", "mcp_verify", "demo_mcp"])

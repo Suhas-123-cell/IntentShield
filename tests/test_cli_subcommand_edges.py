@@ -181,7 +181,7 @@ def test_a_server_given_by_httpurl_or_serverurl_is_remote_not_malformed(tmp_path
 
 # --- doctor names the servers it cannot check ------------------------------------------------------------------------------
 
-def test_doctor_names_the_http_servers_wrap_cannot_take_and_says_so_in_its_last_line(tmp_path: Path, home: Path, capsys):
+def test_doctor_names_the_http_servers_that_are_not_wrapped_and_says_so_in_its_last_line(tmp_path: Path, home: Path, capsys):
     cwd = tmp_path / "work"
     cwd.mkdir()
     (cwd / ".mcp.json").write_text(json.dumps({"mcpServers": {"web": {"url": "https://example.com/mcp"},
@@ -192,7 +192,7 @@ def test_doctor_names_the_http_servers_wrap_cannot_take_and_says_so_in_its_last_
     lines = capsys.readouterr().out.splitlines()
     line = next(ln for ln in lines if "HTTP or SSE server(s)" in ln)
     assert "2 HTTP or SSE server(s) (docs, web) are not behind the proxy" in line
-    assert "wrap` does not take them" in line and "gateway.md#real-mcp-proxy" in line
+    assert "intentshield wrap --http" in line and "gateway.md#real-mcp-proxy" in line
     assert not line.startswith(("warn", "FAIL"))  # information, not a failure
     last = [ln for ln in lines if ln.startswith(("no problems found", "nothing is installed"))][0]
     assert "2 HTTP or SSE server(s) are not behind the proxy and were not checked" in last

@@ -288,6 +288,19 @@ def test_the_command_writes_the_rules_of_a_repository_so_that_they_hold_in_every
     assert command(capsys, "remove", "1", "--repository")[0] == 0 and "terraform" not in file.read_text(encoding="utf-8")
 
 
+def test_a_rule_for_a_directory_without_git_does_not_speak_of_a_commit(home, monkeypatch, capsys):
+    monkeypatch.chdir(home)
+    (home / "notes").mkdir()
+    monkeypatch.chdir(home / "notes")
+    shown = command(capsys, "deny", "command", "terraform apply", "--repository")[1]
+    assert "Commit" not in shown and "in no git repository" in shown
+
+
+def test_a_rule_for_a_tool_s_plain_name_says_what_it_names(home, capsys):
+    assert "All tools of a server called github are 'github:*'" in command(capsys, "deny", "tool", "github")[1]
+    assert "All tools of a server" not in command(capsys, "deny", "tool", "delete_*")[1]
+
+
 @pytest.mark.parametrize("argv, why", [
     (("deny", "write", "/etc/hosts"), "not in this repository"), (("deny", "read", "../../x"), "not in this repository"),
     (("deny", "command", "x", "--here"), "of your own"), (("deny", "command", "x", "--file", "f"), "two files"),
@@ -314,8 +327,9 @@ def test_the_rules_of_a_repository_count_with_the_user_s_own_and_only_there(repo
         found = ownrules.for_hook(db, str(here))
         assert found is not None and [r.kind for r in found.rules] == ["tool", "write", "tool"] and not found.problems
         held = found.verdict(found.file(f"{repository}/infra/main.tf", True), Verdict(), "tainted")
-        assert (held.decision, held.rule) == ("deny", f"repository.write:{repository}/infra/**")
-        assert held.reason == "IntentShield: rule 1 of this repository (.intentshield/rules.json) refuses this."
+        assert (held.decision, held.rule) == ("deny", "repository.write:infra/**")
+        assert held.reason == ("IntentShield: rule 1 of this repository (.intentshield/rules.json) refuses this. "
+                               "The user can see it with `intentshield rule list --repository`.")
     outside = ownrules.for_hook(db, str(home))   # there the file is the user's own, and it counts once
     assert outside is not None and [r.pattern for r in outside.rules] == ["github:delete_*"]
 
