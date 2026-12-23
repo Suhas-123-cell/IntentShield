@@ -22,7 +22,7 @@ Any other option that a reinstall drops prints `replaced the previous install; n
 | `externally-managed-environment` (from `pip`) | the system Python does not let pip change it | `uv tool install intentshield-mcp`, or `pipx install intentshield-mcp` |
 | `pip` says it ignored versions that "require a different python version", or `uv` says "depends on Python>=3.11" | IntentShield needs Python 3.11 or newer | `uv tool install --python 3.12 intentshield-mcp` (uv fetches the interpreter) or `pipx install --python python3.12 intentshield-mcp` |
 | `could not read the version of <harness>` | `install` runs `<harness> --version`; the harness is not on `PATH`, printed no number or did not answer. On Claude Code, and Gemini CLI with `--builtin-tools --gemini-ask`, an ask is refused until the version is recorded | put the harness on `PATH` (Cursor's program is `cursor-agent`), then `intentshield doctor`, which records the version |
-| `CLAUDE_CONFIG_DIR is set to <dir>`, `CODEX_HOME ...` or `COPILOT_HOME ...`, `... reads its user settings from there` | the harness reads its user settings from that directory, so `install` wrote the hooks there; nothing is wrong | to guard a session started without the variable as well, run `intentshield install <harness>` once without it |
+| `CLAUDE_CONFIG_DIR is set to <dir>`, `CODEX_HOME ...`, `COPILOT_HOME ...` or `XDG_CONFIG_HOME ...`, `... reads its user settings from there` | the harness reads its user settings from that directory, so `install` wrote the hooks there; nothing is wrong | to guard a session started without the variable as well, run `intentshield install <harness>` once without it |
 | `<file>, line <n>: the file already defines hooks... as an inline value or a single table` (from `install codex`) | Codex's `config.toml` writes its `hooks` in a form that the `[[hooks.EVENT]]` tables IntentShield adds cannot sit beside; nothing was written | convert those hooks to `[[hooks.EVENT]]` tables, then `intentshield install codex` again (`--dry-run` prints the block it adds) |
 | `intentshield serve: port <n> is in use` | another program (often a dashboard started earlier) listens on that port | `intentshield serve --port <the port it suggests>` |
 | `intentshield serve: INTENTSHIELD_CONTROL_TOKEN is required when INTENTSHIELD_AGENT_TOKEN is set` | the agent token is set and the operator's is not; the server did not start | set `INTENTSHIELD_CONTROL_TOKEN` as well ([gateway](gateway.md#production-settings)), or unset the agent token |
@@ -46,7 +46,7 @@ Any other option that a reinstall drops prints `replaced the previous install; n
 ## doctor
 
 `intentshield doctor` checks every harness's user and project settings file, then the MCP configs it finds (Claude Code, Cursor,
-Gemini CLI, Codex CLI, Copilot CLI and VS Code).
+Gemini CLI, Codex CLI, Copilot CLI, VS Code and OpenCode).
 - A line is `ok`, `note`, `warn`, `FAIL` or `--` (no IntentShield hooks for that harness). It exits 1 when any line is `FAIL`; `note`
   and `warn` lines do not change the exit code.
 - A `note` line is a measured fact about your harness version (for example that a hook which prints nothing lets the call run). It

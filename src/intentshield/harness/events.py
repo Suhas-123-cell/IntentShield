@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from intentshield import dangerous, translation, winpaths
 
-from . import copilot
+from . import copilot, opencode
 from .builtin import _builtin_call, _builtin_local, _builtin_result, _builtin_source, _builtin_target
 from .secretvalues import command_shows_secrets, names_secret_file
 from .sensitive import _COMMAND_ARGUMENTS, _NAMED_PATHS
@@ -71,6 +71,7 @@ _HANDLED_EVENTS = {
                "beforeReadFile"),
     "gemini": ("BeforeAgent", "BeforeTool", "AfterTool"),
     "copilot": ("PreToolUse", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit"),
+    "opencode": ("PreToolUse", "PostToolUse", "UserPromptSubmit"),
 }
 
 
@@ -127,7 +128,7 @@ def _unnamed_call(harness: str, event: dict[str, Any], builtin_tools: bool = Fal
         return None
     if not builtin_tools and isinstance(name, str) and (name in translation.NON_CALL_EVENTS or name in translation.CALL_EVENTS):
         return None   # without --builtin-tools only a name that no harness documents is held to this
-    if harness in ("claude", "codex", "copilot"):
+    if harness in ("claude", "codex", "copilot", "opencode"):
         tool = event.get("tool_name", "")
         mcp = _odd_tool_name(event) or (isinstance(tool, str) and (
             _split_claude(tool) is not None or tool in _RESOURCE_TOOLS or (builtin_tools and tool in _BUILTIN)))
@@ -147,7 +148,7 @@ def _unnamed_call(harness: str, event: dict[str, Any], builtin_tools: bool = Fal
 
 def _refusal(harness: str, reason: str) -> dict[str, Any]:
     """A refusal of a call in the harness's own reply format."""
-    if harness in ("claude", "codex", "copilot"):
+    if harness in ("claude", "codex", "copilot", "opencode"):
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                        "permissionDecisionReason": reason}}
     if harness == "cursor":
@@ -209,9 +210,11 @@ def _handle(harness: str, event: dict[str, Any], guard: HarnessGuard) -> dict[st
     harness = copilot.sender(harness, event)
     if harness == "copilot":
         event = copilot.as_claude(event)
+    elif harness == "opencode":
+        event = opencode.as_claude(event)
     name = event.get("hook_event_name") or ""
     session = _session_key(event)
-    if harness == "copilot" and event.get("agent_id"):
+    if harness in ("copilot", "opencode") and event.get("agent_id"):   # OpenCode's plugin sends the main session's id
         session = guard.main_session(str(event["agent_id"]), session) if copilot.parent(event) else session
         if name == "UserPromptSubmit":
             return None   # the prompt of a subagent: an agent wrote it, not a person
@@ -222,7 +225,7 @@ def _handle(harness: str, event: dict[str, Any], guard: HarnessGuard) -> dict[st
     guard.homes = _event_homes(event)
     if denial := _unnamed_call(harness, event, guard.builtin_tools):
         return denial
-    if harness in ("claude", "codex"):
+    if harness in ("claude", "codex", "opencode"):
         return _claude(harness, name, session, event, guard)
     if harness == "copilot":
         return copilot.reply(name, _claude(harness, name, session, event, guard))

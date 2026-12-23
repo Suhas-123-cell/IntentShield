@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "intentshield-mcp"
 version = "0.4.7"
-description = "Local, rule-based checks that allow, hold for confirmation or block each MCP tool call, through hooks for Claude Code, Codex CLI, Copilot CLI, Cursor and Gemini CLI or an MCP proxy"
+description = "Local, rule-based checks that allow, hold for confirmation or block each MCP tool call, through hooks for Claude Code, Codex CLI, Copilot CLI, Cursor, Gemini CLI and OpenCode or an MCP proxy"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
@@ -13,7 +13,7 @@ authors = [{ name = "Maddali Suhas Choudary" }]
 requires-python = ">=3.11"
 keywords = [
   "intentshield", "mcp", "model-context-protocol", "mcp-security", "mcp-proxy", "prompt-injection", "tool-poisoning",
-  "guardrail", "guardrails", "agent-security", "llm-security", "ai-security", "claude-code", "codex", "cursor", "gemini-cli",
+  "guardrail", "guardrails", "agent-security", "llm-security", "ai-security", "claude-code", "codex", "cursor", "gemini-cli", "opencode",
 ]
 classifiers = [
   "Development Status :: 4 - Beta",

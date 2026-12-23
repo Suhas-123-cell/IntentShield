@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from intentshield.install import _HOOK, settings_path
+from intentshield.install import _HOOK, opencode, settings_path
 
 from .model import _HOOK_SETTINGS, ADVICE, ERROR, RULES, WARNING, Finding, Server, _plain
 
@@ -36,8 +36,10 @@ def guarded(client: str, home: Path) -> bool:
     if not rel:
         return False
     try:
-        harness = {"claude-code": "claude", "codex": "codex", "copilot-cli": "copilot"}.get(client)
+        harness = {"claude-code": "claude", "codex": "codex", "copilot-cli": "copilot", "opencode": "opencode"}.get(client)
         path = settings_path(harness, "user", home) if harness else home / rel   # where CLAUDE_CONFIG_DIR and the like point
+        if harness == "opencode":
+            return opencode.read_plugin(path) is not None
         text = path.read_text(encoding="utf-8")
         data = tomllib.loads(text) if path.suffix == ".toml" else json.loads(text)
     except (OSError, ValueError):

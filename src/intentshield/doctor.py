@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from . import install, translation
+from .install import opencode
 from .install.settings import installs_elsewhere
 
 # The events whose hooks a guarded harness needs: the prompt (intent), the call and its result.
@@ -43,7 +44,8 @@ REQUIRED = {"claude": ("UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToo
             "codex": ("UserPromptSubmit", "PreToolUse", "PostToolUse"),
             "copilot": ("UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure"),
             "cursor": ("beforeSubmitPrompt", "beforeMCPExecution", "afterMCPExecution"),
-            "gemini": ("BeforeAgent", "BeforeTool", "AfterTool")}
+            "gemini": ("BeforeAgent", "BeforeTool", "AfterTool"),
+            "opencode": ("UserPromptSubmit", "PreToolUse", "PostToolUse")}
 # An install younger than this (seconds) with no hook run yet is expected, not a failure.
 FRESH_SECONDS = 3600
 _KEYS = {"groq": "GROQ_API_KEY", "gemini": "GEMINI_API_KEY", "deepseek": "DEEPSEEK_API_KEY",
@@ -101,6 +103,12 @@ def _hooks(harness: str, path: Path) -> dict[str, list[dict[str, Any]]]:
     there but is not a plain file (a named pipe would hold the reader until something writes to it) raises OSError."""
     if path.exists() and not path.is_file():
         raise OSError(f"{path} is not a plain file")
+    if harness == "opencode":   # a plugin, not a settings file: it sends all three events with one command
+        text = opencode.read_plugin(path)
+        command = opencode.command_of(text) if text is not None else ""
+        if text is not None and not command:
+            raise ValueError("the line with the hook's command cannot be read; run `intentshield install opencode` again")
+        return {event: [{"command": command, "matcher": None}] for event in REQUIRED[harness]} if command else {}
     if harness == "codex":
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     else:
@@ -239,6 +247,8 @@ def _dead_effect(harness: str, version: tuple[int, ...] | None, hooks: dict[str,
                               f"(this one, {shown}, is not measured exactly)")
     elif harness == "copilot":
         effect = "Copilot CLI refuses every call the hook covers (measured on 1.0.129)"
+    elif harness == "opencode":
+        effect = "the OpenCode plugin refuses every call that it sends to the hook"
     elif harness == "claude":
         effect = "Claude Code runs the call unguarded (unless `onFailure: block` is honoured, from 2.1.295)"
     else:
@@ -254,6 +264,12 @@ def _disabled(harness: str, path: Path, home: Path, cwd: Path | None = None) -> 
     in this settings file, its ``.local`` sibling, the user's, or the current project's (which switches off the
     user's hooks for sessions there). Copilot CLI obeys the first in the hook file itself and in the settings of the project,
     those of Claude Code included (measured on 1.0.129, in a trusted folder)."""
+    if harness == "opencode":
+        if os.environ.get("OPENCODE_PURE", "").strip().lower() in ("1", "true"):
+            return "OPENCODE_PURE is set, so OpenCode runs without plugins"
+        if os.environ.get("OPENCODE_DISABLE_PROJECT_CONFIG", "").strip().lower() in ("1", "true") and (
+                path.parent.parent.name == ".opencode"):
+            return "OPENCODE_DISABLE_PROJECT_CONFIG is set, so OpenCode loads no plugin of a project"
     if harness not in ("claude", "copilot"):
         return ""
     folders = (".claude",) if harness == "claude" else (".claude", ".github/copilot")
@@ -471,6 +487,9 @@ def _check_harness(report: Report, harness: str, path: Path, runs: Runs | None, 
     commands = {h["command"] for handlers in hooks.values() for h in handlers}
     for command in sorted(commands):
         _check_command(report, subject, harness, command, hooks, home, version)
+    if harness == "opencode" and not opencode.is_current(opencode.read_plugin(path) or ""):
+        report.line("warn", subject, "the plugin is not as this version writes it (edited, or written by an older version); run "
+                                     f"`intentshield install {harness}` again, with the options you want")
     if why := _disabled(harness, path, home, cwd):
         report.line("FAIL", subject, f"the hooks are installed but switched off: {why}")
     for note in _loosening_settings(harness, path, home, cwd):
@@ -577,6 +596,8 @@ def _check_servers(report: Report, path: Path, connect: list[tuple[Path, str, di
     for scope, entries in groups:
         for name, server in entries.items():
             label = install._label(name, scope)
+            if install.switch_only(server):
+                continue
             if install.is_remote(server):
                 remote.append(label)
                 continue
@@ -855,7 +876,8 @@ def doctor(home: Path | None = None, cwd: Path | None = None, db: Path | None = 
                 paths.append(legacy)
         for path in dict.fromkeys(paths):
             # a project's settings file (cwd/.claude/settings.json) is run for sessions inside that project only
-            project = path.parent.parent if path != paths[0] else None
+            # OpenCode's is one folder deeper: ``.opencode/plugins/intentshield.js``
+            project = path.parents[2 if harness == "opencode" else 1] if path != paths[0] else None
             if path.exists() and _check_harness(report, harness, path, runs, home, project, cwd):
                 guarded.append(harness)
     away = 0
@@ -898,9 +920,9 @@ def doctor(home: Path | None = None, cwd: Path | None = None, db: Path | None = 
               "above.")
     elif not guarded and not proxied:
         print("\nnothing is installed: no IntentShield hooks and no wrapped MCP server were found, so nothing is guarded. "
-              "Install the hooks with `intentshield install <harness>` (claude, codex, copilot, cursor or gemini). That is as "
-              "far as doctor can tell: it reads the usual config files of each client and those of this directory, and a server "
-              "wrapped in some other file is checked with `intentshield scan <file>`.")
+              "Install the hooks with `intentshield install <harness>` (claude, codex, copilot, cursor, gemini or opencode). "
+              "That is as far as doctor can tell: it reads the usual config files of each client and those of this directory, "
+              "and a server wrapped in some other file is checked with `intentshield scan <file>`.")
     elif report.hidden:  # a poisoned tool is not "no problems"
         print(f"\nthe proxy hid {report.hidden} tool(s) of your servers, {report.warnings} warning(s) above; no check failed"
               f"{unchecked}")

@@ -14,7 +14,7 @@ On this page: [terms](#terms) · [what each layer sees and stops](#what-each-lay
 The one glossary for the project's documents; the README and the other pages link here.
 
 - **MCP (Model Context Protocol):** the protocol by which an AI agent calls tools that run in separate programs, called MCP servers.
-- **Harness:** the agent program you run, such as Claude Code, Codex CLI, Copilot CLI, Cursor or Gemini CLI. It sends your prompt to
+- **Harness:** the agent program you run, such as Claude Code, Codex CLI, Copilot CLI, Cursor, Gemini CLI or OpenCode. It sends your prompt to
   a model and runs the tool calls the model asks for. IntentShield checks those calls before the harness runs them.
 - **Hook:** a command the harness runs before and after each tool call and asks what to do. `intentshield install <harness>` registers
   IntentShield as that command; it answers allow, ask or deny.
@@ -82,7 +82,7 @@ when the model routes calls through `intentshield_call` and states the intent it
 
 ### Hooks
 
-`intentshield-hook <harness>` handles Claude Code, Codex CLI, Copilot CLI, Cursor and Gemini CLI hook events. State is a
+`intentshield-hook <harness>` handles Claude Code, Codex CLI, Copilot CLI, Cursor, Gemini CLI and OpenCode hook events. State is a
 per-session SQLite file at `~/.intentshield/hooks.db`.
 
 - Sends self-disclosure parameters (`llm_name`, `system_prompt`, ...) empty.
@@ -99,7 +99,7 @@ per-session SQLite file at `~/.intentshield/hooks.db`.
 - A hook that cannot start or crashes is refused on every harness. `install` puts a launcher in front
   of the hook on Claude Code, Codex CLI and Gemini CLI that turns a start failure or a crash into a refusal, and
   gives the hook its own 30 s deadline so a slow judge answers before the harness's timeout. Claude Code also gets
-  `onFailure: block` and Cursor `failClosed`; Copilot CLI refuses such a call by itself. The launcher is for POSIX shells: it is left out on Windows and by
+  `onFailure: block` and Cursor `failClosed`; Copilot CLI and OpenCode's plugin refuse such a call. The launcher is for POSIX shells: it is left out on Windows and by
   `install --no-translate`. A hook that runs and prints nothing is still an allow
   ([Troubleshooting](troubleshooting.md) lists what each harness does with that).
 - Built-in tools (shell, file and web tools) are left to the harness unless installed with `--builtin-tools`.
@@ -110,7 +110,8 @@ per-session SQLite file at `~/.intentshield/hooks.db`.
 `Read`, `Grep`, `Write` and `Edit` (`Monitor` is read as a shell command because its input has a `command`: that rests on the
 tool's own schema, not on the vendor pages archived in this repository); Codex CLI's shell tool; Gemini CLI `run_shell_command`,
 `web_fetch`, `google_web_search`, `read_file`, `search_file_content`, `grep_search`, `write_file` and `replace`; Copilot CLI's shell,
-file, search and web tools, `apply_patch`, what it types into a running shell and what that prints; and Cursor
+file, search and web tools, `apply_patch`, what it types into a running shell and what that prints; OpenCode's `bash`, `read`,
+`write`, `edit`, `apply_patch`, `grep`, `glob`, `lsp`, `webfetch` and `websearch`; and Cursor
 `beforeShellExecution`, `beforeReadFile` and `afterShellExecution`.
 
 The guard sees shell commands (parsed: pipes, `&&`, redirections, `sh -c`, `$(...)`, here-documents), fetched pages, search
@@ -203,6 +204,7 @@ never contact the upstream.
 | Copilot CLI | `~/.copilot/hooks/intentshield.json`: the events of Claude Code | yes | yes |
 | Cursor | `~/.cursor/hooks.json`: `beforeSubmitPrompt`, `beforeMCPExecution` (fail closed), `afterMCPExecution` | no: the agent is told to resend | shell commands yes; MCP calls no (see below) |
 | Gemini CLI | `~/.gemini/settings.json`: `BeforeAgent`, `BeforeTool`, `AfterTool` (MCP calls only) | yes | no by default (see below) |
+| OpenCode | `~/.config/opencode/plugins/intentshield.js`, a plugin that runs the hook before and after each tool call and at each prompt | yes | no: asks become denials, as for Codex |
 | any other MCP client | no hooks; the transparent proxy still guards descriptions, schemas and outputs | - | - |
 
 On Copilot CLI a subagent counts as part of the session that started it: what one has read holds for the other, and the prompt an
@@ -210,6 +212,16 @@ agent writes for its subagent is not taken for yours. Hooks installed with `--sc
 there. When a command goes on in the background, Copilot CLI hands its later output to the model without an event. When the command is
 one that the hook reads as reaching the network (`curl`, `gh`, not `npm install` or a script), later calls that change state ask. This
 was measured on Copilot CLI 1.0.129 ([record](benchmarks.md#copilot-cli-with-the-hooks-installed-2026-12-23)).
+
+OpenCode has no hook settings: `install` writes a plugin, which runs `intentshield-hook` and applies its reply. A call is refused
+when that program is missing, fails, takes over 40 seconds or answers with something unreadable. A subagent counts as part of the
+session that started it, and only the text you typed is taken for your prompt, not an attached file or a command's template. A
+tool is written as `server_tool`, so its name is read as Copilot CLI's is below, against `opencode.json` and the servers OpenCode
+lists. In code mode (`OPENCODE_EXPERIMENTAL_CODE_MODE`) the model's `execute` tool runs a script that reaches MCP tools, and each
+call in it goes through the plugin like any other; this was measured. Not checked: what a command's template runs or attaches,
+your own `!` commands, the text of a failed MCP call, the text a skill loads, a custom tool with no `_` in its name without
+`--builtin-tools`, and `opencode --pure`, which loads no plugin. A plugin that a repository has in `.opencode/plugins` runs code without asking, and no
+hook can stop that. This was measured on OpenCode 1.19.6 ([record](benchmarks.md#opencode-with-the-plugin-installed-2026-12-23)).
 
 Copilot CLI writes a tool as `server-tool`, which does not say where the server's name ends (`db-drop-table`). The hook looks for the
 server in your `mcp-config.json`. A name in a repository's `.mcp.json` or `.github/mcp.json`, and for a server that none of your files
@@ -236,7 +248,7 @@ prompt in an interactive session (without `--builtin-tools` the hook sees no she
 command names an executable that exists, a hosted judge has its key, the harness has run a hook since the
 install (Codex skips hooks nobody has trusted, silently), and which stdio MCP servers are not behind the
 proxy, and whether the proxy config and the command of a wrapped server exist (an `ok` line per file, naming its servers;
-Claude Code, Cursor, Gemini CLI, Codex CLI, Copilot CLI and VS Code files are read). The summary counts the warnings. `--connect` also
+Claude Code, Cursor, Gemini CLI, Codex CLI, Copilot CLI, VS Code and OpenCode files are read). The summary counts the warnings. `--connect` also
 starts each wrapped server once through its proxy and lists its tools, which runs the server's code; a server named by a file in
 the working directory is started only with `--connect-project`. It exits 1 on a `FAIL` line; when nothing is installed it says
 so and exits 0. A `note` line states a measured fact about the harness version (for example that a hook which prints nothing lets
@@ -244,7 +256,8 @@ the call run) and needs no action.
 
 Claude Code, Gemini CLI, Codex CLI and Cursor have been run live against a malicious server
 ([benchmarks.md](benchmarks.md#live-harness-checks-claude-code-gemini-cli-codex-cli-and-cursor)), and Copilot CLI offline with a
-[scripted model](benchmarks.md#copilot-cli-with-the-hooks-installed-2026-12-23). Every option,
+[scripted model](benchmarks.md#copilot-cli-with-the-hooks-installed-2026-12-23), as was
+[OpenCode](benchmarks.md#opencode-with-the-plugin-installed-2026-12-23). Every option,
 the gateway's tools and the proxy config keys are in
 [guide.md](guide.md#guard-an-agent-harness).
 
@@ -253,13 +266,14 @@ the gateway's tools and the proxy config keys are in
 `install` merges the hook entries into the harness's own settings file (`~/.claude/settings.json`,
 `~/.codex/config.toml`, `~/.copilot/hooks/intentshield.json`, `~/.cursor/hooks.json`, `~/.gemini/settings.json`; `--scope project` uses the file in
 the current directory, and for Claude Code that is `.claude/settings.local.json`), naming the installed executable by absolute path, and leaves every other setting alone.
+For OpenCode it writes the plugin file, and leaves a file of that name that is not IntentShield's.
 Both `install` and `wrap` are idempotent and reversible (`uninstall`, `unwrap`), and `--dry-run` prints the file
 instead of writing it.
 
 `wrap` works for any MCP client that launches stdio servers from an `mcpServers` file (Claude Code `.mcp.json`
 and `~/.claude.json`, Cursor `mcp.json`, Gemini CLI `settings.json`, Copilot CLI `mcp-config.json`, Windsurf, Claude Desktop, ...), for VS Code's `servers`
-key (`mcp.json`) or `mcp.servers` key (`settings.json`), and for the `[mcp_servers.NAME]` tables of Codex CLI's
-`~/.codex/config.toml`. A TOML entry that is an inline table or uses dotted keys is skipped with a message that names the manual
+key (`mcp.json`) or `mcp.servers` key (`settings.json`), for the `mcp` section of OpenCode's `opencode.json` (not its remote
+servers), and for the `[mcp_servers.NAME]` tables of Codex CLI's `~/.codex/config.toml`. A TOML entry that is an inline table or uses dotted keys is skipped with a message that names the manual
 entry. `unwrap` and `uninstall` give back the file's exact bytes (line endings, comments, spacing). Each
 server entry is rewritten to launch `intentshield-mcp --transparent` with a generated config in
 `~/.intentshield/proxies/`, with an audit database named like that config (`NAME-<hash>.db`, per client file; a server wrapped earlier keeps the `NAME.db` it already has), and literal `env` secrets stay in the client's file and are forwarded by name only.
@@ -269,7 +283,7 @@ in `env`.
 
 Both write absolute paths of the machine they ran on. Do not commit a project file they changed
 (`.mcp.json`, `.claude/settings.local.json`, `.github/copilot/settings.local.json`, `.cursor/hooks.json`,
-`.gemini/settings.json`): a teammate who clones
+`.gemini/settings.json`, `.opencode/plugins/intentshield.js`, `opencode.json`): a teammate who clones
 it gets a server entry or hook that points at a path that does not exist, and a hook launcher that refuses every
 MCP call. Run `install` and `wrap` on each machine instead.
 
@@ -314,7 +328,7 @@ and what the judge reads goes to that provider.
 
 ```sh
 intentshield scan                  # every MCP config found: Claude Code, Claude Desktop, Cursor, Gemini CLI,
-                                   # Codex CLI, Copilot CLI, Windsurf, VS Code; or name files: intentshield scan .mcp.json
+                                   # Codex CLI, Copilot CLI, Windsurf, VS Code, OpenCode; or name files: intentshield scan .mcp.json
 intentshield scan --no-connect     # the configs only; start no server
 intentshield scan --format sarif   # for GitHub code scanning; also --format json
 ```

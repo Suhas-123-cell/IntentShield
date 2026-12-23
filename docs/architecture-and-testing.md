@@ -37,7 +37,7 @@ The proposal source does not supply authorization scores or approval decisions. 
   injection, argument provenance, output scanning).
 - The transparent proxy applies only the catalog layer (quarantine, rug pull, schema redaction, output flagging). It never asks.
 - The hook can itself ask the user before a state-changing MCP call (`--review always|tainted|never`, default `tainted`).
-  Claude Code and Copilot CLI show the ask as their own prompt in an interactive session. Codex CLI, Cursor (for MCP calls) and Gemini CLI by default
+  Claude Code and Copilot CLI show the ask as their own prompt in an interactive session. Codex CLI, OpenCode, Cursor (for MCP calls) and Gemini CLI by default
   turn asks into refusals, and a headless run has nobody to answer, so the hook sends the refusal itself (see
   [the guide](guide.md#when-the-guard-blocks-or-asks-about-something-legitimate)).
 - By default built-in tools (shell, file edits, web fetches) are left to the harness's own permission flow.
@@ -66,7 +66,7 @@ flowchart TD
     U --> O[Output scan and run taint]
     C -.-> DB[(SQLite audit, approvals, idempotency)]
     E -.-> DB
-    HN[Harness: Claude Code, Codex CLI, Copilot CLI, Cursor, Gemini CLI] --> HK[intentshield-hook: prompt, pre-call, post-call]
+    HN[Harness: Claude Code, Codex CLI, Copilot CLI, Cursor, Gemini CLI, OpenCode] --> HK[intentshield-hook: prompt, pre-call, post-call]
     HK -.-> HDB[(SQLite session intent and taint)]
     HN --> T[Transparent proxy: catalog layer]
     T --> U2[Upstream MCP server]
@@ -143,12 +143,13 @@ Notes on the table above:
 
 | Component | Source | Responsibility |
 |---|---|---|
-| Harness guard | the package `harness/` | `intentshield-hook` for Claude Code, Codex CLI, Copilot CLI, Cursor and Gemini CLI; per-session intent, taint and observed values in SQLite; applies the `mcp_inspect` rules (details below). `harness/__init__.py` re-exports the public names; the modules below split the work. |
+| Harness guard | the package `harness/` | `intentshield-hook` for Claude Code, Codex CLI, Copilot CLI, Cursor, Gemini CLI and OpenCode; per-session intent, taint and observed values in SQLite; applies the `mcp_inspect` rules (details below). `harness/__init__.py` re-exports the public names; the modules below split the work. |
 | | `harness/cli.py` | The `intentshield-hook` command: its arguments, its deadline and the reply it prints. |
 | | `harness/__main__.py` | Runs the hook with `python -m intentshield.harness`. |
 | | `harness/guard.py` | The per-session guard: stored intent and taint, and the checks of calls and results against them. |
 | | `harness/events.py` | A hook event of each harness read as a call, a result or a prompt, and the reply the harness expects. |
 | | `harness/copilot.py` | Copilot CLI: its hook events written as those of Claude Code (argument names, results, the server of an MCP tool), and the replies it reads. |
+| | `harness/opencode.py` | OpenCode: the events its plugin sends written as those of Claude Code (argument names, the server of an MCP tool). |
 | | `harness/builtin.py` | The built-in tools (`--builtin-tools`) and the MCP tools whose arguments name a command, a path or text to write. |
 | | `harness/store.py` | The sessions database: intent, taint, flags, and when each harness last ran a hook. Kept at a schema version in `PRAGMA user_version`, with ordered migrations; a database from a newer release still works. |
 | | `harness/decisions.py` | The decision log (`decisions.db`): one row for every call a hook checked, what `--log-only` answers, and the `intentshield log` command. |
@@ -166,6 +167,7 @@ Notes on the table above:
 | | `install/hooks.py` | The hook entries and the command each harness runs, including the `--builtin-tools` matchers. |
 | | `install/judgekey.py` | The judge's API key and endpoint, kept in `~/.intentshield/.env`. |
 | | `install/textedit.py` | JSON with comments and TOML edited as text, so a file keeps its comments, order and spacing. |
+| | `install/opencode.py` | OpenCode's plugin file (with `opencode_plugin.js`) and how its `opencode.json` lists MCP servers. |
 | | `install/records.py` | The atomic write, the copy of a file's original text, the record of installs. |
 | Missing-package message | `_launch.py` | Lets the entry points print one line, not a traceback, when a package the command needs is missing (as on a `pip install --no-deps` install), and lets the `intentshield` command finish quietly when the reader of its output has gone (`\| head`). |
 | Check | `check.py` | `intentshield check`: the verdict of the `--builtin-tools` shell rules (`dangerous.assess_shell`) on one command's text, with whether the allow list can relax an ask and what `--review never` does with it; runs, logs and stores nothing. |
@@ -510,6 +512,7 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_harness_translation.py`, `test_harness_translation_mode_detection.py` | the guard's ask, deny and failure become the reply each harness build and mode honours; mode detection, version record, bounded process lookup, version parsing |
 | `test_translation_ancestry.py` | the process-ancestry readers (`/proc` on Linux, `libproc` on macOS, `ps`) and the unknown-mode fallback |
 | `test_copilot.py` | Copilot CLI: its events and tool names, the server of an MCP tool from its config files, where a reply carries a note, `install`, `doctor`, `scan` and `wrap` for it |
+| `test_opencode.py` | OpenCode: its events and tool names, the plugin run with node and a made-up hook, `install`, `doctor`, `scan` and `wrap` for it |
 | `test_repository_files_never_loosen.py` | On every harness, a configuration file that a repository brings (MCP servers, harness settings, `.env`, an allow list, rules) never makes a verdict weaker |
 | `test_wrap_http.py` | `wrap --http`: the entry and the proxy settings of an HTTP server, the way back with `unwrap`, what is left alone and why, and how `scan` and `doctor` see such a server |
 | `test_wrap_hook.py` | any third-party hook command under the fail-closed launcher, the deadline and the translation |

@@ -443,7 +443,8 @@ _YOLO_FLAG = {"claude": re.compile(r"--dangerously-skip-permissions|--permission
               "codex": re.compile(r"--dangerously-bypass-approvals-and-sandbox|--yolo"),
               "gemini": re.compile(r"--approval-mode[ =]yolo|(?:^|\s)(?:-y|--yolo)(?:\s|$)"),
               "cursor": re.compile(r"--force|--yolo")}
-_PROCESS = {"claude": "claude", "codex": "codex", "gemini": "gemini", "cursor": "cursor-agent", "copilot": "copilot"}
+_PROCESS = {"claude": "claude", "codex": "codex", "gemini": "gemini", "cursor": "cursor-agent", "copilot": "copilot",
+            "opencode": "opencode"}
 
 
 def _leading_args(command: str, program_words: int) -> list[str]:
@@ -540,7 +541,8 @@ def harness_running(harness: str, ancestors: list[tuple[str, str]] | None = None
     if harness == "cursor" or os.environ.get("INTENTSHIELD_HARNESS_MODE", "").strip():
         return None
     chain = _ancestors() if ancestors is None else ancestors
-    named = re.compile(rf"(?:^|/){re.escape(_PROCESS.get(harness, harness))}(?:\.js)?$")
+    suffix = r"(?:\.js|\.exe)?" if harness == "opencode" else r"(?:\.js)?"   # its npm package names its program .exe
+    named = re.compile(rf"(?:^|/){re.escape(_PROCESS.get(harness, harness))}{suffix}$")
     if any(any(named.search(w) for w in cmd.split()[:2]) for _tty, cmd in chain):
         return True
     return False if isinstance(chain, Ancestry) and chain.complete else None
@@ -776,6 +778,10 @@ def findings(harness: str, version: Version | None, gemini_ask: bool = False) ->
         out.append(("note", f"Copilot CLI {shown}: measured on 1.0.129 with a stub model: a hook's ask is a prompt, also with "
                             "--allow-all-tools, and a refusal in `copilot -p`; a hook that fails or is missing refuses the call; "
                             "one that is slower than its timeout lets it run, so the hook answers within its own shorter limit"))
+    elif harness == "opencode":
+        out.append(("note", f"OpenCode {shown}: measured on 1.19.6 with a stub model: a refusal thrown by the plugin stops the "
+                            "call and reaches the model; a plugin cannot ask the user, so an ask is a refusal; `--pure` runs "
+                            "without the plugin"))
     elif harness == "gemini":
         ask = lookup("gemini", "ask", version)
         if ask in ("dropped", "uncertain"):

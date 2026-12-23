@@ -48,7 +48,15 @@ from pathlib import Path
 from typing import Any
 
 from intentshield import credentials
-from intentshield.install import _entry_problem, is_remote, no_server_reason, relocated_client_files, strip_json_comments
+from intentshield.install import (
+    _entry_problem,
+    is_remote,
+    no_server_reason,
+    opencode,
+    relocated_client_files,
+    strip_json_comments,
+    switch_only,
+)
 
 from .launch import _entry_findings, safe_environment, upstream_config
 from .model import _UNREADABLE_FIX, ADVICE, ERROR, NOTE, RULES, WARNING, Finding, Server, _clip, _plain
@@ -70,6 +78,8 @@ _USER_CONFIGS = (
     ("windsurf", ".codeium/windsurf/mcp_config.json", "mcpServers"),
     ("codex", ".codex/config.toml", "mcp_servers"),
     ("copilot-cli", ".copilot/mcp-config.json", "mcpServers"),
+    ("opencode", ".config/opencode/opencode.json", "mcp"),
+    ("opencode", ".config/opencode/opencode.jsonc", "mcp"),
 )
 _PROJECT_CONFIGS = (
     ("claude-code", ".mcp.json", "mcpServers"),
@@ -77,10 +87,12 @@ _PROJECT_CONFIGS = (
     ("gemini-cli", ".gemini/settings.json", "mcpServers"),
     ("vscode", ".vscode/mcp.json", "servers"),
     ("copilot-cli", ".github/mcp.json", "mcpServers"),
+    ("opencode", "opencode.json", "mcp"),
+    ("opencode", "opencode.jsonc", "mcp"),
 )
 # The files that CLAUDE_CONFIG_DIR, CODEX_HOME and COPILOT_HOME move, by name.
 _MOVED = {".claude.json": ("claude-code", "mcpServers"), "config.toml": ("codex", "mcp_servers"),
-          "mcp-config.json": ("copilot-cli", "mcpServers")}
+          "mcp-config.json": ("copilot-cli", "mcpServers"), "opencode.json": ("opencode", "mcp")}
 
 
 def discover(home: Path, cwd: Path, files: list[Path] | None = None) -> list[Server]:
@@ -112,7 +124,10 @@ def discover(home: Path, cwd: Path, files: list[Path] | None = None) -> list[Ser
             continue
         if not isinstance(data, dict):
             continue
-        groups = [data.get(key)] if key else [data.get("mcpServers"), data.get("servers")]
+        if key in ("mcp", "") and opencode.is_layout(data, path):   # OpenCode: a command is a list, a server can be off
+            data = opencode.listed(data, path)
+        groups = [data.get(key)] if key else [data.get("mcpServers"), data.get("servers"),
+                                             data.get("mcp") if opencode.is_layout(data, path) else None]
         if client == "claude-code" and path.name == ".claude.json":
             # Claude Code's local scope: the servers it starts in this project.
             # (the user's own entries in their private file: not a repository's choice, so ``project`` stays as is)
@@ -120,11 +135,15 @@ def discover(home: Path, cwd: Path, files: list[Path] | None = None) -> list[Ser
             groups.append(local.get("mcpServers") if isinstance(local, dict) else None)
         for group in groups:
             for name, entry in (group or {}).items() if isinstance(group, dict) else ():
+                if switch_only(entry):
+                    continue
                 # An entry that is not a server (no command or url, or not an object) is listed with the reason `wrap` and
                 # `doctor` give, not left out.
                 reason = no_server_reason(entry) or ("" if is_remote(entry) else _entry_problem(entry))
+                off = "switched off in the config (enabled: false)" if isinstance(entry, dict) and entry.get(
+                    "enabled") is False and client == "opencode" else None
                 found.append(Server(client, path, str(name), entry if isinstance(entry, dict) else {},
-                                    error=f"malformed entry: {reason}" if reason else None, project=project))
+                                    error=f"malformed entry: {reason}" if reason else None, project=project, skipped=off))
     return found
 
 

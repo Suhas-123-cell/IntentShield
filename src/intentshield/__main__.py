@@ -1,7 +1,7 @@
 """The ``intentshield`` command.
 
     intentshield serve [--port N]      # the local dashboard and API of the gateway, on 127.0.0.1:8000
-    intentshield install <harness>     # register the hooks in Claude Code, Codex CLI, Copilot CLI, Cursor or Gemini CLI
+    intentshield install <harness>     # register the hooks in Claude Code, Codex CLI, Copilot CLI, Cursor, Gemini CLI or OpenCode
     intentshield uninstall <harness>
     intentshield wrap <mcp json>       # put the transparent proxy in front of the servers a client launches
     intentshield unwrap <mcp json>

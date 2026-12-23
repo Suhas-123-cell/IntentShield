@@ -31,7 +31,7 @@ def add_subcommands(sub: Any) -> None:
         p.add_argument("--dry-run", action="store_true", help="print the file instead of writing it")
         if verb == "install":
             p.add_argument("--review", choices=("tainted", "always", "never"), default=None,
-                           help="pass --review to the hook (Codex and Gemini CLI cannot ask, so 'always' denies)")
+                           help="pass --review to the hook (Codex CLI, Gemini CLI and OpenCode cannot ask, so 'always' denies)")
             p.add_argument("--judge", nargs="?", const="groq", default=None, metavar="PROVIDER[:MODEL]",
                            help="turn on the LLM judge: groq (default, free tier, asks for GROQ_API_KEY once), "
                                 "gemini, deepseek, ollama (local), or your own key with openai:<model>, "
@@ -72,7 +72,7 @@ def add_subcommands(sub: Any) -> None:
         p.add_argument("config", type=Path,
                        help="e.g. .mcp.json or ~/.claude.json (Claude Code), .cursor/mcp.json, ~/.gemini/settings.json, "
                             "~/.codex/config.toml (Codex CLI), .vscode/mcp.json (VS Code), "
-                            "~/.copilot/mcp-config.json (Copilot CLI)")
+                            "~/.copilot/mcp-config.json (Copilot CLI), opencode.json (OpenCode)")
         p.add_argument("--server", action="append", dest="servers", metavar="NAME",
                        help="only this server (repeatable)")
         p.add_argument("--dry-run", action="store_true", help="print the files instead of writing them")

@@ -76,7 +76,7 @@ asked about 36; 29 and 37 after rule changes made with them in view
 **Pick IntentShield when** you do not trust your MCP servers' descriptions and results and want local checks with no key, plus an
 opt-in layer for shell commands (`--builtin-tools`). **Pick another
 tool when** you need wider infrastructure and database rules than our pack of asks, Windows, shared rule packs,
-a model's judgement of each action, or hooks beyond its five harnesses.
+a model's judgement of each action, or hooks beyond its six harnesses.
 
 | Capability | Compared with | IntentShield |
 |---|---|---|
@@ -84,8 +84,8 @@ a model's judgement of each action, or hooks beyond its five harnesses.
 | Terraform, AWS, gcloud and Azure rules (ours: with `--builtin-tools`, ask only) | cc-safety-net | level |
 | kubectl, docker and SQL client rules (ours: with `--builtin-tools`, ask only) | cc-safety-net | ahead |
 | Packs for backup, storage, DNS, CI, secrets and ansible (ours asks) | dcg | behind |
-| Harnesses (ours: hooks for 5) and Windows | cc-safety-net, dcg, ai-guardian | behind |
-| Harnesses with a hook (5 against 1) | Prempti | ahead |
+| Harnesses (ours: hooks for 6) and Windows | cc-safety-net, dcg, ai-guardian | behind |
+| Harnesses with a hook (6 against 1) | Prempti | ahead |
 | Windows | Prempti | behind |
 | Log-only mode for the hooks (TracineHQ's keeps trust-root denies) | TracineHQ, Prempti | level |
 | Decision log | Doberman | level |
@@ -108,7 +108,7 @@ a model's judgement of each action, or hooks beyond its five harnesses.
 | Offline scan with no key, SARIF output | Credenzo, Belay | level |
 | Cross-server capability combinations | Credenzo | level |
 | Config-entry checks (its page also lists missing auth and typosquats), a lock file to commit | Credenzo | behind |
-| Clients a scan reads (8 against 14) | Snyk agent-scan | behind |
+| Clients a scan reads (9 against 14) | Snyk agent-scan | behind |
 | `check` on one command (its `explain` also traces the match) | dcg | behind |
 | CI and pre-commit scan (ours: MCP configs only) | dcg | behind |
 | CI integration, package-install checks | HOL Guard | behind |

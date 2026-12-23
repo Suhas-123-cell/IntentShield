@@ -14,7 +14,7 @@ from intentshield import translation
 
 # ``records._write``, ``records._json_text`` and ``hooks.executable`` are called through their modules, not imported by name, so a
 # name patched on the ``intentshield.install`` package (see its ``__init__``) is the one used here.
-from . import hooks, records
+from . import hooks, opencode, records
 from .hooks import (
     _HOOK,
     HARNESSES,
@@ -108,6 +108,10 @@ def install(harness: str, scope: str = "user", review: str | None = None, hook: 
         if not dry_run:
             _record_install(path, home, time.time())
             _note_created_dirs(made, home)
+    elif harness == "opencode":
+        if not _install_plugin(path, command, builtin_tools, log_only, home, dry_run):
+            print(f"already installed: {path}")
+            return path
     else:
         existed = path.exists()
         try:
@@ -158,6 +162,41 @@ def install(harness: str, scope: str = "user", review: str | None = None, hook: 
     return path
 
 
+def _install_plugin(path: Path, command: str, builtin_tools: bool, log_only: bool, home: Path | None, dry_run: bool) -> bool:
+    """Writes OpenCode's plugin, replacing one of IntentShield's; False when it is there as it would be written. A file of the
+    same name that is not IntentShield's is left alone."""
+    old = opencode.read_plugin(path)
+    if old is None and path.exists():
+        raise ValueError(f"{path} exists and is not IntentShield's plugin, so it is left alone. Move it aside (or rename it), "
+                         "then run the command again")
+    new = opencode.plugin_text(command, builtin_tools, log_only)
+    if old == new:
+        return False
+    if old is not None:
+        _say_what_was_replaced([opencode.command_of(old)], command, "opencode",
+                               "project" if path.parent.parent.name == ".opencode" else "user", dry_run)
+    made = _missing_dirs(path, levels=3)   # ``.config/opencode/plugins``
+    records._write(path, new, dry_run)
+    if not dry_run:
+        _record_install(path, home, time.time())
+        _note_created_dirs(made, home)
+    return True
+
+
+def _remove_plugin(path: Path, dry_run: bool, home: Path | None) -> Path:
+    """Removes OpenCode's plugin when it is IntentShield's, and the folders that ``install`` made for it."""
+    if opencode.read_plugin(path) is None:
+        print(f"nothing to remove: {path}" + (" (it is not IntentShield's plugin, so it is left alone)" if path.exists() else ""))
+        return path
+    if not dry_run:
+        path.unlink()
+        _record_install(path, home)
+        for directory in (path.parent, path.parent.parent, path.parent.parent.parent):   # ``.config/opencode/plugins``
+            _remove_created_dir(directory, home)
+    print(f"{'would remove' if dry_run else 'removed'} {path}")
+    return path
+
+
 def _say_conditions(harness: str, scope: str, path: Path, dry_run: bool) -> None:
     """What must hold before the harness runs the hooks written, and that a project's file is for this machine only."""
     if harness == "codex":
@@ -165,6 +204,9 @@ def _say_conditions(harness: str, scope: str, path: Path, dry_run: bool) -> None
         # session runs unguarded with no warning from Codex.
         print("Codex runs a new hook only after you trust it: start `codex` once and approve the IntentShield "
               "hooks when it asks. Until then Codex is NOT guarded by them.")
+    if harness == "opencode":
+        print("OpenCode loads plugins when it starts, so restart a running OpenCode. `opencode --pure` runs without them. A "
+              "plugin cannot ask the user, so what would be an ask is a refusal.")
     if harness == "copilot" and scope == "project":
         print("Copilot CLI runs the hooks of a project only in a folder that you have trusted (it asks when you start `copilot` "
               "there). Until then it is NOT guarded by them.")
@@ -261,9 +303,11 @@ def client_config_files(home: Path, cwd: Path) -> tuple[tuple[Path, ...], tuple[
     """(user files, project files): the MCP client config files ``doctor`` reads, those of the user's home and those of the
     current directory. A server wrapped in any other file is not found by it."""
     return ((home / ".claude.json", home / ".cursor" / "mcp.json", home / ".gemini" / "settings.json",
-             home / ".codex" / "config.toml", home / ".copilot" / "mcp-config.json", *hooks.relocated_client_files(home)),
+             home / ".codex" / "config.toml", home / ".copilot" / "mcp-config.json",
+             *(home / ".config" / "opencode" / name for name in ("opencode.json", "opencode.jsonc")),
+             *hooks.relocated_client_files(home)),
             (cwd / ".mcp.json", cwd / ".cursor" / "mcp.json", cwd / ".gemini" / "settings.json", cwd / ".vscode" / "mcp.json",
-             cwd / ".github" / "mcp.json"))
+             cwd / ".github" / "mcp.json", cwd / "opencode.json", cwd / "opencode.jsonc"))
 
 
 def legacy_project_settings(harness: str, cwd: Path | None = None) -> Path | None:
@@ -322,6 +366,8 @@ def _holds_hooks_of(harness: str, path: Path) -> bool:
     """``path`` exists and holds IntentShield's hooks for ``harness``: a block of the Codex TOML, or entries of a JSON file.
     Claude Code and Gemini CLI both name their file ``settings.json``, so the harness the command names must be the one asked."""
     try:
+        if harness == "opencode":
+            return opencode.read_plugin(path) is not None
         if harness == "codex":
             return _TOML_BEGIN in path.read_text(encoding="utf-8")
         return path.exists() and any(_runs_hook_for(c, harness) for c in _our_commands(_read_json(path)))
@@ -349,7 +395,8 @@ def installs_elsewhere(harness: str, path: Path, home: Path | None) -> list[tupl
             same = True
         if same or not _holds_hooks_of(harness, other):
             continue
-        found.append((other, f"without {variable}" if other == usual else f"with {variable}={other.parent}"))
+        moved_to = other.parents[2] if harness == "opencode" else other.parent
+        found.append((other, f"without {variable}" if other == usual else f"with {variable}={moved_to}"))
     return found
 
 
@@ -357,6 +404,8 @@ def _uninstall_file(harness: str, path: Path, dry_run: bool, home: Path | None) 
     if not path.exists():
         print(f"nothing to remove: {path}")
         return path
+    if harness == "opencode":
+        return _remove_plugin(path, dry_run, home)
     backup = _backup_path(path, home)  # this install is being undone either way
     existed_before = backup.exists()  # the file was there before the first install: it is put back, not deleted
     if harness == "codex":

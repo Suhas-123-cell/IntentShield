@@ -70,6 +70,11 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
 - GitHub Copilot CLI: `intentshield install copilot`, with `--builtin-tools` for its shell, file and web tools. `scan`, `doctor` and
   `wrap` read its MCP servers. Run with Copilot CLI 1.0.129 and a scripted model
   ([what ran and what did not](docs/benchmarks.md#copilot-cli-with-the-hooks-installed-2026-12-23)).
+- OpenCode: `intentshield install opencode` writes a plugin that runs the hook, with `--builtin-tools` for its shell, file and web
+  tools. An ask is a refusal there. `scan`, `doctor` and `wrap` read its MCP servers; `wrap` leaves its remote servers. Run with
+  OpenCode 1.19.6 and a scripted model ([what ran](docs/benchmarks.md#opencode-with-the-plugin-installed-2026-12-23)).
+- With `--builtin-tools`, the plugins and config files of OpenCode are guarded on every harness: a change to `plugins/`,
+  `opencode.json` or `opencode.jsonc` in `~/.config/opencode` or `.opencode`, and removing or moving those folders.
 - With `--builtin-tools`, the hook settings of Copilot CLI are guarded on every harness like those of the others: a change to
   `~/.copilot/hooks/`, `.github/hooks/*.json` or `.github/copilot/settings*.json`, and removing or moving `.copilot`,
   `.github/copilot` or a `.github` that holds such hooks.

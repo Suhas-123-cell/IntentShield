@@ -67,7 +67,7 @@ Where to go next, by what you want:
 ## Using IntentShield
 
 - [layers.md](layers.md): what each placement of the guard (hooks, transparent proxy, gateway) sees and stops, what `install`, `wrap`, `scan` and the judge options do in full, and the upstream configuration.
-- [guide.md](guide.md): guarding Claude Code, Codex CLI, Copilot CLI, Cursor and Gemini CLI with hooks and the transparent proxy, what to do when the guard blocks something legitimate, wrapping a third-party hook, scanning the servers you use, the decision log and log-only mode, troubleshooting, and threat memory and packs.
+- [guide.md](guide.md): guarding Claude Code, Codex CLI, Copilot CLI, Cursor, Gemini CLI and OpenCode with hooks and the transparent proxy, what to do when the guard blocks something legitimate, wrapping a third-party hook, scanning the servers you use, the decision log and log-only mode, troubleshooting, and threat memory and packs.
 - [troubleshooting.md](troubleshooting.md): every message of `install`, `wrap`, `scan` and `doctor` with its cause and the command that fixes it, and notes on the longer cases.
 - [rules.md](rules.md): what the hook denies and asks about for shell, file and web tools (`--builtin-tools`), as tables by command class, the infrastructure and database rules, the allow list and the limits on what it reads.
 - [gateway.md](gateway.md): the gateway (an MCP server your agent calls through `intentshield_call`), the dashboard, the REST API, production settings and the Gemini proposal path.

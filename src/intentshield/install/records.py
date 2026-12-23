@@ -13,6 +13,7 @@ from typing import Any
 
 from intentshield import translation
 
+from . import opencode
 from .textedit import strip_json_comments
 
 
@@ -31,9 +32,9 @@ class ChangedMeanwhile(OSError):
 
 
 def _has_comments(path: Path) -> bool:
-    """Gemini CLI, VS Code and Copilot CLI (in ``.github/mcp.json``) read their files with comments allowed; every other client's
-    file is strict JSON."""
-    return path.parent.name in (".gemini", ".vscode", ".github") or (
+    """Gemini CLI, VS Code, OpenCode and Copilot CLI (in ``.github/mcp.json``) read their files with comments allowed; every
+    other client's file is strict JSON."""
+    return path.name in ("opencode.json", "opencode.jsonc") or path.parent.name in (".gemini", ".vscode", ".github") or (
         path.parent.name == "User" and path.parent.parent.name in ("Code", "Code - Insiders"))
 
 
@@ -128,14 +129,14 @@ def _client_data(text: str, path: Path) -> dict[str, Any]:
         servers = tomllib.loads(text).get("mcp_servers")
         return {"mcpServers": servers} if isinstance(servers, dict) else {}
     data = _parse(text, path)
-    return data if isinstance(data, dict) else {}
+    return opencode.listed(data, path) if isinstance(data, dict) else {}
 
 
 def _read_client(path: Path, rewriting: bool = True) -> dict[str, Any]:
     """Like ``_read_json``, for a TOML client file too; what it says to do about a file that does not parse fits ``wrap``,
     ``unwrap`` and ``doctor``, which read MCP client files, not a hook settings file."""
     if not _is_toml(path):
-        return _read_json(path, _BY_HAND_PROXY, rewriting)
+        return opencode.listed(_read_json(path, _BY_HAND_PROXY, rewriting), path)
     text = path.read_text(encoding="utf-8") if path.exists() else ""
     _SEEN[path.resolve()] = text
     try:
@@ -307,9 +308,9 @@ def _write_created_dirs(home: Path | None, dirs: list[str]) -> None:
         pass
 
 
-def _missing_dirs(path: Path) -> list[Path]:
-    """The directories that writing ``path`` will make: the one it is in, and the one above."""
-    return [directory for directory in (path.parent, path.parent.parent) if not directory.is_dir()]
+def _missing_dirs(path: Path, levels: int = 2) -> list[Path]:
+    """The directories that writing ``path`` will make: the one it is in, and the ``levels - 1`` above it."""
+    return [directory for directory in path.parents[:levels] if not directory.is_dir()]
 
 
 def _note_created_dirs(made: list[Path], home: Path | None) -> None:

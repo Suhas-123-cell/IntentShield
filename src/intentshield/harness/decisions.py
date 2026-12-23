@@ -584,7 +584,7 @@ def add_subcommand(sub: Any) -> None:
                    help="the hooks' session database; the log is decisions.db next to it (default ~/.intentshield/hooks.db)")
     p.add_argument("--since", type=_since, default=_since("7d"), metavar="SPAN",
                    help="how far back to read: 30m, 12h, 7d (default 7d; rows are kept for 30 days)")
-    p.add_argument("--harness", choices=("claude", "codex", "copilot", "cursor", "gemini"), default=None,
+    p.add_argument("--harness", choices=("claude", "codex", "copilot", "cursor", "gemini", "opencode"), default=None,
                    help="only the rows of one harness")
     p.add_argument("--all", action="store_true", help="also list the calls that were allowed (their text is not kept)")
     p.add_argument("-n", "--limit", type=_count, default=50, metavar="N", help="list the newest N rows (default 50)")

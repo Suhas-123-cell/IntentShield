@@ -55,7 +55,7 @@ def _own(rule: Callable[_P, _R | None]) -> Callable[_P, _R | None]:
 _MACHINE_DIR = "/etc/intentshield"   # the rules for every account of the machine
 _GUARD_SURFACE = re.compile(
     r"^(?:/private)?/etc/intentshield(?:/|$)|(?:^|/)(?:\.claude/(?:settings[\w.-]*\.json|hooks/)|\.codex/(?:config\.toml|hooks\.json)|\.cursor/hooks\.json|"
-    r"\.gemini/settings\.json|\.copilot/(?:settings\.json|hooks/)|\.github/(?:hooks/[^/]*\.json|copilot/settings[\w.-]*\.json)|\.intentshield(?:/|$)|claude-code/managed-settings[\w.-]*\.json|claudecode/managed-settings\.json)",
+    r"\.gemini/settings\.json|\.copilot/(?:settings\.json|hooks/)|(?:\.config/opencode|\.opencode)/(?:plugins?/|opencode\.jsonc?$|config\.json$)|\.github/(?:hooks/[^/]*\.json|copilot/settings[\w.-]*\.json)|\.intentshield(?:/|$)|claude-code/managed-settings[\w.-]*\.json|claudecode/managed-settings\.json)",
                             re.I)
 # IntentShield's programs (``bin/intentshield-hook``, ``bin/intentshield-mcp``), its installed package, and the MCP client
 # files that hold a server behind its proxy: a write to any of them stops the hook or the proxy from running as installed.
@@ -63,7 +63,7 @@ _PROGRAM = re.compile(r"(?:^|/)(?:bin|Scripts)/intentshield[\w-]*(?:\.exe)?$", r
 _SITE_PACKAGE = re.compile(r"(?:^|/)(?:site|dist)-packages/(?:intentshield(?:/|$)|"
                            r"intentshield_mcp-[\w.]+\.(?:dist|egg)-info(?:/|$))", re.I)
 _CLIENT_FILES = frozenset({".mcp.json", "mcp.json", ".claude.json", "claude_desktop_config.json", "settings.json",
-                           "mcp-config.json"})
+                           "mcp-config.json", "opencode.json", "opencode.jsonc"})
 _PACKAGE_DIR = posixpath.normpath(winpaths.posix(str(Path(__file__).resolve().parents[1])))
 _WHY_PROGRAM = "IntentShield's own program or installed package, which is how the guard is switched off"
 _WHY_CLIENT = "an MCP client file that sends its servers through the IntentShield proxy, which is how the proxy is bypassed"
@@ -171,6 +171,7 @@ _RELOCATED_FILE = re.compile(r"(?:settings[\w.-]*\.json|config\.toml|hooks\.json
 _STATE_FILE = re.compile(r"(?:allow|rules)\.json|(?:hooks|threats|decisions)\.db[\w.-]*", re.I)
 
 
+_OPENCODE_FILE = re.compile(r"(?:plugins?/.|(?:opencode\.jsonc?|config\.json)$)", re.I)
 _RELOCATING = ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME")
 _RELOCATING_WORD = re.compile(r"^\$(?:\{(" + "|".join(_RELOCATING) + r")\}|(" + "|".join(_RELOCATING) + r")(?![A-Za-z0-9_]))")
 
@@ -206,6 +207,31 @@ def _relocated_spellings(path: str) -> tuple[str, ...]:
         path = winpaths.posix(os.path.expanduser(value)).replace("\\", "/") + path[named.end():] if value else path
     absolute = _absolute(path)
     return tuple(dict.fromkeys(p.lower() for p in (absolute, _real(absolute)))) if absolute else ()
+
+
+def _moved_opencode() -> tuple[str, ...]:
+    """OpenCode's folders that ``XDG_CONFIG_HOME`` and ``OPENCODE_CONFIG_DIR`` name, as ``_relocated_dirs`` gives others."""
+    base, extra = (os.environ.get(name, "").strip() for name in ("XDG_CONFIG_HOME", "OPENCODE_CONFIG_DIR"))
+    found: list[str] = []
+    for value in (posixpath.join(base, "opencode") if base else "", extra):
+        if value and "\n" not in value:
+            written = posixpath.normpath(winpaths.posix(os.path.expanduser(value)).replace("\\", "/"))
+            found += [written, _real(written)]
+    return tuple(dict.fromkeys(d.lower() for d in found if d.startswith("/") and d.strip("/")))
+
+
+def _relocated_opencode(path: str, directory: bool = False, whole: bool = True) -> bool:
+    """``path`` is OpenCode's plugin or config file in a folder that was moved, or (``directory``) removing or moving it takes
+    the plugins with it."""
+    moved = _moved_opencode()
+    for spelled in _relocated_spellings(path) if moved else ():
+        for d in moved:
+            below = spelled[len(d) + 1:] if spelled.startswith(d + "/") else None
+            if directory and (spelled == d and (whole or _ends_in_glob(path)) or below in ("plugin", "plugins") and whole):
+                return True
+            if not directory and below is not None and _OPENCODE_FILE.match(below):
+                return True
+    return False
 
 
 def _relocated_settings(path: str) -> bool:
@@ -268,7 +294,7 @@ def guard_surface(path: str) -> tuple[str, str] | None:
         return ASK, "the hook settings of a harness or IntentShield's own state, which is how the guard is switched off"
     if _PROGRAM.search(n) or _SITE_PACKAGE.search(n):
         return ASK, _WHY_PROGRAM
-    if _relocated_settings(p) or _state_file(p):
+    if _relocated_settings(p) or _relocated_opencode(p) or _state_file(p):
         return ASK, "the hook settings of a harness or IntentShield's own state, which is how the guard is switched off"
     absolute = _absolute(p)
     if absolute and (absolute == _PACKAGE_DIR or absolute.startswith(_PACKAGE_DIR + "/")):
@@ -281,12 +307,16 @@ def guard_surface(path: str) -> tuple[str, str] | None:
 # The directories that hold the hook settings above, and the files in them that a pattern for names must not reach: removing
 # or moving the directory removes the settings file in it, so it is judged as the file is.
 _GUARD_DIR = re.compile(r"(?:^|/)(?:\.claude|\.codex|\.cursor|\.gemini|\.copilot|\.intentshield|\.claude/hooks|\.copilot/hooks|"
+                        r"\.config/opencode|\.opencode|\.config/opencode/plugins?|\.opencode/plugins?|"
                         r"\.github/copilot|etc/claude-code|"
                         r"application support/claudecode|programdata/claudecode)$|^(?:/private)?/etc/intentshield$", re.I)
 _GUARD_DIR_PATHS = ("~/.claude", "~/.codex", "~/.cursor", "~/.gemini", "~/.copilot", "~/.intentshield", "~/.claude/hooks",
-                    "~/.copilot/hooks", "/etc/claude-code", _MACHINE_DIR)
+                    "~/.copilot/hooks", "~/.config/opencode", "~/.config/opencode/plugins", "/etc/claude-code", _MACHINE_DIR)
 _GUARD_FILE_NAMES = ("settings.json", "settings.local.json", "hooks", "config.toml", "hooks.json", "managed-settings.json",
                      "rules.json")
+# What a pattern for names must not reach in OpenCode's folders: its plugins and its config file.
+_OPENCODE_DIR = re.compile(r"(?:^|/)(?:\.config/opencode|\.opencode)(?:/plugins?)?$", re.I)
+_OPENCODE_NAMES = ("plugins", "intentshield.js", "opencode.json", "opencode.jsonc")
 _STATE_FILES = ("allow.json", "rules.json", "hooks.db", "threats.db", "decisions.db")
 _WHY_DIR = ("a directory that holds the hook settings of a harness or IntentShield's own state, which is how the guard is "
             "switched off")
@@ -372,12 +402,14 @@ def guard_dir(path: str, whole: bool = True) -> tuple[str, str] | None:
             return ASK, _WHY_DIR
     if _state_dir_taken(p, whole) or _takes_github_hooks(p, whole):
         return ASK, _WHY_DIR
+    if _relocated_opencode(p, True, whole):
+        return ASK, _WHY_DIR
     rooted = p.startswith(("~", "$", "/"))
     n = _norm(p) if rooted else posixpath.normpath(p)
     parent, _, last = n.rpartition("/")
     if any(c in last for c in "*?["):
-        if _GUARD_DIR.search(parent) and (_ends_in_glob(n) or any(fnmatch.fnmatchcase(name, last.lower())
-                                                                 for name in _GUARD_FILE_NAMES)):
+        names = _GUARD_FILE_NAMES + (_OPENCODE_NAMES if _OPENCODE_DIR.search(parent) else ())
+        if _GUARD_DIR.search(parent) and (_ends_in_glob(n) or any(fnmatch.fnmatchcase(name, last.lower()) for name in names)):
             return ASK, _WHY_DIR
         return (ASK, _WHY_DIR) if rooted and _glob_hits(p, _GUARD_DIR_PATHS) else None   # ``~/.cl*`` can be ``~/.claude``
     return (ASK, _WHY_DIR) if _GUARD_DIR.search(n) and (whole or _ends_in_glob(p)) else None

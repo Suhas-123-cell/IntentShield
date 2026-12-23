@@ -55,25 +55,25 @@ def _read(text: str) -> Any:
         return json.loads(strip_json_comments(text))
 
 
-def _servers(files: list[Path]) -> set[str]:
-    """The names of the servers in ``files``."""
+def _servers(files: list[Path], key: str = "mcpServers") -> set[str]:
+    """The names of the servers that ``files`` hold under ``key``."""
     names = set[str]()
     for path in files:
         try:
             if not path.is_file() or path.stat().st_size > _MAX_CONFIG:   # a pipe would keep the hook waiting
                 continue
-            servers = _read(path.read_text(encoding="utf-8")).get("mcpServers")
+            servers = _read(path.read_text(encoding="utf-8")).get(key)
         except (OSError, ValueError, AttributeError, RecursionError):
             continue
         names.update(servers if isinstance(servers, dict) else ())
     return names
 
 
-def _splits(name: str, servers: Iterable[str]) -> list[tuple[str, str]]:
+def _splits(name: str, servers: Iterable[str], joint: str = "-") -> list[tuple[str, str]]:
     """``name`` as a tool of each of ``servers`` that it can be one of, the longest name of a server first."""
-    written = {re.sub(r"[^\w-]", "-", server, flags=re.A) for server in servers}
+    written = {re.sub(r"[^\w-]", joint, server, flags=re.A) for server in servers}
     return [(server, name[len(server) + 1:]) for server in sorted(written, key=len, reverse=True)
-            if server and name.startswith(server + "-") and len(name) > len(server) + 1]
+            if server and name.startswith(server + joint) and len(name) > len(server) + 1]
 
 
 def readings(name: str, cwd: str) -> tuple[list[tuple[str, str]], tuple[str, str] | None]:

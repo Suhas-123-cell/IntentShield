@@ -1,20 +1,22 @@
 """Install IntentShield into an agent harness, or wrap MCP servers in the transparent proxy.
 
-    intentshield install claude|codex|copilot|cursor|gemini [--scope user|project]
-    intentshield uninstall claude|codex|copilot|cursor|gemini [--scope user|project]
+    intentshield install claude|codex|copilot|cursor|gemini|opencode [--scope user|project]
+    intentshield uninstall claude|codex|copilot|cursor|gemini|opencode [--scope user|project]
     intentshield wrap <mcp config JSON> [--server NAME ...]
     intentshield unwrap <mcp config JSON> [--server NAME ...]
 
 ``install`` merges the hook entries (the same ones as ``configs/harness/``) into the harness's own
 settings file, naming the ``intentshield-hook`` executable that sits next to this interpreter, so
-the harness finds it without PATH changes. ``wrap`` rewrites every stdio server in an
+the harness finds it without PATH changes. OpenCode has no such file: it gets a plugin (``opencode``).
+``wrap`` rewrites every stdio server in an
 ``mcpServers`` file (Claude Code ``.mcp.json``, Cursor ``mcp.json``, Gemini CLI ``settings.json``,
 or any client that uses that layout) to launch ``intentshield-mcp --transparent`` in front of it,
 with one generated proxy config per server. Both are idempotent and reversible. Only the standard
 library is imported, so the commands start fast.
 
 The package is split along its seams: ``hooks`` (the hook entries and the command each runs), ``judgekey`` (the judge's key),
-``textedit`` (JSON with comments, TOML), ``records`` (the atomic write, backups, the record of installs), ``settings``
+``textedit`` (JSON with comments, TOML), ``opencode`` (OpenCode's
+plugin and MCP layout), ``records`` (the atomic write, backups, the record of installs), ``settings``
 (``install`` and ``uninstall``), ``wrapping`` (``wrap`` and ``unwrap``) and ``cli``. Every name of the former ``install.py``
 is still importable from here.
 """
@@ -136,6 +138,7 @@ from .wrapping import (
     no_server_reason,
     proxy_config,
     server_stem,
+    switch_only,
     unwrap,
     wrap,
 )
@@ -236,6 +239,7 @@ __all__ = [
     "server_stem",
     "settings_path",
     "strip_json_comments",
+    "switch_only",
     "uninstall",
     "unwrap",
     "wrap",

@@ -12,7 +12,7 @@ third-party hook, and threat memory. Messages and fixes are in [troubleshooting.
 ```sh
 uv tool install intentshield-mcp       # or: pipx install intentshield-mcp
 intentshield demo                      # sample calls through the real hook; nothing runs and no settings change
-intentshield install claude            # or codex, copilot, cursor, gemini; add --builtin-tools to guard shell, file and web tools too
+intentshield install claude            # or codex, copilot, cursor, gemini, opencode; add --builtin-tools to guard shell, file and web tools too
 intentshield wrap .mcp.json            # put the proxy in front of the stdio servers in a file; unwrap undoes it
 intentshield doctor                    # after you start the harness and send any prompt
 ```
@@ -24,7 +24,7 @@ Something not working? See [troubleshooting.md](troubleshooting.md). Every rule 
 
 | If you want to | Read |
 |---|---|
-| guard Claude Code, Codex CLI, Copilot CLI, Cursor or Gemini CLI | [Guard an agent harness](#guard-an-agent-harness) |
+| guard Claude Code, Codex CLI, Copilot CLI, Cursor, Gemini CLI or OpenCode | [Guard an agent harness](#guard-an-agent-harness) |
 | check a harness's own shell, file and web tools too | [Built-in tools](#built-in-tools-and-the-dangerous-command-rules), with every rule in [rules.md](rules.md) |
 | see what the guard would block in your own work before it blocks anything, or read what it decided | [Log-only mode and the decision log](#log-only-mode-and-the-decision-log) |
 | cut the tokens spent on tool descriptions | [Point the model at the right tool](#point-the-model-at-the-right-tool) |
@@ -41,7 +41,7 @@ Something not working? See [troubleshooting.md](troubleshooting.md). Every rule 
 
 ## Guard an agent harness
 
-Claude Code, Codex CLI, GitHub Copilot CLI, Cursor and Gemini CLI get two layers that share IntentShield's rules:
+Claude Code, Codex CLI, GitHub Copilot CLI, Cursor, Gemini CLI and OpenCode get two layers that share IntentShield's rules:
 
 - **Hooks** (`intentshield-hook <harness>`) see what the model cannot forge: the user's real prompt and every MCP call and
   result. State is kept per session in SQLite at `~/.intentshield/hooks.db` (or `INTENTSHIELD_HOOK_DB`). A hook:
@@ -104,6 +104,7 @@ them. By hand, the entry looks like this:
   "args": ["--transparent", "--config", "/absolute/path/to/transparent-filesystem.json"]}}}
 ```
 
+In OpenCode's `opencode.json` only local servers are wrapped.
 Servers reached over HTTP (`"url"`) are left alone unless you add `--http`. The client then starts the proxy, which connects to the
 server with the headers of the entry; their values move to its `env`, as `INTENTSHIELD_HEADER_1` and
 so on. The address, with any key in its path, goes into the proxy's settings, a file that only you can read. This does not work for a server that you log in to through the
@@ -246,6 +247,7 @@ user actually sees (that table has the hook configuration):
 | Copilot CLI | its own prompt with the hook's reason, also with `--allow-all-tools`; a refusal in `copilot -p` | the call does not run; the model is shown the reason |
 | Cursor | an MCP call: a refusal (Cursor ran an allowlisted MCP call its hook asked about). A shell command with `--builtin-tools`: Cursor's own approval prompt. A file read with `--builtin-tools` has no ask: a `.env` or `~/.npmrc` is read with a note to you, and a key is refused | `permission: deny`, with the reason as the user message |
 | Gemini CLI | by default a refusal; a prompt only with `install gemini --builtin-tools --gemini-ask` (notes below) | the same refusal |
+| OpenCode | never a prompt: its plugins cannot ask, so an ask is a refusal | the call does not run; the model is shown the reason |
 
 - **Claude Code.** The prompt shows the hook's reason as its text, and you answer yes or no there. In a headless run
   (`claude -p`) nobody can answer: the hook sends the ask as a refusal that says so, and Claude Code 2.1.85
@@ -257,6 +259,9 @@ user actually sees (that table has the hook configuration):
   sandbox on, it runs the hook inside, where the hook needs to write to `~/.intentshield`: that was not tested.
 - **Cursor.** Its handling of a hook's reply was run live on one build only, `cursor-agent` (the command-line program) 2026.10.22, and
   not across builds, so no verdict depends on the Cursor version. The Cursor IDE was not tested.
+- **OpenCode.** `install opencode` writes a plugin, `intentshield.js` in its `plugins` folder, that runs the hook and
+  refuses the call when the hook fails. Run on 1.19.6 with a stub model. Not checked: what a command template runs or attaches,
+  your `!` commands, a failed MCP call's text. `--pure` skips plugins.
 
 A refusal carries the sentence "Do not retry this call or a variant of it: tell the user what you wanted to do
 and why, so they can decide", so a well-behaved agent reports back instead of looping.
@@ -443,15 +448,15 @@ not that the wrapped guard is better, and nothing was measured about a guard's d
 `intentshield install` runs `<harness> --version` and records it in `~/.intentshield/harness-versions.json`. When the harness is
 not on `PATH`, or its `--version` prints no number or does not answer within 20 s, it says that it could not read the version.
 On Claude Code, and on Gemini CLI with `--builtin-tools --gemini-ask`, a call that would normally ask you is then blocked instead,
-which is the safe side (put the harness on `PATH` and run `intentshield doctor` to record it). On Codex CLI, Copilot CLI, Cursor and
-Gemini CLI without those two flags no verdict depends on the version.
+which is the safe side (put the harness on `PATH` and run `intentshield doctor` to record it). On Codex CLI, Copilot CLI, Cursor, OpenCode
+and Gemini CLI without those two flags no verdict depends on the version.
 
-When `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `COPILOT_HOME` names another directory, the harness reads its user settings there, so `install`,
+When `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME` or `XDG_CONFIG_HOME` names another directory, the harness reads its user settings there, so `install`,
 `uninstall`, `doctor` and `scan` use that directory, and with `--builtin-tools` the guard asks before a command changes those
 settings. A session started without the variable reads the usual one (`~/.claude`, `~/.codex`, `~/.copilot`): run `install` once for each one you use.
 
 `install` then writes two things into the hooks that check a call (Claude Code, Codex and Gemini; Cursor keeps `failClosed`,
-and Copilot CLI refuses a call whose hook fails, so both get the deadline only): the
+Copilot CLI refuses a call whose hook fails, and OpenCode's plugin does: all three get the deadline only): the
 hook's own deadline and the launcher above. The deadline is `--deadline 30` on the hook command, so a slow judge or database answers
 with a refusal before the harness's timeout, which every harness measured treats as permission to run the call. `install` has no
 `--deadline` option of its own; to change the number, edit it in the hook command in the settings file (`intentshield-hook --help`
@@ -520,7 +525,7 @@ exists makes the launcher refuse each call the hook guards, and a wrapped server
 which harnesses have hooks and which files are wrapped.
 
 ```sh
-intentshield uninstall claude         # repeat for codex, copilot, cursor and gemini; add --scope project for a project install
+intentshield uninstall claude         # repeat for codex, copilot, cursor, gemini and opencode; add --scope project for a project install
 intentshield unwrap .mcp.json         # for each file you wrapped: ~/.claude.json, .cursor/mcp.json, ~/.codex/config.toml, ...
 uv tool uninstall intentshield-mcp    # or: pipx uninstall intentshield-mcp, or pip uninstall intentshield-mcp
 rm -r ~/.intentshield                 # last: the databases, a judge key, the proxy configs and the backups the first two commands read

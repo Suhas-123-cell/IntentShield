@@ -104,13 +104,14 @@ def test_the_comparison_page_counts_the_harnesses_and_the_scanned_clients_as_the
 def test_every_page_that_lists_the_harnesses_lists_them_all():
     """A new harness was left out of five lists at once. A line that names Claude Code, Codex CLI, Cursor and Gemini CLI either
     names every harness or is in ``ONLY_THESE``: what was run or measured on those four, or a test of theirs."""
-    names = {"claude": "Claude Code", "codex": "Codex CLI", "copilot": "Copilot CLI", "cursor": "Cursor", "gemini": "Gemini CLI"}
+    names = {"claude": "Claude Code", "codex": "Codex CLI", "copilot": "Copilot CLI", "cursor": "Cursor", "gemini": "Gemini CLI",
+             "opencode": "OpenCode"}
     assert set(names) == set(HARNESSES)
     old = [names[h] for h in ("claude", "codex", "cursor", "gemini")]
     pages = ["README.md", "CITATION.cff", *(f"docs/{n}.md" for n in ("guide", "layers", "gateway", "rules", "troubleshooting",
                                                                     "alternatives", "architecture-and-testing"))]
     short = [f"{page}: {line.strip()[:90]}" for page in pages for line in READ(page).splitlines()
-             if all(name in line for name in old) and names["copilot"] not in line
+             if all(name in line for name in old) and not (names["copilot"] in line and names["opencode"] in line)
              and not line.startswith(ONLY_THESE)]
     assert not short, short
 

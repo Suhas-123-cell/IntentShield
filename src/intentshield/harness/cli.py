@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 from intentshield import translation
 
-from . import allowlist, copilot, decisions, ownrules
+from . import allowlist, copilot, decisions, opencode, ownrules
 from .events import _call_dir, _session_key, handle
 from .guard import HarnessGuard
 from .text import _no_surrogates
@@ -136,7 +136,7 @@ def main(argv: list[str] | None = None) -> None:
         return
     _REPLY = threading.Lock()  # one answer per hook process: a new lock per call, for callers that run main in-process
     parser = argparse.ArgumentParser(description="IntentShield hook for MCP-using agent harnesses")
-    parser.add_argument("harness", choices=("claude", "codex", "copilot", "cursor", "gemini"))
+    parser.add_argument("harness", choices=("claude", "codex", "copilot", "cursor", "gemini", "opencode"))
     parser.add_argument("--db", default=os.getenv("INTENTSHIELD_HOOK_DB") or str(Path.home() / ".intentshield" / "hooks.db"),
                         help="SQLite file holding each session's prompts, taint and observed values")
     parser.add_argument("--review", choices=("tainted", "always", "never"),
@@ -214,7 +214,8 @@ def main(argv: list[str] | None = None) -> None:
             and event.get("hook_event_name") in translation.CALL_EVENTS):
         _arm_deadline(args.harness, args.deadline)
     try:
-        event = copilot.as_claude(event) if args.harness == "copilot" else event
+        converted = {"copilot": copilot.as_claude, "opencode": opencode.as_claude}.get(args.harness)
+        event = converted(event) if converted else event
         threats = None if args.no_threat_memory else args.threats or str(Path(args.db).with_name("threats.db"))
         guard = HarnessGuard(args.db, review=args.review, outputs=args.outputs, classifier=args.classifier,
                              catalog=args.catalog, judge=args.judge, threats=threats, packs=args.packs,

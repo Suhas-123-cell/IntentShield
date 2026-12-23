@@ -526,9 +526,10 @@ With `--builtin-tools` a call that would switch the guard off asks, in a clean s
   variable is not read. A `select` alone is not asked about;
 - a write, edit or delete of a harness's hook settings (`~/.claude/settings*.json`, `.claude/settings*.json`, `.claude/hooks/`,
   `~/.codex/config.toml`, `.cursor/hooks.json`, `.gemini/settings.json`, `~/.copilot/hooks/`, `.github/hooks/*.json`, the
-  `settings.json` of `~/.copilot` and of `.github/copilot`), whichever harness asks for it;
+  `settings.json` of `~/.copilot` and of `.github/copilot`, and in `~/.config/opencode` and `.opencode` the `plugins` folder,
+  `opencode.json` and `opencode.jsonc`), whichever harness asks for it;
 - removing, moving or recursively changing the directory that holds those settings (`~/.claude`, `.claude`, `.claude/hooks`,
-  `~/.codex`, `.cursor`, `~/.gemini`, `~/.copilot` and the like):
+  `~/.codex`, `.cursor`, `~/.gemini`, `~/.copilot`, `~/.config/opencode`, `.opencode` and the like):
   - by `rm -r`, `rmdir`, `mv`, `find -delete`, `chmod -R`, `rsync --delete` or `tar --remove-files`, and by `rm ~/.claude/*` or
     `rm ~/.claude/set*`;
   - by an MCP server's `delete_directory`, `move_file` or `rename_file`;

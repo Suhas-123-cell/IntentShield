@@ -14,7 +14,7 @@ from intentshield import translation
 
 from .textedit import _TOML_BEGIN, _TOML_END
 
-HARNESSES = ("claude", "codex", "copilot", "cursor", "gemini")
+HARNESSES = ("claude", "codex", "copilot", "cursor", "gemini", "opencode")
 _HOOK = "intentshield-hook"
 _PROXY = "intentshield-mcp"
 _MCP_MATCHER = "mcp__.*|ReadMcpResource(Dir)?(Tool)?|ListMcpResources(Tool)?"
@@ -23,7 +23,7 @@ _BUILTIN_CALLS = "Bash|PowerShell|Monitor|WebFetch|Read|Grep|Write|Edit|MultiEdi
 _BUILTIN_RESULTS = "Bash|PowerShell|WebFetch|WebSearch|Read|Grep"
 # The user's file of each harness, in its own directory.
 _USER_FILE = {"claude": "settings.json", "codex": "config.toml", "cursor": "hooks.json", "gemini": "settings.json",
-              "copilot": "hooks/intentshield.json"}
+              "copilot": "hooks/intentshield.json", "opencode": "opencode/plugins/intentshield.js"}
 _COPILOT_MCP = ".+-.+"   # Copilot CLI joins the server and the tool with a dash, and none of its own tools has one
 _COPILOT_TIMEOUT = 60   # seconds, over the hook's own deadline: Copilot CLI runs a call whose hook took too long
 
@@ -75,21 +75,24 @@ def settings_path(harness: str, scope: str, home: Path | None = None, cwd: Path 
                              "names); use --scope user")
         # settings.local.json is Claude Code's file for one machine, and the hook command holds this machine's paths
         return cwd / {"claude": ".claude/settings.local.json", "cursor": ".cursor/hooks.json",
-                      "gemini": ".gemini/settings.json", "copilot": ".github/copilot/settings.local.json"}[harness]
+                      "gemini": ".gemini/settings.json", "copilot": ".github/copilot/settings.local.json",
+                      "opencode": ".opencode/plugins/intentshield.js"}[harness]
     if (moved := relocated_config_dir(harness, home)):   # the harness reads its user settings from this directory
         return Path(moved[1]).expanduser() / _USER_FILE[harness]
-    return home / f".{harness}" / _USER_FILE[harness]
+    return home / _DEFAULT_CONFIG_DIR.get(harness, f".{harness}") / _USER_FILE[harness]
 
 
 # The variable that moves each harness's user settings, and what the harness calls its directory there.
-_CONFIG_DIR_VARIABLE = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME", "copilot": "COPILOT_HOME"}
-_DEFAULT_CONFIG_DIR = {"claude": ".claude", "codex": ".codex", "copilot": ".copilot"}
+_CONFIG_DIR_VARIABLE = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME", "copilot": "COPILOT_HOME",
+                        "opencode": "XDG_CONFIG_HOME"}
+_DEFAULT_CONFIG_DIR = {"claude": ".claude", "codex": ".codex", "copilot": ".copilot", "opencode": ".config"}
 
 
 def relocated_config_dir(harness: str, home: Path | None = None) -> tuple[str, str] | None:
     """(variable, value) when the variable that moves the harness's user settings (``CLAUDE_CONFIG_DIR``, ``CODEX_HOME``,
-    ``COPILOT_HOME``) names a directory other than the usual one, else None. The harness then reads its user settings from that
-    directory, so ``settings_path`` names the file there and ``install``, ``uninstall`` and ``doctor`` work on it."""
+    ``COPILOT_HOME``, ``XDG_CONFIG_HOME``) names a directory other than the usual one, else None. The harness then reads its
+    user settings from that directory, so ``settings_path`` names the file there and ``install``, ``uninstall`` and ``doctor``
+    work on it."""
     name = _CONFIG_DIR_VARIABLE.get(harness)
     value = os.environ.get(name, "").strip() if name else ""
     if not name or not value:
@@ -112,9 +115,9 @@ def relocated_config_advice(harness: str, variable: str, value: str, path: Path)
 
 
 def relocated_client_files(home: Path | None = None) -> tuple[Path, ...]:
-    """The MCP client files of Claude Code, Codex CLI and Copilot CLI in the directories that ``CLAUDE_CONFIG_DIR``,
-    ``CODEX_HOME`` and ``COPILOT_HOME`` name, when they name one other than the default."""
-    names = {"claude": ".claude.json", "codex": "config.toml", "copilot": "mcp-config.json"}
+    """The MCP client files of Claude Code, Codex CLI, Copilot CLI and OpenCode in the directories that ``CLAUDE_CONFIG_DIR``,
+    ``CODEX_HOME``, ``COPILOT_HOME`` and ``XDG_CONFIG_HOME`` name, when they name one other than the default."""
+    names = {"claude": ".claude.json", "codex": "config.toml", "copilot": "mcp-config.json", "opencode": "opencode/opencode.json"}
     return tuple(Path(moved[1]).expanduser() / names[harness] for harness in names
                  if (moved := relocated_config_dir(harness, home)))
 

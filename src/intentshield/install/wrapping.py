@@ -13,7 +13,7 @@ from typing import Any
 
 # ``records._write``, ``records._json_text`` and ``hooks.executable`` are called through their modules, not imported by name, so a
 # name patched on the ``intentshield.install`` package (see its ``__init__``) is the one used here.
-from . import hooks, records, remote
+from . import hooks, opencode, records, remote
 from .hooks import _PROXY, _refuse_ephemeral
 from .records import (
     _SEEN,
@@ -119,6 +119,8 @@ def _server_groups(data: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     nested = data.get("mcp")
     if isinstance(nested, dict) and isinstance(nested.get("servers"), dict):
         groups.append(("mcp.servers" if groups else "", nested["servers"]))
+    elif isinstance(nested, dict) and any(isinstance(e, dict) and e.get("type") in ("local", "remote") for e in nested.values()):
+        groups.append(("mcp" if groups else "", nested))   # OpenCode, as ``opencode.listed`` reads it
     projects = data.get("projects")
     for project, body in (projects.items() if isinstance(projects, dict) else ()):
         if isinstance(body, dict) and isinstance(body.get("mcpServers"), dict):
@@ -134,6 +136,11 @@ def is_remote(server: Any) -> bool:
     """The entry names an HTTP or SSE server by url (``url``, Gemini CLI's ``httpUrl`` or Windsurf's ``serverUrl``). The client
     connects to it itself; ``wrap --http`` makes it start the proxy, which connects in its place."""
     return isinstance(server, dict) and bool(remote.url_key(server))
+
+
+def switch_only(server: Any) -> bool:
+    """An entry of OpenCode's file that only switches a server of another file on or off: there is nothing in it to wrap."""
+    return isinstance(server, dict) and set(server) == {"enabled"}
 
 
 def no_server_reason(server: Any) -> str:
@@ -169,7 +176,8 @@ def _require_file(path: Path) -> None:
 
 SUPPORTED = ("a JSON file with an 'mcpServers' object (Claude Code, Cursor, Gemini CLI, Windsurf, Claude Desktop), a "
              "'servers' object "
-             "(VS Code mcp.json) or 'mcp.servers' (VS Code settings.json), or a Codex CLI config.toml with "
+             "(VS Code mcp.json) or 'mcp.servers' (VS Code settings.json), an OpenCode opencode.json with 'mcp', or a Codex CLI "
+             "config.toml with "
              "[mcp_servers.NAME] tables")
 
 
@@ -208,6 +216,8 @@ def _remote_reason(path: Path, server: dict[str, Any], http: bool) -> tuple[str,
     """(why ``wrap`` leaves this HTTP server alone or "", whether that is something to fix)."""
     way = (f"a bridge in front of it helps, see {BRIDGE_DOC}" if remote.needs_bridge(server) else
            f"guard it with the gateway, see {GATEWAY_DOC}")
+    if server.get("type") == "remote":
+        return f"not a stdio server, and wrap does not rewrite a remote server of OpenCode's file (see {GATEWAY_DOC})", http
     if not http:
         if why := remote.obstacle(server):
             return f"not a stdio server, and {why} ({way})", False
@@ -236,6 +246,8 @@ def _plan_wrap(path: Path, groups: list[tuple[str, dict[str, Any]]], servers: li
     for scope, entries in groups:
         for name, server in entries.items():
             if servers and name not in servers:
+                continue
+            if switch_only(server):
                 continue
             if reason := no_server_reason(server):  # no command and no url: a mistake in the file that the user can fix
                 print(f"skipped {_label(name, scope)}: {reason}")
@@ -364,7 +376,7 @@ def wrap(path: Path, servers: list[str] | None = None, out_dir: Path | None = No
             edits[name] = (proxy, entries[name]["args"])
             wrapped.append(_label(name, scope))
         if wrapped:
-            text = _toml_set(_exact_text(path), edits) if _is_toml(path) else records._json_text(data)
+            text = _toml_set(_exact_text(path), edits) if _is_toml(path) else records._json_text(opencode.written(data, path))
             _keep_original(path, None, dry_run)
             if not dry_run:
                 _remember_servers(path, before)
@@ -480,7 +492,7 @@ def unwrap(path: Path, servers: list[str] | None = None, dry_run: bool = False) 
         if _is_toml(path):
             text, exact = _undone_toml(path, _toml_set(_exact_text(path), edits), None)
         else:
-            text, exact = _undone_text(path, data, None)
+            text, exact = _undone_text(path, opencode.written(data, path), None)
         records._write(path, text, dry_run)
         if exact and not dry_run:
             _backup_path(path, None).unlink()
