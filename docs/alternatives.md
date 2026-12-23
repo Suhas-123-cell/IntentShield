@@ -72,7 +72,7 @@ what the pages describe; it is not a measurement, and "ahead" can mean only that
 **Pick IntentShield when** you do not trust your MCP servers' descriptions and results and want local checks with no key, plus an
 opt-in layer for shell commands (`--builtin-tools`). **Pick another
 tool when** you need wider infrastructure and database rules than our pack of asks, Windows, shared rule packs,
-a model's judgement of each action, or hooks beyond its four harnesses (Claude Code, Codex CLI, Cursor, Gemini CLI).
+a model's judgement of each action, or hooks beyond its five harnesses (Claude Code, Codex CLI, Copilot CLI, Cursor, Gemini CLI).
 
 | Capability | Compared with | IntentShield |
 |---|---|---|

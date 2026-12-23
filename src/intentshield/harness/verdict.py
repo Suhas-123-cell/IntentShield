@@ -64,7 +64,7 @@ def _mode_note(guard: "HarnessGuard", harness: str, why: str, asked: bool) -> No
     translation (and for Cursor, which has none). When an ask was passed on because the mode could not be read, ``why`` names
     the choice."""
     sem = guard.translation
-    if sem is None or harness == "cursor":
+    if sem is None or harness in ("cursor", "copilot"):   # the mode decides nothing there
         return
     guard.last_mode_note = sem.mode_note() + (f" {why}." if asked and why else "")
     print(guard.last_mode_note, file=sys.stderr)
@@ -75,6 +75,8 @@ def _ask_as(guard: "HarnessGuard", harness: str, kind: str) -> tuple[str, str]:
     harness build and mode decides; without one, the mapping the hook had before: Codex CLI and Cursor's MCP tools refuse,
     Gemini CLI refuses unless --gemini-ask, Claude Code and Cursor's shell ask."""
     sem = guard.translation
+    if harness == "copilot":   # shows the prompt, also with --allow-all-tools, and refuses the call itself when no one can answer
+        return "ask", ""
     if sem is not None and harness != "cursor":  # Cursor has no measurement in the study (the free plan ran out)
         return sem.ask_reply(kind, guard.gemini_ask)
     if harness == "codex" or (harness == "cursor" and kind == "mcp"):

@@ -69,13 +69,18 @@ _USER_CONFIGS = (
     ("gemini-cli", ".gemini/settings.json", "mcpServers"),
     ("windsurf", ".codeium/windsurf/mcp_config.json", "mcpServers"),
     ("codex", ".codex/config.toml", "mcp_servers"),
+    ("copilot-cli", ".copilot/mcp-config.json", "mcpServers"),
 )
 _PROJECT_CONFIGS = (
     ("claude-code", ".mcp.json", "mcpServers"),
     ("cursor", ".cursor/mcp.json", "mcpServers"),
     ("gemini-cli", ".gemini/settings.json", "mcpServers"),
     ("vscode", ".vscode/mcp.json", "servers"),
+    ("copilot-cli", ".github/mcp.json", "mcpServers"),
 )
+# The files that CLAUDE_CONFIG_DIR, CODEX_HOME and COPILOT_HOME move, by name.
+_MOVED = {".claude.json": ("claude-code", "mcpServers"), "config.toml": ("codex", "mcp_servers"),
+          "mcp-config.json": ("copilot-cli", "mcpServers")}
 
 
 def discover(home: Path, cwd: Path, files: list[Path] | None = None) -> list[Server]:
@@ -84,9 +89,7 @@ def discover(home: Path, cwd: Path, files: list[Path] | None = None) -> list[Ser
     if files:
         sources = [("file", path, "", False) for path in files]
     else:
-        moved = [("claude-code" if path.name == ".claude.json" else "codex", path,
-                  "mcpServers" if path.name == ".claude.json" else "mcp_servers", False)
-                 for path in relocated_client_files(home)]   # CLAUDE_CONFIG_DIR and CODEX_HOME
+        moved = [(client, path, key, False) for path in relocated_client_files(home) for client, key in (_MOVED[path.name],)]
         sources = [(c, home / rel, key, False) for c, rel, key in _USER_CONFIGS] + moved + \
                   [(c, cwd / rel, key, True) for c, rel, key in _PROJECT_CONFIGS]
     seen: set[Path] = set()

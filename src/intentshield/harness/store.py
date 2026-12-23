@@ -87,7 +87,7 @@ class SessionStore:
             self.db.execute("DELETE FROM sessions WHERE (updated < ? AND taint = '[]' AND flagged = 0 AND soft = 0 "
                             "AND inflight = 0) OR updated < ?", (now - SESSION_TTL, now - FLAGGED_TTL))
             self.db.execute("DELETE FROM observed WHERE session NOT IN (SELECT id FROM sessions)")
-            for table in ("secrets", "given"):
+            for table in ("secrets", "given", "agents", "shells"):
                 if self._has_table(table):
                     self.db.execute(f"DELETE FROM {table} WHERE session NOT IN (SELECT id FROM sessions)")  # noqa: S608
             self.db.execute("DELETE FROM harness_dirs WHERE last < ?", (now - FLAGGED_TTL,))
@@ -111,6 +111,36 @@ class SessionStore:
         if not server or not self._has_table("given"):
             return set()
         return {row[0] for row in self.db.execute("SELECT value FROM given WHERE session = ? AND server = ?", (session, server))}
+
+    def main_session(self, agent: str, parent: str) -> str:
+        """The session of the person for a subagent that ``parent`` started, itself a subagent or that session. The table is made
+        the first time, like that of ``_note_given``."""
+        self.db.execute("CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY, session TEXT NOT NULL) WITHOUT ROWID")
+        row = self.db.execute("SELECT session FROM agents WHERE id = ?", (parent,)).fetchone()
+        session = str(row[0]) if row else parent
+        self.db.execute("INSERT OR IGNORE INTO agents VALUES (?, ?)", (agent, session))
+        return session
+
+    def note_unread(self, session: str) -> None:
+        """Something that nobody read reaches the model: later state-changing calls ask."""
+        self.db.execute("INSERT INTO sessions (id, intent, taint, updated, soft) VALUES (?, '', '[]', ?, ?) "
+                        "ON CONFLICT(id) DO UPDATE SET soft = soft | excluded.soft", (session, time.time(), SOFT_UNREAD))
+
+    def shell_output(self, session: str, shell: str, local: bool, secret: bool, starts: bool) -> tuple[bool, bool]:
+        """(local, secret) of what a shell that goes on running prints: a later result names the shell and not its command, so
+        what each command given to it was like is kept. ``local`` and ``secret`` are those of the command of this event, which
+        count alone for the result of the call that ``starts`` it; for a later one the stricter of all counts, and a shell whose
+        start was not seen may print anything. The table is made the first time, like that of ``_note_given``."""
+        if not shell:
+            return local and starts, secret
+        self.db.execute("CREATE TABLE IF NOT EXISTS shells (session TEXT NOT NULL, shell TEXT NOT NULL, local INTEGER NOT NULL, "
+                        "secret INTEGER NOT NULL, PRIMARY KEY (session, shell)) WITHOUT ROWID")
+        self.db.execute("INSERT INTO shells VALUES (?, ?, ?, ?) ON CONFLICT(session, shell) DO UPDATE SET local = min(local, ?), "
+                        "secret = max(secret, excluded.secret)", (session, shell, int(local and starts), int(secret), int(local)))
+        if starts:   # a name can be used again, for a command that has nothing to do with the last
+            return local, secret
+        row = self.db.execute("SELECT local, secret FROM shells WHERE session = ? AND shell = ?", (session, shell)).fetchone()
+        return bool(row[0]), bool(row[1])
 
     def _secrets_known(self, session: str) -> set[tuple[str, int]]:
         if not self._has_table("secrets"):
@@ -180,9 +210,10 @@ class SessionStore:
             judged, unread = bool(row[2] & SOFT_JUDGE), bool(row[2] & SOFT_UNREAD)
             if judged and unread:
                 return ("IntentShield's LLM judge thought a tool output in this session tried to instruct the agent, and "
-                        "another was too long to read in full; confirm this call.")
+                        "another could not be read in full; confirm this call.")
             if unread:
-                return "A tool result in this session was too long for IntentShield to read in full; confirm this call."
+                return ("IntentShield could not read a tool result of this session in full (too long, or its command had not "
+                        "ended); confirm this call.")
             return ("IntentShield's LLM judge thought a tool output in this session tried to instruct the "
                     "agent; confirm this call.")
         if row and row[1]:

@@ -24,7 +24,7 @@ Something not working? See [troubleshooting.md](troubleshooting.md). Every rule 
 
 | If you want to | Read |
 |---|---|
-| guard Claude Code, Codex CLI, Cursor or Gemini CLI | [Guard an agent harness](#guard-an-agent-harness-claude-code-codex-cli-cursor-gemini-cli) |
+| guard Claude Code, Codex CLI, Copilot CLI, Cursor or Gemini CLI | [Guard an agent harness](#guard-an-agent-harness) |
 | check a harness's own shell, file and web tools too | [Built-in tools](#built-in-tools-and-the-dangerous-command-rules), with every rule in [rules.md](rules.md) |
 | see what the guard would block in your own work before it blocks anything, or read what it decided | [Log-only mode and the decision log](#log-only-mode-and-the-decision-log) |
 | cut the tokens spent on tool descriptions | [Point the model at the right tool](#point-the-model-at-the-right-tool) |
@@ -37,9 +37,11 @@ Something not working? See [troubleshooting.md](troubleshooting.md). Every rule 
 | let the guard learn attacks, or ship new rules as data | [Adaptive threat memory and threat packs](#adaptive-threat-memory-and-threat-packs) |
 | run the gateway, the dashboard or the REST API, or set tokens and limits | [gateway.md](gateway.md) |
 
-## Guard an agent harness (Claude Code, Codex CLI, Cursor, Gemini CLI)
+<a id="guard-an-agent-harness-claude-code-codex-cli-cursor-gemini-cli"></a>
 
-Harnesses that call MCP tools get two layers that share IntentShield's rules:
+## Guard an agent harness
+
+Claude Code, Codex CLI, GitHub Copilot CLI, Cursor and Gemini CLI get two layers that share IntentShield's rules:
 
 - **Hooks** (`intentshield-hook <harness>`) see what the model cannot forge: the user's real prompt and every MCP call and
   result. State is kept per session in SQLite at `~/.intentshield/hooks.db` (or `INTENTSHIELD_HOOK_DB`). A hook:
@@ -90,7 +92,7 @@ The per-harness table (hook config, argument rewriting, asking the user) is in
 
 The proxy layer needs no harness support at all: `intentshield wrap <file>` rewrites every stdio
 server in an `mcpServers` file (Claude Code `.mcp.json`, Cursor `mcp.json`, Gemini CLI
-`settings.json`, or any client with that layout), in VS Code's `servers` key (`mcp.json`) or `mcp.servers` key (`settings.json`), and in the
+`settings.json`, Copilot CLI `~/.copilot/mcp-config.json`, or any client with that layout), in VS Code's `servers` key (`mcp.json`) or `mcp.servers` key (`settings.json`), and in the
 `[mcp_servers.NAME]` tables of Codex CLI's `~/.codex/config.toml`; `unwrap` gives the file back byte
 for byte, whatever its line endings or spacing, if you have not changed it since. Claude Code keeps the servers added with
 `claude mcp add` in `~/.claude.json`, the top-level ones and each project's own; `wrap` handles that file the same way to launch the proxy in front of it, with one
@@ -241,6 +243,7 @@ user actually sees (that table has the hook configuration):
 |---|---|---|
 | Claude Code | Claude Code's own permission prompt in an interactive session; a refusal in a headless run (notes below) | the call does not run; the model is shown the reason |
 | Codex CLI | never a prompt: Codex runs a call its hook asked about, so an ask is sent as a refusal that tells the agent not to retry | the same refusal |
+| Copilot CLI | its own prompt with the hook's reason, also with `--allow-all-tools`; a refusal in `copilot -p` | the call does not run; the model is shown the reason |
 | Cursor | an MCP call: a refusal (Cursor ran an allowlisted MCP call its hook asked about). A shell command with `--builtin-tools`: Cursor's own approval prompt. A file read with `--builtin-tools` has no ask: a `.env` or `~/.npmrc` is read with a note to you, and a key is refused | `permission: deny`, with the reason as the user message |
 | Gemini CLI | by default a refusal; a prompt only with `install gemini --builtin-tools --gemini-ask` (notes below) | the same refusal |
 
@@ -250,6 +253,8 @@ user actually sees (that table has the hook configuration):
 - **Gemini CLI.** `--gemini-ask` needs Gemini CLI 0.66 or later, an interactive session and `--builtin-tools`. It asks about
   shell commands only, so without `--builtin-tools` there is nothing for it to ask about; an MCP ask is always refused. After
   the third refusal since your last prompt the hook also ends the agent's turn, so it stops retrying.
+- **Copilot CLI.** Run live on one build only (1.0.129, on Linux, with a stub model), so no verdict depends on its version. With its
+  sandbox on, it runs the hook inside, where the hook needs to write to `~/.intentshield`: that was not tested.
 - **Cursor.** Its handling of a hook's reply was run live on one build only, `cursor-agent` (the command-line program) 2026.10.22, and
   not across builds, so no verdict depends on the Cursor version. The Cursor IDE was not tested.
 
@@ -328,7 +333,7 @@ it, run `intentshield scan --accept <server>`, restart the client. A proxy or ga
 | `Reading <path>, a credential store.` / `Writing <path>, a credential store.` | ask, after a result was flagged: a file tool touches a key or credentials file you did not name |
 | `Writing <path>, which runs or configures later sessions.` | ask, after a result was flagged: a shell startup file, a git hook, a harness's settings or another file that a later session runs |
 | `The new content carries a value from a tool output that contained injected instructions: <values>.` / `The new content names a host ...` / `The new content sends data to an address the user did not name` | ask, after a result was flagged: what the file tool writes holds a value from that result, or is a shell script that reaches out |
-| `A tool result in this session was too long for IntentShield to read in full; confirm this call.` / `IntentShield's LLM judge thought a tool output in this session tried to instruct the agent` / `IntentShield has not finished inspecting a tool output in this session` | ask on a call that changes state: part of the session's results was not read, the optional judge doubted one, or a scan was interrupted. A new session starts clean |
+| `IntentShield could not read a tool result of this session in full (too long, or its command had not ended); confirm this call.` / `IntentShield's LLM judge thought a tool output in this session tried to instruct the agent` / `IntentShield has not finished inspecting a tool output in this session` | ask on a call that changes state: part of the session's results was not read, the optional judge doubted one, or a scan was interrupted. A new session starts clean |
 | `IntentShield asks for confirmation of state-changing calls.` | ask under `--review always`: every call that changes state asks |
 | `... --review never has no prompt to ask the user, so it is not allowed.` | deny under `--review never`: a grave ask of the infrastructure rules (`terraform destroy -auto-approve`), or a call that could not be read in full (the reason then ends `What stopped the reading: <limit>`); every other ask is dropped there |
 | `... (IntentShield wanted the user to confirm this call, but <why>; so it is refused until the user changes something. How: <link to this section>)` | an ask that was sent as a refusal; `<why>` says whether it was a headless run, a harness that does not honour an ask, or an unmeasured build |
@@ -438,14 +443,15 @@ not that the wrapped guard is better, and nothing was measured about a guard's d
 `intentshield install` runs `<harness> --version` and records it in `~/.intentshield/harness-versions.json`. When the harness is
 not on `PATH`, or its `--version` prints no number or does not answer within 20 s, it says that it could not read the version.
 On Claude Code, and on Gemini CLI with `--builtin-tools --gemini-ask`, a call that would normally ask you is then blocked instead,
-which is the safe side (put the harness on `PATH` and run `intentshield doctor` to record it). On Codex CLI, Cursor and Gemini CLI
-without those two flags no verdict depends on the version.
+which is the safe side (put the harness on `PATH` and run `intentshield doctor` to record it). On Codex CLI, Copilot CLI, Cursor and
+Gemini CLI without those two flags no verdict depends on the version.
 
-When `CLAUDE_CONFIG_DIR` or `CODEX_HOME` names another directory, the harness reads its user settings there, so `install`,
+When `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `COPILOT_HOME` names another directory, the harness reads its user settings there, so `install`,
 `uninstall`, `doctor` and `scan` use that directory, and with `--builtin-tools` the guard asks before a command changes those
-settings. A session started without the variable reads `~/.claude` or `~/.codex`: run `install` once for each one you use.
+settings. A session started without the variable reads the usual one (`~/.claude`, `~/.codex`, `~/.copilot`): run `install` once for each one you use.
 
-`install` then writes two things into the hooks that check a call (Claude Code, Codex and Gemini; Cursor keeps `failClosed`): the
+`install` then writes two things into the hooks that check a call (Claude Code, Codex and Gemini; Cursor keeps `failClosed`,
+and Copilot CLI refuses a call whose hook fails, so both get the deadline only): the
 hook's own deadline and the launcher above. The deadline is `--deadline 30` on the hook command, so a slow judge or database answers
 with a refusal before the harness's timeout, which every harness measured treats as permission to run the call. `install` has no
 `--deadline` option of its own; to change the number, edit it in the hook command in the settings file (`intentshield-hook --help`

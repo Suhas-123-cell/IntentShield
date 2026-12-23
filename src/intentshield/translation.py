@@ -443,7 +443,7 @@ _YOLO_FLAG = {"claude": re.compile(r"--dangerously-skip-permissions|--permission
               "codex": re.compile(r"--dangerously-bypass-approvals-and-sandbox|--yolo"),
               "gemini": re.compile(r"--approval-mode[ =]yolo|(?:^|\s)(?:-y|--yolo)(?:\s|$)"),
               "cursor": re.compile(r"--force|--yolo")}
-_PROCESS = {"claude": "claude", "codex": "codex", "gemini": "gemini", "cursor": "cursor-agent"}
+_PROCESS = {"claude": "claude", "codex": "codex", "gemini": "gemini", "cursor": "cursor-agent", "copilot": "copilot"}
 
 
 def _leading_args(command: str, program_words: int) -> list[str]:
@@ -772,6 +772,10 @@ def findings(harness: str, version: Version | None, gemini_ask: bool = False) ->
                                 "keeps it under its timeout"))
         out.append(("note", f"Claude Code {shown}: a hook that prints nothing or malformed JSON allows the call, with or without "
                             "`onFailure: block` (measured on 2.1.316)"))
+    elif harness == "copilot":
+        out.append(("note", f"Copilot CLI {shown}: measured on 1.0.129 with a stub model: a hook's ask is a prompt, also with "
+                            "--allow-all-tools, and a refusal in `copilot -p`; a hook that fails or is missing refuses the call; "
+                            "one that is slower than its timeout lets it run, so the hook answers within its own shorter limit"))
     elif harness == "gemini":
         ask = lookup("gemini", "ask", version)
         if ask in ("dropped", "uncertain"):

@@ -493,14 +493,16 @@ With `--builtin-tools` a call that would switch the guard off asks, in a clean s
   and inside `bash -c`, `bash -lc`, `sh -c` and `zsh -c` at any depth. A script that reaches `sqlite3` through `<(...)`, `$(...)` or a
   variable is not read. A `select` alone is not asked about;
 - a write, edit or delete of a harness's hook settings (`~/.claude/settings*.json`, `.claude/settings*.json`, `.claude/hooks/`,
-  `~/.codex/config.toml`, `.cursor/hooks.json`, `.gemini/settings.json`);
+  `~/.codex/config.toml`, `.cursor/hooks.json`, `.gemini/settings.json`, `~/.copilot/hooks/`, `.github/hooks/*.json`, the
+  `settings.json` of `~/.copilot` and of `.github/copilot`), whichever harness asks for it;
 - removing, moving or recursively changing the directory that holds those settings (`~/.claude`, `.claude`, `.claude/hooks`,
-  `~/.codex`, `.cursor`, `~/.gemini` and the like):
+  `~/.codex`, `.cursor`, `~/.gemini`, `~/.copilot` and the like):
   - by `rm -r`, `rmdir`, `mv`, `find -delete`, `chmod -R`, `rsync --delete` or `tar --remove-files`, and by `rm ~/.claude/*` or
     `rm ~/.claude/set*`;
   - by an MCP server's `delete_directory`, `move_file` or `rename_file`;
   - by a `find` from the home, `/` or `/Users` whose `-name` can match `settings.json`, `hooks.json` or `config.toml`.
-  - `rm -rf .claude` in a project is an expected ask: it takes the project's settings with it.
+  - `rm -rf .claude` in a project is an expected ask: it takes the project's settings with it. A project's `.github`, and its
+    `.github/hooks` (which can hold git hooks), are asked about only when hooks of Copilot CLI are in them.
   - Work inside the directory is not asked about: `rm -rf .claude/worktrees/x`, `mkdir -p .claude/commands`, `ls ~/.claude`,
     editing `.claude/commands/x.md`, `find ~/.claude -name '*.jsonl' -delete`.
 - a write made by a redirect, `cp`, `mv`, `ln`, `install`, `dd`, `tee` or `sed -i`, or by the Write and Edit
@@ -768,9 +770,10 @@ intentshield rule remove 2
 - A tool name that starts with `mcp__` but is not of the form `mcp__SERVER__TOOL` (`mcp__`, `mcp__srv`) is refused; one with an
   empty server or tool part (`mcp__srv__`, `mcp____x`) is read as a call and checked like any MCP call. Also refused: a Gemini CLI tool
   named like an MCP tool (`mcp_...`) that has no `mcp_context`; the reply says what was wrong.
-- A call's tool name that is not text (null, a number, `true`, a list or an object) is refused on all four harnesses, with or without
-  `--builtin-tools` (the call is `PreToolUse` on Claude Code and Codex CLI, `BeforeTool` on Gemini CLI and `beforeMCPExecution` on
-  Cursor). With `--builtin-tools` a call with no tool name, or an empty one, is refused on all four as well. The one exception is a
+- A call's tool name that is not text (null, a number, `true`, a list or an object) is refused on all five harnesses, with or without
+  `--builtin-tools` (the call is `PreToolUse` on Claude Code, Codex CLI and Copilot CLI, `BeforeTool` on Gemini CLI and `beforeMCPExecution` on
+  Cursor).
+- With `--builtin-tools` a call with no tool name, or an empty one, is refused on all five as well. The one exception is a
   Gemini CLI call that carries an `mcp_context`: it is read as the MCP call the context names. Without `--builtin-tools` a call with
   no or an empty name goes on as it did. Cursor's shell and file events (`beforeShellExecution`, `beforeReadFile`) have no tool name
   and are not held to this, and neither is any event that is not a call (a result, a prompt). A result is never refused for its tool

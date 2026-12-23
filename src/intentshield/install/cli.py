@@ -71,7 +71,8 @@ def add_subcommands(sub: Any) -> None:
                                       f"{'in' if verb == 'wrap' else 'from'} the transparent proxy")
         p.add_argument("config", type=Path,
                        help="e.g. .mcp.json or ~/.claude.json (Claude Code), .cursor/mcp.json, ~/.gemini/settings.json, "
-                            "~/.codex/config.toml (Codex CLI), .vscode/mcp.json (VS Code)")
+                            "~/.codex/config.toml (Codex CLI), .vscode/mcp.json (VS Code), "
+                            "~/.copilot/mcp-config.json (Copilot CLI)")
         p.add_argument("--server", action="append", dest="servers", metavar="NAME",
                        help="only this server (repeatable)")
         p.add_argument("--dry-run", action="store_true", help="print the files instead of writing them")

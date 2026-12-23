@@ -10,7 +10,8 @@ from typing import Any
 URL_KEYS = ("url", "httpUrl", "serverUrl")   # Claude Code, Cursor, VS Code; Gemini CLI; Windsurf
 _VARIABLE = "INTENTSHIELD_HEADER_"
 # What an entry says when the client itself gets the credentials: the proxy has no part in that login.
-_CLIENT_LOGIN = ("oauth", "auth", "authProviderType", "headersHelper", "targetAudience", "bearer_token_env_var")
+_CLIENT_LOGIN = ("oauth", "auth", "authProviderType", "headersHelper", "targetAudience", "bearer_token_env_var",
+                 "oauthClientId", "oauthScopes", "oauthGrantType", "oidc")
 
 
 def url_key(server: dict[str, Any]) -> str:

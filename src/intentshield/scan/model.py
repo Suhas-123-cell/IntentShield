@@ -52,7 +52,8 @@ ADVICE = {
 }
 # Where the IntentShield hooks would be registered for a client, to say whether it is guarded.
 _HOOK_SETTINGS = {"claude-code": ".claude/settings.json", "cursor": ".cursor/hooks.json",
-                  "gemini-cli": ".gemini/settings.json", "codex": ".codex/config.toml"}
+                  "gemini-cli": ".gemini/settings.json", "codex": ".codex/config.toml",
+                  "copilot-cli": ".copilot/hooks/intentshield.json"}
 
 # Words that place a tool in a role of the toxic flow, from its name and description. A heuristic, as any
 # reading of a tool's purpose from its text is. The server writes that text and can word it to say nothing, so the

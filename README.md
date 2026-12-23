@@ -5,16 +5,16 @@
 [![Licence: Apache-2.0][licence-badge]][licence]
 
 IntentShield checks what your AI coding agent does with MCP (Model Context Protocol) tools, on your machine, before anything runs:
-each call is allowed, held for you to confirm (an "ask"), or blocked. It is for developers who use Claude Code, Codex CLI, Cursor,
-Gemini CLI or a client that starts stdio servers. It uses deterministic rules and needs no API key. Claude Code shows an ask as a
-prompt; Codex CLI, MCP calls on Cursor and Gemini CLI, and headless runs get a refusal.
+each call is allowed, held for you to confirm (an "ask"), or blocked. It is for developers who use Claude Code, Codex CLI, Copilot
+CLI, Cursor, Gemini CLI or a client that starts stdio servers. Its rules are deterministic and need no API key. Claude Code and
+Copilot CLI show an ask as a prompt; Codex CLI, MCP calls on Cursor and Gemini CLI, and headless runs refuse.
 
 The **hook** (`install`) checks each MCP call before it runs, but never sees tool descriptions. The **proxy** (`wrap`) sits in front
 of a stdio MCP server and checks its tool descriptions and results.
 
 The hook reads your prompt to tell which values and text in a call came from you, and asks about an MCP tool whose name says it
 destroys something you did not ask for. It does not otherwise judge whether a call fits your request. The optional *gateway*, an MCP
-server of IntentShield's own that the agent calls other tools through, compares each call with the request the model states. The
+server of IntentShield's own that forwards the agent's calls, compares each call with the request the model states. The
 default hook install runs rules and a memory of attacks they confirmed, with no trained model or LLM judge. One author
 ([process][authorship]).
 
@@ -29,7 +29,7 @@ You need Python 3.11 or later and [uv][uv] (or `pipx`).
 uv tool install intentshield-mcp   # or: pipx install intentshield-mcp
 intentshield demo                  # sample calls through the real hook; nothing runs, no settings change
 intentshield check 'rm -rf ~'      # what the shell rules say about one command; it is not run
-intentshield install claude        # the hook, for MCP calls; or codex, cursor, gemini
+intentshield install claude        # the hook, for MCP calls; or codex, copilot, cursor, gemini
                                    # add --builtin-tools for shell, file and web tools (best effort)
 intentshield wrap .mcp.json        # the proxy, on the file that lists your MCP servers
 intentshield-mcp-verify --demo --stdio --summary   # optional: checks the proxy against a bundled demo server
@@ -65,7 +65,7 @@ A *harness* is the agent program you run; a *hook* is a command it runs before e
   which leaves a temporary path behind.
 - Verdict handling was measured on Claude Code 2.0.41 to 2.1.316, Codex CLI 0.131.0 to 0.166.0 and Gemini CLI 0.24.5 to 0.66.0; on a
   build older than these an ask is a refusal, not a prompt. Cursor was run on one build only, the `cursor-agent` command-line program
-  2026.10.22, so its handling is not keyed by version. The Cursor IDE was not tested, and no minimum version was measured.
+  2026.10.22. The Cursor IDE was not tested. Copilot CLI (after 0.4.7) was run on 1.0.129 only, with a stub model.
 - The PyPI name is `intentshield-mcp`; `intentshield` there is [a different project][pypi-other].
 - `intentshield --help` lists the commands; `intentshield serve` starts the local dashboard on 127.0.0.1:8000 (Ctrl-C stops it).
 - The package ships no trained model: the optional [learned classifiers][detectors] are trained from a clone. The optional
@@ -131,8 +131,8 @@ The first and third figures come from small sets written for this repository; th
   files asked, and each of the 73 removes something ([how it was counted][benchmarks]).
 - **Asks on MCP calls:** a call asks when its address, path or recipient came only from a tool result, until you name it in your
   prompt, or a destroying tool was not asked for. On the benchmark tasks the gateway held 0.69 to 2.00 benign calls per case ([Results](#results)).
-- **What an ask looks like.** A prompt on Claude Code 2.1.85 or later in an interactive session; a refusal on Codex CLI and in any
-  headless run; on Cursor and Gemini CLI a prompt only for shell commands, with options ([per harness][asks]).
+- **What an ask looks like.** A prompt on Claude Code 2.1.85 or later in an interactive session, and on Copilot CLI; a refusal on Codex
+  CLI and in any headless run; on Cursor and Gemini CLI a prompt only for shell commands, with options ([per harness][asks]).
 - **An ask you keep getting:** `intentshield allow` lets a command or file you name pass; never a refused one ([allow list][allow]).
 - **Your own rules** (after 0.4.7): `intentshield rule deny command 'terraform apply'`; also `ask`, MCP tools and files ([how][own]).
 - **Records:** the hooks keep a decision log (`intentshield log`). A proxy and the gateway keep an audit database
@@ -218,7 +218,7 @@ model on macOS. The [report][report] has every count and caveat.
 [judge]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/layers.md#the-optional-llm-judge
 [boundary]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/layers.md#security-boundary
 [scope]: https://github.com/Suhas-123-cell/IntentShield/blob/main/SECURITY.md#in-scope
-[guide-harness]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/guide.md#guard-an-agent-harness-claude-code-codex-cli-cursor-gemini-cli
+[guide-harness]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/guide.md#guard-an-agent-harness
 [sees]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/layers.md#what-each-layer-sees-and-stops
 [limitations]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/benchmarks.md#limitations
 [docs-readme]: https://github.com/Suhas-123-cell/IntentShield/blob/main/docs/README.md

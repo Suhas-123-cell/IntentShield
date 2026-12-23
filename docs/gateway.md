@@ -79,7 +79,7 @@ http://127.0.0.1:8001/mcp
 
 This gateway mode exposes IntentShield's own tools, so the model must route calls
 through `intentshield_call` and state the user's intent itself. For a harness, prefer
-[hooks plus the transparent proxy](guide.md#guard-an-agent-harness-claude-code-codex-cli-cursor-gemini-cli):
+[hooks plus the transparent proxy](guide.md#guard-an-agent-harness):
 the hooks read the user's real prompt and see every MCP call.
 
 Start the server above in one terminal and leave it running. In another

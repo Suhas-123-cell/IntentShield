@@ -47,7 +47,13 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
 - **Rules for a repository:** `intentshield rule ... --repository` writes them to `.intentshield/rules.json`, to be committed for
   everyone who works there. Such a file can refuse a call, never allow one.
 - `intentshield wrap --http` puts the proxy in front of MCP servers that the client reaches by url, when their headers are in the
-  file ([guide](docs/guide.md#guard-an-agent-harness-claude-code-codex-cli-cursor-gemini-cli)).
+  file ([guide](docs/guide.md#guard-an-agent-harness)).
+- GitHub Copilot CLI: `intentshield install copilot`, with `--builtin-tools` for its shell, file and web tools. `scan`, `doctor` and
+  `wrap` read its MCP servers. Run with Copilot CLI 1.0.129 and a scripted model
+  ([what ran and what did not](docs/benchmarks.md#copilot-cli-with-the-hooks-installed-2026-12-23)).
+- With `--builtin-tools`, the hook settings of Copilot CLI are guarded on every harness like those of the others: a change to
+  `~/.copilot/hooks/`, `.github/hooks/*.json` or `.github/copilot/settings*.json`, and removing or moving `.copilot`,
+  `.github/copilot` or a `.github` that holds such hooks.
 - A [pre-commit](https://pre-commit.com) hook (`intentshield-scan`) and a GitHub Action that check a repository's MCP configs without
   starting a server, and `intentshield scan --fail-on warning` ([guide](docs/guide.md#scan-the-servers-you-use)).
 - `intentshield check` and `intentshield log` name the group of rules that decided (`rule` in `--json`; [ids](docs/rules.md#rule-ids)),
@@ -108,7 +114,7 @@ Some verdicts are weaker than in 0.4.6. For everyone:
 - Injection wording that stands only in the text of a tool whose name says it writes (a page, a pull request), in a session where
   no result has been flagged, is asked about, or allowed when it is all quoted or code-formatted; it was a deny. Tools named as
   sending, sharing, scheduling or running what they are given still refuse it
-  ([guide](docs/guide.md#guard-an-agent-harness-claude-code-codex-cli-cursor-gemini-cli)).
+  ([guide](docs/guide.md#guard-an-agent-harness)).
 - The proxy lists a tool whose description only asks for a call to another tool of the same server first; it was hidden
   ([troubleshooting](docs/troubleshooting.md#a-tool-has-gone-from-the-clients-list)).
 - The proxy redacts only `env` and `headers` values that look like credentials; a value under 8 characters or a plain one

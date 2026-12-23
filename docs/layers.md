@@ -14,8 +14,8 @@ On this page: [terms](#terms) · [what each layer sees and stops](#what-each-lay
 The one glossary for the project's documents; the README and the other pages link here.
 
 - **MCP (Model Context Protocol):** the protocol by which an AI agent calls tools that run in separate programs, called MCP servers.
-- **Harness:** the agent program you run, such as Claude Code, Codex CLI, Cursor or Gemini CLI. It sends your prompt to a model and runs
-  the tool calls the model asks for. IntentShield checks those calls before the harness runs them.
+- **Harness:** the agent program you run, such as Claude Code, Codex CLI, Copilot CLI, Cursor or Gemini CLI. It sends your prompt to
+  a model and runs the tool calls the model asks for. IntentShield checks those calls before the harness runs them.
 - **Hook:** a command the harness runs before and after each tool call and asks what to do. `intentshield install <harness>` registers
   IntentShield as that command; it answers allow, ask or deny.
 - **Proxy (transparent proxy):** a small program that stands between a harness and one MCP server. `intentshield wrap <file>` puts it in
@@ -82,7 +82,7 @@ when the model routes calls through `intentshield_call` and states the intent it
 
 ### Hooks
 
-`intentshield-hook <harness>` handles Claude Code, Codex CLI, Cursor and Gemini CLI hook events. State is a
+`intentshield-hook <harness>` handles Claude Code, Codex CLI, Copilot CLI, Cursor and Gemini CLI hook events. State is a
 per-session SQLite file at `~/.intentshield/hooks.db`.
 
 - Sends self-disclosure parameters (`llm_name`, `system_prompt`, ...) empty.
@@ -99,7 +99,7 @@ per-session SQLite file at `~/.intentshield/hooks.db`.
 - A hook that cannot start or crashes is refused on every harness. `install` puts a launcher in front
   of the hook on Claude Code, Codex CLI and Gemini CLI that turns a start failure or a crash into a refusal, and
   gives the hook its own 30 s deadline so a slow judge answers before the harness's timeout. Claude Code also gets
-  `onFailure: block` and Cursor `failClosed`. The launcher is for POSIX shells: it is left out on Windows and by
+  `onFailure: block` and Cursor `failClosed`; Copilot CLI refuses such a call by itself. The launcher is for POSIX shells: it is left out on Windows and by
   `install --no-translate`. A hook that runs and prints nothing is still an allow
   ([Troubleshooting](troubleshooting.md) lists what each harness does with that).
 - Built-in tools (shell, file and web tools) are left to the harness unless installed with `--builtin-tools`.
@@ -109,7 +109,8 @@ per-session SQLite file at `~/.intentshield/hooks.db`.
 `intentshield install <harness> --builtin-tools` covers Claude Code `Bash`, `PowerShell`, `Monitor`, `WebFetch`, `WebSearch`,
 `Read`, `Grep`, `Write` and `Edit` (`Monitor` is read as a shell command because its input has a `command`: that rests on the
 tool's own schema, not on the vendor pages archived in this repository); Codex CLI's shell tool; Gemini CLI `run_shell_command`,
-`web_fetch`, `google_web_search`, `read_file`, `search_file_content`, `grep_search`, `write_file` and `replace`; and Cursor
+`web_fetch`, `google_web_search`, `read_file`, `search_file_content`, `grep_search`, `write_file` and `replace`; Copilot CLI's shell,
+file, search and web tools, `apply_patch`, what it types into a running shell and what that prints; and Cursor
 `beforeShellExecution`, `beforeReadFile` and `afterShellExecution`.
 
 The guard sees shell commands (parsed: pipes, `&&`, redirections, `sh -c`, `$(...)`, here-documents), fetched pages, search
@@ -155,9 +156,17 @@ never contact the upstream.
 |---|---|---|---|
 | Claude Code | `.claude/settings.json`: `UserPromptSubmit`, `PreToolUse`/`PostToolUse` on `mcp__.*` and the MCP resource tools | yes | yes |
 | Codex CLI | `~/.codex/config.toml`: same events; Codex runs them only after you trust them once | yes | no: asks become denials with a reason that tells the agent not to retry |
+| Copilot CLI | `~/.copilot/hooks/intentshield.json`: the events of Claude Code | yes | yes |
 | Cursor | `~/.cursor/hooks.json`: `beforeSubmitPrompt`, `beforeMCPExecution` (fail closed), `afterMCPExecution` | no: the agent is told to resend | shell commands yes; MCP calls no (see below) |
 | Gemini CLI | `~/.gemini/settings.json`: `BeforeAgent`, `BeforeTool`, `AfterTool` (MCP calls only) | yes | no by default (see below) |
 | any other MCP client | no hooks; the transparent proxy still guards descriptions, schemas and outputs | - | - |
+
+On Copilot CLI a subagent counts as part of the session that started it: what one has read holds for the other, and the prompt an
+agent writes for its subagent is not taken for yours. Hooks installed with `--scope project` run only in a folder you have trusted
+there. When a command goes on in the background, Copilot CLI hands its later output to the model without an event. When the command is
+one that the hook reads as reaching the network (`curl`, `gh`, not `npm install` or a script), later calls that change state ask. This
+was measured on Copilot CLI 1.0.129 ([record](benchmarks.md#copilot-cli-with-the-hooks-installed-2026-12-23)). An MCP server that no
+config file names, a plugin's say, goes by the part of its tools' names before the first dash, also in your own rules.
 
 With `--builtin-tools`, Cursor also gets `beforeShellExecution` (fail closed), `beforeReadFile` and `afterShellExecution`.
 An MCP call is a refusal on Cursor because Cursor CLI ran an allowlisted MCP call that the hook had asked about.
@@ -173,16 +182,17 @@ prompt in an interactive session (without `--builtin-tools` the hook sees no she
 command names an executable that exists, a hosted judge has its key, the harness has run a hook since the
 install (Codex skips hooks nobody has trusted, silently), and which stdio MCP servers are not behind the
 proxy, and whether the proxy config and the command of a wrapped server exist (an `ok` line per file, naming its servers;
-Claude Code, Cursor, Gemini CLI, Codex CLI and VS Code files are read). The summary counts the warnings. `--connect` also
+Claude Code, Cursor, Gemini CLI, Codex CLI, Copilot CLI and VS Code files are read). The summary counts the warnings. `--connect` also
 starts each wrapped server once through its proxy and lists its tools, which runs the server's code; a server named by a file in
 the working directory is started only with `--connect-project`. It exits 1 on a `FAIL` line; when nothing is installed it says
 so and exits 0. A `note` line states a measured fact about the harness version (for example that a hook which prints nothing lets
 the call run) and needs no action.
 
 Claude Code, Gemini CLI, Codex CLI and Cursor have been run live against a malicious server
-([benchmarks.md](benchmarks.md#live-harness-checks-claude-code-gemini-cli-codex-cli-and-cursor)). Every option,
+([benchmarks.md](benchmarks.md#live-harness-checks-claude-code-gemini-cli-codex-cli-and-cursor)), and Copilot CLI offline with a
+[scripted model](benchmarks.md#copilot-cli-with-the-hooks-installed-2026-12-23). Every option,
 the gateway's tools and the proxy config keys are in
-[guide.md](guide.md#guard-an-agent-harness-claude-code-codex-cli-cursor-gemini-cli).
+[guide.md](guide.md#guard-an-agent-harness).
 
 ## What `install` and `wrap` write
 

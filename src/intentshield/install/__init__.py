@@ -1,7 +1,7 @@
 """Install IntentShield into an agent harness, or wrap MCP servers in the transparent proxy.
 
-    intentshield install claude|codex|cursor|gemini [--scope user|project]
-    intentshield uninstall claude|codex|cursor|gemini [--scope user|project]
+    intentshield install claude|codex|copilot|cursor|gemini [--scope user|project]
+    intentshield uninstall claude|codex|copilot|cursor|gemini [--scope user|project]
     intentshield wrap <mcp config JSON> [--server NAME ...]
     intentshield unwrap <mcp config JSON> [--server NAME ...]
 

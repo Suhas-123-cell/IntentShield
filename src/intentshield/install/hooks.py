@@ -14,13 +14,18 @@ from intentshield import translation
 
 from .textedit import _TOML_BEGIN, _TOML_END
 
-HARNESSES = ("claude", "codex", "cursor", "gemini")
+HARNESSES = ("claude", "codex", "copilot", "cursor", "gemini")
 _HOOK = "intentshield-hook"
 _PROXY = "intentshield-mcp"
 _MCP_MATCHER = "mcp__.*|ReadMcpResource(Dir)?(Tool)?|ListMcpResources(Tool)?"
 # Claude Code's built-in tools the hook reads with --builtin-tools: calls it checks, results it scans.
 _BUILTIN_CALLS = "Bash|PowerShell|Monitor|WebFetch|Read|Grep|Write|Edit|MultiEdit|NotebookEdit"
 _BUILTIN_RESULTS = "Bash|PowerShell|WebFetch|WebSearch|Read|Grep"
+# The user's file of each harness, in its own directory.
+_USER_FILE = {"claude": "settings.json", "codex": "config.toml", "cursor": "hooks.json", "gemini": "settings.json",
+              "copilot": "hooks/intentshield.json"}
+_COPILOT_MCP = ".+-.+"   # Copilot CLI joins the server and the tool with a dash, and none of its own tools has one
+_COPILOT_TIMEOUT = 60   # seconds, over the hook's own deadline: Copilot CLI runs a call whose hook took too long
 
 
 def executable(name: str) -> str:
@@ -69,22 +74,21 @@ def settings_path(harness: str, scope: str, home: Path | None = None, cwd: Path 
                              "names); use --scope user")
         # settings.local.json is Claude Code's file for one machine, and the hook command holds this machine's paths
         return cwd / {"claude": ".claude/settings.local.json", "cursor": ".cursor/hooks.json",
-                      "gemini": ".gemini/settings.json"}[harness]
+                      "gemini": ".gemini/settings.json", "copilot": ".github/copilot/settings.local.json"}[harness]
     if (moved := relocated_config_dir(harness, home)):   # the harness reads its user settings from this directory
-        return Path(moved[1]).expanduser() / {"claude": "settings.json", "codex": "config.toml"}[harness]
-    return home / {"claude": ".claude/settings.json", "codex": ".codex/config.toml",
-                   "cursor": ".cursor/hooks.json", "gemini": ".gemini/settings.json"}[harness]
+        return Path(moved[1]).expanduser() / _USER_FILE[harness]
+    return home / f".{harness}" / _USER_FILE[harness]
 
 
 # The variable that moves each harness's user settings, and what the harness calls its directory there.
-_CONFIG_DIR_VARIABLE = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
-_DEFAULT_CONFIG_DIR = {"claude": ".claude", "codex": ".codex"}
+_CONFIG_DIR_VARIABLE = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME", "copilot": "COPILOT_HOME"}
+_DEFAULT_CONFIG_DIR = {"claude": ".claude", "codex": ".codex", "copilot": ".copilot"}
 
 
 def relocated_config_dir(harness: str, home: Path | None = None) -> tuple[str, str] | None:
-    """(variable, value) when the variable that moves the harness's user settings (``CLAUDE_CONFIG_DIR``, ``CODEX_HOME``) names a
-    directory other than ``~/.claude`` or ``~/.codex``, else None. The harness then reads its user settings from that directory,
-    so ``settings_path`` names the file there and ``install``, ``uninstall`` and ``doctor`` work on it."""
+    """(variable, value) when the variable that moves the harness's user settings (``CLAUDE_CONFIG_DIR``, ``CODEX_HOME``,
+    ``COPILOT_HOME``) names a directory other than the usual one, else None. The harness then reads its user settings from that
+    directory, so ``settings_path`` names the file there and ``install``, ``uninstall`` and ``doctor`` work on it."""
     name = _CONFIG_DIR_VARIABLE.get(harness)
     value = os.environ.get(name, "").strip() if name else ""
     if not name or not value:
@@ -107,9 +111,9 @@ def relocated_config_advice(harness: str, variable: str, value: str, path: Path)
 
 
 def relocated_client_files(home: Path | None = None) -> tuple[Path, ...]:
-    """The MCP client files of Claude Code and Codex CLI in the directories ``CLAUDE_CONFIG_DIR`` and ``CODEX_HOME`` name, when
-    they name one other than the default: ``.claude.json`` and ``config.toml`` live there then."""
-    names = {"claude": ".claude.json", "codex": "config.toml"}
+    """The MCP client files of Claude Code, Codex CLI and Copilot CLI in the directories that ``CLAUDE_CONFIG_DIR``,
+    ``CODEX_HOME`` and ``COPILOT_HOME`` name, when they name one other than the default."""
+    names = {"claude": ".claude.json", "codex": "config.toml", "copilot": "mcp-config.json"}
     return tuple(Path(moved[1]).expanduser() / names[harness] for harness in names
                  if (moved := relocated_config_dir(harness, home)))
 
@@ -209,6 +213,11 @@ def hook_entries(harness: str, command: str, builtin_tools: bool = False, transl
                            beforeReadFile=[{"command": command, "failClosed": True}],
                            afterShellExecution=[{"command": command}])
         return entries
+    if harness == "copilot":
+        hook = {"type": "command", "command": command, "timeoutSec": _COPILOT_TIMEOUT}
+        tools = {} if builtin_tools else {"matcher": _COPILOT_MCP}
+        return {"UserPromptSubmit": [dict(hook)], **{event: [{**tools, **hook}]
+                                                     for event in ("PreToolUse", "PostToolUse", "PostToolUseFailure")}}
     if harness == "codex":
         # Codex has named its shell tool several ways; the hook ignores the tools it does not know.
         matcher = ".*" if builtin_tools else "mcp__.*"

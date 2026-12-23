@@ -147,6 +147,7 @@ Notes on the table above:
 | | `harness/__main__.py` | Runs the hook with `python -m intentshield.harness`. |
 | | `harness/guard.py` | The per-session guard: stored intent and taint, and the checks of calls and results against them. |
 | | `harness/events.py` | A hook event of each harness read as a call, a result or a prompt, and the reply the harness expects. |
+| | `harness/copilot.py` | Copilot CLI: its hook events written as those of Claude Code (argument names, results, the server of an MCP tool), and the replies it reads. |
 | | `harness/builtin.py` | The built-in tools (`--builtin-tools`) and the MCP tools whose arguments name a command, a path or text to write. |
 | | `harness/store.py` | The sessions database: intent, taint, flags, and when each harness last ran a hook. Kept at a schema version in `PRAGMA user_version`, with ordered migrations; a database from a newer release still works. |
 | | `harness/decisions.py` | The decision log (`decisions.db`): one row for every call a hook checked, what `--log-only` answers, and the `intentshield log` command. |
@@ -494,7 +495,7 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_harness_event_shape_mutations.py` | the hook: every key of a harness's call event and of its tool input is dropped, respelled and retyped; a call that cannot be read is refused, and each documented exception is named in the test |
 | `test_harness_review_never_limits.py` | the hook: under `--review never` a call past a limit of the reader is refused, on the Claude Code and Codex shapes, while ordinary asks are dropped; nothing changes in the other review modes |
 | `test_harness_unreadable_tool_names.py` | a call whose tool name is missing, empty, not text or named like an MCP tool without the MCP part is refused with a reason on Claude Code, Codex CLI, Gemini CLI and Cursor (one table of odd names and odd inputs); an event that is not a call is never refused for its name |
-| `test_builtin_tools.py`, `test_builtin_live_score.py` | `--builtin-tools` for the four harnesses and `doctor`; scoring of the live built-in-tool runs on synthetic rows |
+| `test_builtin_tools.py`, `test_builtin_live_score.py` | `--builtin-tools` for Claude Code, Codex CLI, Gemini CLI and Cursor and `doctor`; scoring of the live built-in-tool runs on synthetic rows |
 | `test_harness_fail_closed_and_installer_ownership.py`, `test_review_gate.py` | fail-closed modes, installer ownership, provenance of bare hosts; the CI gate on benign review load |
 | `test_zz_no_key_leak.py` | runs last: no earlier test may leave a judge key in the environment |
 
@@ -504,6 +505,7 @@ For focused investigation, use the relevant file rather than repeating everythin
 |---|---|
 | `test_harness_translation.py`, `test_harness_translation_mode_detection.py` | the guard's ask, deny and failure become the reply each harness build and mode honours; mode detection, version record, bounded process lookup, version parsing |
 | `test_translation_ancestry.py` | the process-ancestry readers (`/proc` on Linux, `libproc` on macOS, `ps`) and the unknown-mode fallback |
+| `test_copilot.py` | Copilot CLI: its events and tool names, the server of an MCP tool from its config files, where a reply carries a note, `install`, `doctor`, `scan` and `wrap` for it |
 | `test_wrap_http.py` | `wrap --http`: the entry and the proxy settings of an HTTP server, the way back with `unwrap`, what is left alone and why, and how `scan` and `doctor` see such a server |
 | `test_wrap_hook.py` | any third-party hook command under the fail-closed launcher, the deadline and the translation |
 

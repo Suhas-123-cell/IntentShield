@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from intentshield import dangerous, translation
 
+from . import copilot
 from .builtin import _builtin_call, _builtin_local, _builtin_result, _builtin_source, _builtin_target
 from .secretvalues import command_shows_secrets, names_secret_file
 from .sensitive import _COMMAND_ARGUMENTS, _NAMED_PATHS
@@ -67,6 +68,7 @@ _HANDLED_EVENTS = {
     "cursor": ("beforeSubmitPrompt", "beforeMCPExecution", "afterMCPExecution", "beforeShellExecution", "afterShellExecution",
                "beforeReadFile"),
     "gemini": ("BeforeAgent", "BeforeTool", "AfterTool"),
+    "copilot": ("PreToolUse", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit"),
 }
 
 
@@ -123,7 +125,7 @@ def _unnamed_call(harness: str, event: dict[str, Any], builtin_tools: bool = Fal
         return None
     if not builtin_tools and isinstance(name, str) and (name in translation.NON_CALL_EVENTS or name in translation.CALL_EVENTS):
         return None   # without --builtin-tools only a name that no harness documents is held to this
-    if harness in ("claude", "codex"):
+    if harness in ("claude", "codex", "copilot"):
         tool = event.get("tool_name", "")
         mcp = _odd_tool_name(event) or (isinstance(tool, str) and (
             _split_claude(tool) is not None or tool in _RESOURCE_TOOLS or (builtin_tools and tool in _BUILTIN)))
@@ -143,7 +145,7 @@ def _unnamed_call(harness: str, event: dict[str, Any], builtin_tools: bool = Fal
 
 def _refusal(harness: str, reason: str) -> dict[str, Any]:
     """A refusal of a call in the harness's own reply format."""
-    if harness in ("claude", "codex"):
+    if harness in ("claude", "codex", "copilot"):
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                        "permissionDecisionReason": reason}}
     if harness == "cursor":
@@ -161,7 +163,7 @@ def _unscanned(guard: HarnessGuard, session: str, tool: str) -> str:
     return note
 
 
-_CONFIG_DIR = re.compile(r"^(/.{1,300}?)/\.(?:claude|codex|gemini|cursor)(?:/|$)")
+_CONFIG_DIR = re.compile(r"^(/.{1,300}?)/\.(?:claude|codex|gemini|cursor|copilot)(?:/|$)")
 
 
 def _event_homes(event: dict[str, Any]) -> tuple[str, ...]:
@@ -200,8 +202,16 @@ def handle(harness: str, event: dict[str, Any], guard: HarnessGuard) -> dict[str
 
 
 def _handle(harness: str, event: dict[str, Any], guard: HarnessGuard) -> dict[str, Any] | None:
+    harness = copilot.sender(harness, event)
+    if harness == "copilot":
+        event = copilot.as_claude(event)
     name = event.get("hook_event_name") or ""
-    session = guard.last_session = _session_key(event)
+    session = _session_key(event)
+    if harness == "copilot" and event.get("agent_id"):
+        session = guard.main_session(str(event["agent_id"]), session) if copilot.parent(event) else session
+        if name == "UserPromptSubmit":
+            return None   # the prompt of a subagent: an agent wrote it, not a person
+    guard.last_session = session
     guard.cwd = str(event.get("cwd") or "")
     guard.touch(session, harness)   # records the event's directory
     guard.cwd = _call_dir(event)
@@ -210,6 +220,8 @@ def _handle(harness: str, event: dict[str, Any], guard: HarnessGuard) -> dict[st
         return denial
     if harness in ("claude", "codex"):
         return _claude(harness, name, session, event, guard)
+    if harness == "copilot":
+        return copilot.reply(name, _claude(harness, name, session, event, guard))
     if harness == "cursor":
         return _cursor(name, session, event, guard)
     if harness == "gemini":
@@ -227,7 +239,8 @@ _CLAUDE_RESULT_EVENTS = ("PostToolUse", "PostToolUseFailure")
 
 def _claude(harness: str, name: str, session: str, event: dict[str, Any],
             guard: HarnessGuard) -> dict[str, Any] | None:
-    """Claude Code and Codex CLI share one hook format; they differ in what a reply can do."""
+    """Claude Code and Codex CLI share one hook format, and Copilot CLI's is made into it (``copilot``); they differ in what a
+    reply can do."""
     if name == "UserPromptSubmit":
         return _prompt_hint(name, session, event, guard)
     if name == "PreToolUse" and (unreadable := _unreadable_tool_name(event, guard.builtin_tools)):
@@ -336,9 +349,26 @@ def _claude_builtin(harness: str, name: str, session: str, event: dict[str, Any]
     if name in _CLAUDE_RESULT_EVENTS and _BUILTIN[tool][0] not in ("write", "patch"):
         kind, field_name = _BUILTIN[tool]
         target = _builtin_target(kind, field_name, arguments)
-        return _claude_result(harness, name, session, f"builtin:{tool}", event, guard, _builtin_source(kind, target),
-                              _builtin_local(kind, target), secret=_shows_secrets(kind, target))
+        local, secret = _builtin_local(kind, target), _shows_secrets(kind, target)
+        if harness == "copilot" and kind == "shell":
+            local, secret = _copilot_shell(guard, session, arguments, event.get("tool_response"), local, secret)
+        return _claude_result(harness, name, session, f"builtin:{tool}", event, guard, _builtin_source(kind, target), local,
+                              secret=secret)
     return None
+
+
+def _copilot_shell(guard: HarnessGuard, session: str, arguments: dict[str, Any], printed: Any, local: bool,
+                   secret: bool) -> tuple[bool, bool]:
+    """(local, secret) of what a shell of Copilot CLI printed; ``local`` and ``secret`` are those of the command in
+    ``arguments``. A command that reaches something remote and has not ended marks the session: the hook will not see the rest of
+    its output."""
+    typed = arguments.get("typed")   # only in a result of a shell that was running already
+    if isinstance(typed, str):
+        local, secret = not typed.strip() or _builtin_local("shell", typed), _shows_secrets("shell", typed)
+    local, secret = guard.shell_output(session, copilot.shell_id(arguments, printed), local, secret, starts=typed is None)
+    if not local and copilot.goes_on(printed):
+        guard.note_unread(session)
+    return local, secret
 
 
 def _claude_call(harness: str, session: str, tool: str, event: dict[str, Any],
@@ -360,7 +390,7 @@ def _claude_reply(harness: str, session: str, tool: str, event: dict[str, Any], 
         # A rewrite must not turn "no opinion" into an explicit allow for a state change. A note alone
         # (the judge unavailable) is advice: it goes to the model and the harness's own flow decides.
         v.decision = "ask"
-        v.reason = v.context + (" Confirm this call." if harness == "claude"
+        v.reason = v.context + (" Confirm this call." if harness in ("claude", "copilot")
                                 else " Call the tool again with those fields empty.")
     decision, refused_ask = _noted(guard, v).decision, False
     if decision == "ask":
@@ -372,11 +402,12 @@ def _claude_reply(harness: str, session: str, tool: str, event: dict[str, Any], 
     if decision == "deny" and (harness == "codex" or refused_ask) and v.arguments is None:  # not "call again with fields empty"
         v.reason += NO_RETRY
     out: dict[str, Any] = {"hookEventName": "PreToolUse"}
-    if not (decision == "allow" and (harness == "claude" or v.arguments is None)):
-        # Claude Code applies updatedInput without a decision and keeps its own permission
+    if not (decision == "allow" and (harness in ("claude", "copilot") or v.arguments is None)):
+        # Claude Code and Copilot CLI apply updatedInput without a decision and keep their own permission
         # prompt; an explicit allow would skip it for any call that merely got redacted. Its ask
         # prompt is read by the user alone, so it may carry the judge's own words; a deny reason
         # goes to the model.
+        # Copilot CLI gives the model the reason of an ask too, when it cannot put the question to anyone.
         reason = v.user_reason if decision == "ask" and harness == "claude" else ""
         out.update(permissionDecision=decision,
                    permissionDecisionReason=reason or v.reason or v.context or "IntentShield refused this call.")
@@ -409,7 +440,7 @@ def _claude_result(harness: str, name: str, session: str, tool: str, event: dict
         if harness == "claude":
             out["hookSpecificOutput"]["updatedToolOutput"] = v.reason
         else:
-            out.update(decision="block", reason=v.reason)  # Codex replaces the result
+            out.update(decision="block", reason=v.reason)  # Codex and Copilot CLI replace the result
     return out
 
 

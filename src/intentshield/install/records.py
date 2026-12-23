@@ -31,9 +31,10 @@ class ChangedMeanwhile(OSError):
 
 
 def _has_comments(path: Path) -> bool:
-    """Gemini CLI and VS Code read their settings with comments allowed; every other client's file is strict JSON."""
-    return path.parent.name in (".gemini", ".vscode") or (path.parent.name == "User" and path.parent.parent.name in ("Code",
-        "Code - Insiders"))
+    """Gemini CLI, VS Code and Copilot CLI (in ``.github/mcp.json``) read their files with comments allowed; every other client's
+    file is strict JSON."""
+    return path.parent.name in (".gemini", ".vscode", ".github") or (
+        path.parent.name == "User" and path.parent.parent.name in ("Code", "Code - Insiders"))
 
 
 def _parse(text: str, path: Path) -> Any:
@@ -304,13 +305,18 @@ def _write_created_dirs(home: Path | None, dirs: list[str]) -> None:
         pass
 
 
-def _note_created_dir(directory: Path, existed: bool, home: Path | None) -> None:
-    """Remembers that ``install`` made ``directory`` (it was not there before it wrote its file), so ``uninstall`` can take it
-    away again when nothing else is in it."""
-    key = str(directory.resolve())
+def _missing_dirs(path: Path) -> list[Path]:
+    """The directories that writing ``path`` will make: the one it is in, and the one above."""
+    return [directory for directory in (path.parent, path.parent.parent) if not directory.is_dir()]
+
+
+def _note_created_dirs(made: list[Path], home: Path | None) -> None:
+    """Remembers the directories that ``install`` made (they were not there before it wrote its file), so ``uninstall`` can take
+    them away again when nothing else is in them."""
     known = _read_created_dirs(home)
-    if not existed and directory.is_dir() and key not in known:
-        _write_created_dirs(home, [*known, key])
+    new = [key for directory in made if directory.is_dir() and (key := str(directory.resolve())) not in known]
+    if new:
+        _write_created_dirs(home, [*known, *new])
 
 
 def _remove_created_dir(directory: Path, home: Path | None) -> None:

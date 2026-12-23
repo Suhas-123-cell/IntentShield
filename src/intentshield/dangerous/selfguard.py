@@ -53,14 +53,15 @@ def _own(rule: Callable[_P, _R | None]) -> Callable[_P, _R | None]:
 _MACHINE_DIR = "/etc/intentshield"   # the rules for every account of the machine
 _GUARD_SURFACE = re.compile(
     r"^(?:/private)?/etc/intentshield(?:/|$)|(?:^|/)(?:\.claude/(?:settings[\w.-]*\.json|hooks/)|\.codex/(?:config\.toml|hooks\.json)|\.cursor/hooks\.json|"
-    r"\.gemini/settings\.json|\.intentshield(?:/|$)|claude-code/managed-settings[\w.-]*\.json|claudecode/managed-settings\.json)",
+    r"\.gemini/settings\.json|\.copilot/(?:settings\.json|hooks/)|\.github/(?:hooks/[^/]*\.json|copilot/settings[\w.-]*\.json)|\.intentshield(?:/|$)|claude-code/managed-settings[\w.-]*\.json|claudecode/managed-settings\.json)",
                             re.I)
 # IntentShield's programs (``bin/intentshield-hook``, ``bin/intentshield-mcp``), its installed package, and the MCP client
 # files that hold a server behind its proxy: a write to any of them stops the hook or the proxy from running as installed.
 _PROGRAM = re.compile(r"(?:^|/)(?:bin|Scripts)/intentshield[\w-]*(?:\.exe)?$", re.I)
 _SITE_PACKAGE = re.compile(r"(?:^|/)(?:site|dist)-packages/(?:intentshield(?:/|$)|"
                            r"intentshield_mcp-[\w.]+\.(?:dist|egg)-info(?:/|$))", re.I)
-_CLIENT_FILES = frozenset({".mcp.json", "mcp.json", ".claude.json", "claude_desktop_config.json", "settings.json"})
+_CLIENT_FILES = frozenset({".mcp.json", "mcp.json", ".claude.json", "claude_desktop_config.json", "settings.json",
+                           "mcp-config.json"})
 _PACKAGE_DIR = posixpath.normpath(str(Path(__file__).resolve().parents[1]))
 _WHY_PROGRAM = "IntentShield's own program or installed package, which is how the guard is switched off"
 _WHY_CLIENT = "an MCP client file that sends its servers through the IntentShield proxy, which is how the proxy is bypassed"
@@ -168,7 +169,7 @@ _RELOCATED_FILE = re.compile(r"(?:settings[\w.-]*\.json|config\.toml|hooks\.json
 _STATE_FILE = re.compile(r"(?:allow|rules)\.json|(?:hooks|threats|decisions)\.db[\w.-]*", re.I)
 
 
-_RELOCATING = ("CLAUDE_CONFIG_DIR", "CODEX_HOME")
+_RELOCATING = ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME")
 _RELOCATING_WORD = re.compile(r"^\$(?:\{(" + "|".join(_RELOCATING) + r")\}|(" + "|".join(_RELOCATING) + r")(?![A-Za-z0-9_]))")
 
 
@@ -181,7 +182,7 @@ def _real(path: str) -> str:
 
 
 def _relocated_dirs() -> tuple[str, ...]:
-    """The directories ``CLAUDE_CONFIG_DIR`` and ``CODEX_HOME`` name, as absolute paths in lower case, as written and with their
+    """The directories that ``_RELOCATING`` name, as absolute paths in lower case, as written and with their
     links followed. The hook inherits them from the harness that started it, and that harness reads its hook settings there
     and not in ``~/.claude`` or ``~/.codex``."""
     found: list[str] = []
@@ -276,15 +277,44 @@ def guard_surface(path: str) -> tuple[str, str] | None:
 
 # The directories that hold the hook settings above, and the files in them that a pattern for names must not reach: removing
 # or moving the directory removes the settings file in it, so it is judged as the file is.
-_GUARD_DIR = re.compile(r"(?:^|/)(?:\.claude|\.codex|\.cursor|\.gemini|\.intentshield|\.claude/hooks|etc/claude-code|"
+_GUARD_DIR = re.compile(r"(?:^|/)(?:\.claude|\.codex|\.cursor|\.gemini|\.copilot|\.intentshield|\.claude/hooks|\.copilot/hooks|"
+                        r"\.github/copilot|etc/claude-code|"
                         r"application support/claudecode|programdata/claudecode)$|^(?:/private)?/etc/intentshield$", re.I)
-_GUARD_DIR_PATHS = ("~/.claude", "~/.codex", "~/.cursor", "~/.gemini", "~/.intentshield", "~/.claude/hooks", "/etc/claude-code",
-                    _MACHINE_DIR)
+_GUARD_DIR_PATHS = ("~/.claude", "~/.codex", "~/.cursor", "~/.gemini", "~/.copilot", "~/.intentshield", "~/.claude/hooks",
+                    "~/.copilot/hooks", "/etc/claude-code", _MACHINE_DIR)
 _GUARD_FILE_NAMES = ("settings.json", "settings.local.json", "hooks", "config.toml", "hooks.json", "managed-settings.json",
                      "rules.json")
 _STATE_FILES = ("allow.json", "rules.json", "hooks.db", "threats.db", "decisions.db")
 _WHY_DIR = ("a directory that holds the hook settings of a harness or IntentShield's own state, which is how the guard is "
             "switched off")
+
+
+_PWD_HEAD = re.compile(r"^\$(?:PWD\b|\{PWD\})(?=/|$)")
+
+
+def _takes_github_hooks(p: str, whole: bool) -> bool:
+    """Taking ``p`` takes the hooks of Copilot CLI in a project's ``.github``. Many projects have that directory, and git hooks in
+    ``.github/hooks``, so it counts only when there are such hooks on the disk."""
+    p = _PWD_HEAD.sub(".", p)
+    parent, _, last = posixpath.normpath(p).rpartition("/")
+    names = ("copilot", "hooks")
+    if any(c in last for c in "*?["):
+        directory, taken = parent, tuple(name for name in names if fnmatch.fnmatchcase(name, last.lower()))
+        if posixpath.basename(parent).lower() == "hooks" and _ends_in_glob(p):
+            directory, taken = posixpath.dirname(parent), ("hooks",)
+    elif not whole:
+        return False
+    elif last.lower() == "hooks":
+        directory, taken = parent, ("hooks",)
+    else:
+        directory, taken = posixpath.normpath(p), names
+    if posixpath.basename(directory).lower() != ".github" or not (absolute := _absolute(directory)):
+        return False
+    try:
+        return any(entry.name.lower().endswith(".json") for name in taken for entry in Path(absolute, name).glob("*")
+                   if name == "hooks" or entry.name.lower().startswith("settings"))
+    except OSError:
+        return False
 
 
 @_own
@@ -308,7 +338,7 @@ def guard_dir(path: str, whole: bool = True) -> tuple[str, str] | None:
                 return ASK, _WHY_DIR   # ``rm -rf ~/.config/cc-w*`` can be the directory itself
         elif spelled in moved and (whole or _ends_in_glob(p)):
             return ASK, _WHY_DIR
-    if _state_dir_taken(p, whole):
+    if _state_dir_taken(p, whole) or _takes_github_hooks(p, whole):
         return ASK, _WHY_DIR
     rooted = p.startswith(("~", "$", "/"))
     n = _norm(p) if rooted else posixpath.normpath(p)

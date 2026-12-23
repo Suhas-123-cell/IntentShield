@@ -41,6 +41,7 @@ from .install.settings import installs_elsewhere
 # The events whose hooks a guarded harness needs: the prompt (intent), the call and its result.
 REQUIRED = {"claude": ("UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure"),
             "codex": ("UserPromptSubmit", "PreToolUse", "PostToolUse"),
+            "copilot": ("UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure"),
             "cursor": ("beforeSubmitPrompt", "beforeMCPExecution", "afterMCPExecution"),
             "gemini": ("BeforeAgent", "BeforeTool", "AfterTool")}
 # An install younger than this (seconds) with no hook run yet is expected, not a failure.
@@ -231,6 +232,8 @@ def _dead_effect(harness: str, version: tuple[int, ...] | None, hooks: dict[str,
                   "runs": f"Gemini CLI {shown} runs the call unguarded (releases before 0.30.0 do)",
                   }.get(cls, "Gemini CLI blocks every call the hook covers from 0.30.0 and runs it unguarded through 0.29.7 "
                               f"(this one, {shown}, is not measured exactly)")
+    elif harness == "copilot":
+        effect = "Copilot CLI refuses every call the hook covers (measured on 1.0.129)"
     elif harness == "claude":
         effect = "Claude Code runs the call unguarded (unless `onFailure: block` is honoured, from 2.1.295)"
     else:
@@ -244,20 +247,25 @@ def _dead_effect(harness: str, version: tuple[int, ...] | None, hooks: dict[str,
 def _disabled(harness: str, path: Path, home: Path, cwd: Path | None = None) -> str:
     """Why Claude Code runs no hooks though the file has them: ``disableAllHooks`` (or ``allowManagedHooksOnly``)
     in this settings file, its ``.local`` sibling, the user's, or the current project's (which switches off the
-    user's hooks for sessions there)."""
-    if harness != "claude":
+    user's hooks for sessions there). Copilot CLI obeys the first in the hook file itself and in the settings of the project,
+    those of Claude Code included (measured on 1.0.129, in a trusted folder)."""
+    if harness not in ("claude", "copilot"):
         return ""
-    project = [cwd / ".claude" / "settings.json", cwd / ".claude" / "settings.local.json"] if cwd else []
+    folders = (".claude",) if harness == "claude" else (".claude", ".github/copilot")
+    project = [cwd / folder / name for folder in folders for name in ("settings.json", "settings.local.json")] if cwd else []
     user = install.settings_path("claude", "user", home)   # in the directory CLAUDE_CONFIG_DIR names, when it names one
-    for candidate in dict.fromkeys([path, path.with_name("settings.local.json"), user,
-                                    user.with_name("settings.local.json"), *project]):
+    own = [path] if harness == "copilot" else [path, path.with_name("settings.local.json"), user,
+                                               user.with_name("settings.local.json")]
+    for candidate in dict.fromkeys([*own, *project]):
         try:
             data = install._parse(candidate.read_text(encoding="utf-8"), candidate)
         except (OSError, ValueError):
             continue
-        for key in ("disableAllHooks", "allowManagedHooksOnly"):
+        for key in ("disableAllHooks", "allowManagedHooksOnly")[:1 if harness == "copilot" else 2]:
             if isinstance(data, dict) and data.get(key) is True:
-                return f"{key} is true in {candidate}"
+                untrusted = harness == "copilot" and candidate != path   # measured: such a file does nothing in another folder
+                return (f"{key} is true in {candidate}"
+                        + (" (it counts once you have trusted that folder in Copilot CLI)" if untrusted else ""))
     return ""
 
 
@@ -285,9 +293,10 @@ def _loosening_settings(harness: str, path: Path, home: Path, cwd: Path | None =
 
 
 # Tool names the harness gives an MCP tool: a hook whose matcher does not match one guards no MCP call.
-_MCP_NAME = {"claude": "mcp__server__tool", "codex": "mcp__server__tool", "gemini": "mcp_server_tool"}
-_CALL_EVENT = {"claude": "PreToolUse", "codex": "PreToolUse", "gemini": "BeforeTool"}
-_RESULT_EVENT = {"claude": "PostToolUse", "codex": "PostToolUse", "gemini": "AfterTool"}
+_MCP_NAME = {"claude": "mcp__server__tool", "codex": "mcp__server__tool", "gemini": "mcp_server_tool",
+             "copilot": "server-tool"}
+_CALL_EVENT = {"claude": "PreToolUse", "codex": "PreToolUse", "gemini": "BeforeTool", "copilot": "PreToolUse"}
+_RESULT_EVENT = {"claude": "PostToolUse", "codex": "PostToolUse", "gemini": "AfterTool", "copilot": "PostToolUse"}
 
 
 def _covers_mcp(harness: str, matcher: str) -> bool:
@@ -884,8 +893,8 @@ def doctor(home: Path | None = None, cwd: Path | None = None, db: Path | None = 
               "above.")
     elif not guarded and not proxied:
         print("\nnothing is installed: no IntentShield hooks and no wrapped MCP server were found, so nothing is guarded. "
-              "Install the hooks with `intentshield install <harness>` (claude, codex, cursor or gemini). That is as far as "
-              "doctor can tell: it reads the usual config files of each client and those of this directory, and a server "
+              "Install the hooks with `intentshield install <harness>` (claude, codex, copilot, cursor or gemini). That is as "
+              "far as doctor can tell: it reads the usual config files of each client and those of this directory, and a server "
               "wrapped in some other file is checked with `intentshield scan <file>`.")
     elif report.hidden:  # a poisoned tool is not "no problems"
         print(f"\nthe proxy hid {report.hidden} tool(s) of your servers, {report.warnings} warning(s) above; no check failed"

@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "type": "command",
+        "command": "intentshield-hook copilot --deadline 30",
+        "timeoutSec": 60
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": ".+-.+",
+        "type": "command",
+        "command": "intentshield-hook copilot --deadline 30",
+        "timeoutSec": 60
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": ".+-.+",
+        "type": "command",
+        "command": "intentshield-hook copilot --deadline 30",
+        "timeoutSec": 60
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": ".+-.+",
+        "type": "command",
+        "command": "intentshield-hook copilot --deadline 30",
+        "timeoutSec": 60
+      }
+    ]
+  }
+}

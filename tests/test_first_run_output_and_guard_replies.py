@@ -152,7 +152,8 @@ def test_the_ask_after_a_result_that_was_too_long_says_so_and_does_not_name_the_
     assert g.judge is None
     _long_result(g)
     reason = _ask_after(g)
-    assert reason == "A tool result in this session was too long for IntentShield to read in full; confirm this call."
+    assert reason == ("IntentShield could not read a tool result of this session in full (too long, or its command had not "
+                      "ended); confirm this call.")
     assert "judge" not in reason.lower()
     g.close()
 
@@ -164,7 +165,7 @@ def test_the_ask_names_both_reasons_when_a_judge_flagged_an_output_and_another_w
         g.db.execute("INSERT INTO sessions (id, intent, taint, updated, soft) VALUES ('s', '', '[]', ?, 1)", (time.time(),))
     _long_result(g)
     reason = _ask_after(g)
-    assert "LLM judge thought a tool output" in reason and "too long to read in full" in reason
+    assert "LLM judge thought a tool output" in reason and "could not be read in full" in reason
     g.close()
 
 

@@ -37,7 +37,8 @@ from .records import (
     _backup_path,
     _exact_text,
     _keep_original,
-    _note_created_dir,
+    _missing_dirs,
+    _note_created_dirs,
     _read_json,
     _record_install,
     _remove_created_dir,
@@ -102,11 +103,11 @@ def install(harness: str, scope: str = "user", review: str | None = None, hook: 
             _say_what_was_replaced([json.loads(c) for c in re.findall(r'^command = (".*")\s*$', block, re.M)], command,
                                    harness, scope, dry_run)
         _keep_original_of_user_file(path, home, dry_run)
-        parent_existed = path.parent.exists()
+        made = _missing_dirs(path)
         records._write(path, new, dry_run)
         if not dry_run:
             _record_install(path, home, time.time())
-            _note_created_dir(path.parent, parent_existed, home)
+            _note_created_dirs(made, home)
     else:
         existed = path.exists()
         try:
@@ -128,14 +129,14 @@ def install(harness: str, scope: str = "user", review: str | None = None, hook: 
             return path
         if previous:
             _say_what_was_replaced(previous, command, harness, scope, dry_run)
-        if harness == "cursor" and not existed:  # a file Cursor wrote already has it; uninstall restores theirs
+        if harness in ("cursor", "copilot") and not existed:  # a file they wrote already has it; uninstall restores theirs
             settings.setdefault("version", 1)
         _keep_original_of_user_file(path, home, dry_run)
-        parent_existed = path.parent.exists()
+        made = _missing_dirs(path)
         records._write(path, records._json_text(settings), dry_run)
         if not dry_run:
             _record_install(path, home, time.time())
-            _note_created_dir(path.parent, parent_existed, home)
+            _note_created_dirs(made, home)
     print(f"{'would install' if dry_run else 'installed'} {harness} hooks in {path}")
     if scope == "user" and (moved := relocated_config_dir(harness, home)):
         print(relocated_config_advice(harness, *moved, path))
@@ -145,14 +146,7 @@ def install(harness: str, scope: str = "user", review: str | None = None, hook: 
     if harness == "codex" and (switched_off := codex_hooks_switched_off(path)):
         print(f"warning: {path} has `{switched_off} = false` under [features], which can switch Codex's hooks off, so these "
               "hooks may not run. Remove that line or set it to true.")
-    if harness == "codex":
-        # Measured 2026-10-29 with Codex CLI 0.165: hooks nobody has trusted are skipped, and the
-        # session runs unguarded with no warning from Codex.
-        print("Codex runs a new hook only after you trust it: start `codex` once and approve the IntentShield "
-              "hooks when it asks. Until then Codex is NOT guarded by them.")
-    if scope == "project" and not dry_run:
-        print(f"note: {path} now holds absolute paths of this machine (the hook command): do not commit it, and do not share it "
-              "with a team that has the tools elsewhere.")
+    _say_conditions(harness, scope, path, dry_run)
     _say_reach(harness, builtin_tools, gemini_ask, infra_rules)
     if log_only:
         print(f"log-only: nothing is blocked. The hooks {'would ' if dry_run else ''}record what they would have asked about or "
@@ -162,6 +156,21 @@ def install(harness: str, scope: str = "user", review: str | None = None, hook: 
         print(f"Next: {NEXT_STEP.format(harness=program)} Until the harness has run a hook, `doctor` says \"no hook has run "
               "yet\" as a warning: that is expected right after an install.")
     return path
+
+
+def _say_conditions(harness: str, scope: str, path: Path, dry_run: bool) -> None:
+    """What must hold before the harness runs the hooks written, and that a project's file is for this machine only."""
+    if harness == "codex":
+        # Measured 2026-10-29 with Codex CLI 0.165: hooks nobody has trusted are skipped, and the
+        # session runs unguarded with no warning from Codex.
+        print("Codex runs a new hook only after you trust it: start `codex` once and approve the IntentShield "
+              "hooks when it asks. Until then Codex is NOT guarded by them.")
+    if harness == "copilot" and scope == "project":
+        print("Copilot CLI runs the hooks of a project only in a folder that you have trusted (it asks when you start `copilot` "
+              "there). Until then it is NOT guarded by them.")
+    if scope == "project" and not dry_run:
+        print(f"note: {path} now holds absolute paths of this machine (the hook command): do not commit it, and do not share it "
+              "with a team that has the tools elsewhere.")
 
 
 _CODEX_EVENTS = ("UserPromptSubmit", "PreToolUse", "PostToolUse")
@@ -252,8 +261,9 @@ def client_config_files(home: Path, cwd: Path) -> tuple[tuple[Path, ...], tuple[
     """(user files, project files): the MCP client config files ``doctor`` reads, those of the user's home and those of the
     current directory. A server wrapped in any other file is not found by it."""
     return ((home / ".claude.json", home / ".cursor" / "mcp.json", home / ".gemini" / "settings.json",
-             home / ".codex" / "config.toml", *hooks.relocated_client_files(home)),
-            (cwd / ".mcp.json", cwd / ".cursor" / "mcp.json", cwd / ".gemini" / "settings.json", cwd / ".vscode" / "mcp.json"))
+             home / ".codex" / "config.toml", home / ".copilot" / "mcp-config.json", *hooks.relocated_client_files(home)),
+            (cwd / ".mcp.json", cwd / ".cursor" / "mcp.json", cwd / ".gemini" / "settings.json", cwd / ".vscode" / "mcp.json",
+             cwd / ".github" / "mcp.json"))
 
 
 def legacy_project_settings(harness: str, cwd: Path | None = None) -> Path | None:
@@ -326,7 +336,7 @@ def installs_elsewhere(harness: str, path: Path, home: Path | None) -> list[tupl
     variable = hooks._CONFIG_DIR_VARIABLE.get(harness)
     if not variable:
         return []
-    usual = (home or Path.home()) / hooks._DEFAULT_CONFIG_DIR[harness] / path.name
+    usual = (home or Path.home()) / hooks._DEFAULT_CONFIG_DIR[harness] / hooks._USER_FILE[harness]
     try:
         recorded = [Path(p) for p in json.loads(records._installs_path(home).read_text(encoding="utf-8"))]
     except (OSError, ValueError, TypeError):
@@ -365,7 +375,8 @@ def _uninstall_file(harness: str, path: Path, dry_run: bool, home: Path | None) 
             path.unlink()
             backup.unlink(missing_ok=True)
             _record_install(path, home)
-            _remove_created_dir(path.parent, home)
+            for directory in (path.parent, path.parent.parent):   # ``.copilot/hooks`` and ``.copilot``
+                _remove_created_dir(directory, home)
         print(f"{'would remove' if dry_run else 'removed'} {path} (it held only IntentShield's hooks)")
         return path
     records._write(path, text, dry_run)

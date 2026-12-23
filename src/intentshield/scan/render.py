@@ -36,8 +36,8 @@ def guarded(client: str, home: Path) -> bool:
     if not rel:
         return False
     try:
-        harness = {"claude-code": "claude", "codex": "codex"}.get(client)
-        path = settings_path(harness, "user", home) if harness else home / rel   # where CLAUDE_CONFIG_DIR or CODEX_HOME points
+        harness = {"claude-code": "claude", "codex": "codex", "copilot-cli": "copilot"}.get(client)
+        path = settings_path(harness, "user", home) if harness else home / rel   # where CLAUDE_CONFIG_DIR and the like point
         text = path.read_text(encoding="utf-8")
         data = tomllib.loads(text) if path.suffix == ".toml" else json.loads(text)
     except (OSError, ValueError):

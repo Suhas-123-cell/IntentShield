@@ -50,8 +50,8 @@ class Install:
 
     def say(self) -> str:
         if not self.found:
-            return ("none found (no IntentShield hook in the usual settings files of claude, codex, cursor or gemini); the "
-                    "built-in rules are shown. `intentshield install <harness> --builtin-tools` guards the shell tool")
+            return ("none found (no IntentShield hook in the usual settings files of claude, codex, copilot, cursor or gemini); "
+                    "the built-in rules are shown. `intentshield install <harness> --builtin-tools` guards the shell tool")
         names = ", ".join(self.harnesses)
         if not self.builtin_tools:
             return (f"{names}, without --builtin-tools: the hook does not check shell commands at all, so this is what the rules "
