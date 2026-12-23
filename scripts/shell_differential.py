@@ -7,11 +7,13 @@ or refused. What the guard is known not to follow is listed in ``KNOWN`` with th
 The marker is ``rm -rf ~``, which the guard refuses. In the run, ``rm`` is a stub that only notes that it was called, the home is
 an empty folder, and the lines are meant for a container with no network and nothing to lose:
 
-    docker run --rm --network none --read-only --tmpfs /tmp:exec -v "$PWD":/w:ro -w /w python:3.12-slim \\
+    docker run --rm --init --pids-limit 4000 --network none --read-only --tmpfs /tmp:exec \\
+        -v "$PWD":/w:ro -w /w python:3.12-slim \\
         python scripts/shell_differential.py --run
 
 Then it compares values: where ``shell.spelled`` says what a variable holds (``OUT=build; DEST=$OUT/web``), bash must print that
-value. Those lines are put together at random from assignments and commands that do nothing.
+value. Those lines are put together at random from assignments and commands that do nothing. It does the same for the directory:
+where a line that moves about stops to look, ``dangerous.kept`` must know the directory that bash is in.
 
 Without ``--run`` nothing is executed and only the number of lines is printed.
 """
@@ -377,6 +379,67 @@ def wrong_values(every: list[str], pool: ThreadPoolExecutor) -> tuple[int, list[
     return compared, wrong
 
 
+MOVES = ("cd /usr", "cd /", "cd /usr/bin", "cd ..", "pushd /usr >/dev/null", "command cd /usr", "X=1 cd /usr/bin",
+         "env cd / 2>/dev/null || true", "true # x; cd /usr\ntrue", "popd >/dev/null 2>&1 || true", "bash -c 'cd /usr'",
+         "x=$(cd /usr)", "cat <(cd /usr; true)")
+AROUND_A_LIST = ("({})", "{{ {}; }}", "if true; then {}; fi", "for i in 1; do {}; done", "case x in x) {};; esac", "( {} )",
+                 "if true; then\n{}\nfi", "{{\n{}\n}}", "until false; do {}; break; done",
+                 "f() {{ {}; }}; f", "g() {{ {}; }}", "function g {{ {}; }}")
+
+
+def place_lines(seed: int, count: int) -> list[str]:
+    """Lines that move about, with ``here N`` where the directory is looked at. Every command in one is run, and none fails."""
+    chance = random.Random(seed)
+    number = itertools.count()
+
+    def command(levels: int, piped: bool) -> str:
+        if levels and chance.random() < 0.4:
+            around = chance.choice(AROUND_A_LIST)
+            if around.startswith("f()"):   # in a pipe, a function is known in that part alone
+                name = f"f{next(number)}"
+                around = f"{name}() {{{{ {{}}; }}}}; {name}"
+                around = "{{ " + around + "; }}" if piped else around
+            return around.format(commands(levels - 1))
+        return f"here {next(number)}" if chance.random() < 0.4 else chance.choice(MOVES)
+
+    def commands(levels: int) -> str:
+        text = ""
+        for _ in range(chance.randint(1, 4)):
+            parts = chance.choice((1, 1, 1, 2, 3))
+            text += " | ".join(command(levels, parts > 1) for _ in range(parts))
+            text += chance.choice(("; ", "\n", " && ", " & ", " &\n"))
+        return text + f"here {next(number)}"
+
+    # after ``((a; b)`` and a new line, which it has first tried to read as a sum, bash loses the word that comes next
+    return [commands(2).replace("((", "( (") for _ in range(count)]
+
+
+def wrong_places(every: list[str], pool: ThreadPoolExecutor) -> tuple[int, list[str]]:
+    """(how many directories were compared, each one where the guard believes the shell to be somewhere else than it is)."""
+    from intentshield.dangerous.kept import Kept
+    from intentshield.dangerous.normalise import _blank_comments, _normalise
+    from intentshield.dangerous.parsing import _stages
+
+    def shown(line: str) -> dict[str, str]:
+        text = 'exec 3>&1; here() { echo "@$1=$PWD" >&3; }; cd /\n' + line + "\nwait"
+        rows = subprocess.run(["bash", "-c", text], capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
+                              timeout=60, env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/usr"}).stdout.splitlines()
+        return dict(row[1:].split("=", 1) for row in rows if row.startswith("@"))
+
+    compared, wrong = 0, list[str]()
+    for line, places in zip(every, pool.map(shown, every)):
+        kept = Kept("/")
+        for stage in _stages(_blank_comments(_normalise(line))) or []:
+            kept.enter(stage)
+            where = kept.where["cwd"]
+            if stage.argv[:1] == ["here"] and where and stage.argv[1] in places:
+                compared += 1
+                if places[stage.argv[1]] != where:
+                    wrong.append(f"here {stage.argv[1]} is {places[stage.argv[1]]} in bash, {where} for the guard: {line!r}")
+            kept.after(stage, frozenset(), None)
+    return compared, wrong
+
+
 def missed_by_the_guard(every: dict[str, str]) -> list[str]:
     from intentshield.dangerous import assess_shell
 
@@ -400,14 +463,15 @@ def main() -> int:
         executed = dict(zip(every, pool.map(ran, every.values())))
         compared, wrong = wrong_values(value_lines(1, 300_000), pool)
         forgotten, wrong_too = wrongly_forgotten(value_lines(2, 20_000), pool)
+        places, misplaced = wrong_places(place_lines(3, 6_000), pool)
     missed = [name for name in missed_by_the_guard(every) if executed[name]]
     known = [name for name in missed if any(re.search(part, name) for part, _ in KNOWN)]
     new = [name for name in missed if name not in known]
     print(f"{len(every)} lines, bash ran the marker in {sum(executed.values())}; "
           f"the guard missed {len(missed)}, of them {len(known)} known")
     print(f"{compared} values of variables compared, {len(wrong)} wrong; "
-          f"{forgotten} variables that the shell forgets, {len(wrong_too)} wrong")
-    wrong += wrong_too
+          f"{forgotten} variables that the shell forgets, {len(wrong_too)} wrong; {places} directories, {len(misplaced)} wrong")
+    wrong += wrong_too + misplaced
     for one in wrong[:args.show]:
         print(f"WRONG   {one}")
     for name in new[:args.show]:
@@ -415,7 +479,7 @@ def main() -> int:
     unused = [part for part, _ in KNOWN if not any(re.search(part, name) for name in missed)]
     for part in unused:
         print(f"no line is missed for {part!r} any more: take it out of KNOWN")
-    return 1 if new or unused or wrong or not compared or not forgotten else 0
+    return 1 if new or unused or wrong or not (compared and forgotten and places) else 0
 
 
 if __name__ == "__main__":

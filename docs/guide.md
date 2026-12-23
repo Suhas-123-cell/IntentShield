@@ -1,5 +1,7 @@
 # Running IntentShield: hooks, proxy and scan
 
+> Describes main; the PyPI release 0.5.0 differs: see [CHANGELOG.md#unreleased](../CHANGELOG.md#unreleased).
+
 This guide covers what the [README](../README.md) leaves out: guarding an agent harness with hooks and the
 transparent proxy, what to do when the guard blocks something legitimate, scanning the servers you already use, wrapping a
 third-party hook, and threat memory. Messages and fixes are in [troubleshooting.md](troubleshooting.md). The gateway, dashboard, REST API and production settings are in
@@ -53,8 +55,8 @@ Claude Code, Codex CLI, GitHub Copilot CLI, Cursor, Gemini CLI and OpenCode get 
   - scans every MCP result, including MCP resource reads (`ReadMcpResourceTool`); an injected result taints the session and the
     model is told it is data, not a request (`--outputs block` replaces the result instead);
   - asks before an MCP call that carries a recipient, URL, account or path that came only from a tool output
-    (unless `--review never`; `--allow-sourced-reads` or `INTENTSHIELD_HOOK_SOURCED_READS=allow` stops asking for reads only). Until a
-    result is flagged, a read-only tool is not asked about for a project file that its own server listed, or for an id that server gave;
+    (unless `--review never`; `--allow-sourced-reads` or `INTENTSHIELD_HOOK_SOURCED_READS=allow` stops asking for reads only), except
+    for [what an agent hands on](layers.md#what-an-agent-may-hand-on) before any result is flagged;
   - asks before state-changing MCP calls once the session is tainted (`--review always|tainted|never`, or
     `INTENTSHIELD_HOOK_REVIEW`; `--outputs` reads `INTENTSHIELD_HOOK_OUTPUTS`);
   - refuses to start on an unknown `--review` or `--outputs` value, from the command line or the environment, instead of

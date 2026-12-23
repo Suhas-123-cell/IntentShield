@@ -1,5 +1,7 @@
 # How a command is read
 
+> Describes main; the PyPI release 0.5.0 differs: see [CHANGELOG.md#unreleased](../CHANGELOG.md#unreleased).
+
 The rules for shell commands ([rules.md](rules.md)) judge what the shell would do. This page says how a command line is read before
 they see it: which spellings count as the same command, and which are not followed. You need it when a verdict surprises you, or to
 change the reader. A size limit that is passed is an ask ([limits](rules.md#limits-on-what-is-read)), and what is not read at all is
@@ -34,7 +36,7 @@ On this page: [variables and groups](#commands-variables-and-groups) · [here-do
   - those of `set -- ...` and of a shell's code (`bash -c 'rm -rf "$1"' _ ~`, also after `find -exec`);
   - the words of an array: `a=(--force); git push "${a[@]}"`, `a+=(...)`, `a[1]=x`, `${a[1]}`, `${a[@]:1}`;
   - `${x%/}`, `${x,,}` and `${x^^}`, and `${x:-other}` when the line has given `x` a value: each counts as `$x`. One difference:
-    `rm -rf "$d"` is an ask when the line does not show the value of `d` (`d=$(mktemp -d)`), and `rm -rf "${d%/}"` is allowed.
+    `rm -rf "$d"` is an ask when the line does not show the value of `d` (`d=$(pwd)`), and `rm -rf "${d%/}"` is allowed.
 
   The stricter of the two verdicts counts. IntentShield asks when the line written out this way has more than 300,000 characters,
   or eight times the commands, words or substitutions that it reads of a line. It also asks about more than 25 brackets inside each
@@ -84,6 +86,30 @@ On this page: [variables and groups](#commands-variables-and-groups) · [here-do
   a substitution can hold, so when the string would end somewhere else read plainly (at the next `"`), the command is read
   both ways and the stricter verdict counts.
 
+## The directory and the variables that the shell keeps
+
+A relative path is judged from the directory that the `cd`, `pushd` and `popd` before it lead to. Some of them change nothing for
+the commands after them:
+
+- one in a `( )`, in a part of a pipe or in a list that goes to the background: `(cd /tmp/w); rm -rf .git` deletes the history of
+  the project, and asks;
+- one in a comment, and one under a program that moves only itself (`sudo cd /tmp/w`);
+- one in the body of a function, until the function is called: then it counts where the call stands.
+
+The same holds for a variable: `D=~; (D=build); rm -rf "$D"` is a deny, and so is `D=~; f() { local D=build; }; f; rm -rf "$D"`. The line is judged both ways, with these and without, and the
+stricter verdict counts. A `cd` counts as done when it may fail or may not run (`[ -d w ] && cd w`).
+
+### A temporary directory
+
+`tmp=$(mktemp -d); ...; rm -rf "$tmp"` is not asked about, and neither is `trap 'rm -rf "$tmp"' EXIT` after the assignment: the
+variable holds a directory that was made a moment ago, or nothing when `mktemp` failed. All of this must hold:
+
+- the assignment is `mktemp -d`, alone or with one plain template (`-t build`, `/tmp/build.XXXXXX`), and it runs in any case: not
+  after `||`, in an `if`, a function or a `( )`. After `&&` it counts for the commands that the same `&&` joins;
+- nothing else in the line can give the variable a value: no second assignment, `read`, `for`, `eval` or sourced file, no change of
+  `PATH` or `IFS`, and nothing whose name is known only when the line runs (`read "$n"`, `declare "$n=..."`, a command `$r`);
+- `rm` is given the variable alone and in quotes. `rm -rf "$tmp"/*`, `rm -rf "$tmp/.."` and `rm -rf $tmp` are asked about.
+
 ## Spellings of the same command
 
 - Spellings the shell reads as nothing are read as nothing:
@@ -97,7 +123,7 @@ On this page: [variables and groups](#commands-variables-and-groups) · [here-do
   - A backslash that ends the command is dropped as the shell drops it (`rm -rf /\` is `rm -rf /`).
   - A comment ends at its newline, also when it ends in a backslash, and `$IFS` before `#` does not start one. A `;`, `&` or `|`
     inside a comment still starts a command (`echo hi # note; rm -rf /` is a deny), with the comment's quotes taken as text,
-    which is stricter than the shell.
+    which is stricter than the shell. A `cd` or an assignment in one relaxes nothing after it.
 - A `$(...)` inside a word does not end the command (`rm -rf $(pwd) /`), and neither does `$((...))` nor a process substitution
   (`rm -rf $((1)) ~`, `cat <(echo hi) ~/.ssh/id_rsa`). A number before a redirect is an argument unless it is written against the
   operator (`timeout 5 >/dev/null rm -rf ~` is `rm -rf ~`; `2>` is a descriptor), and `<>` is both a read and a write.

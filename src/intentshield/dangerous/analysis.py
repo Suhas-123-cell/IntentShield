@@ -7,7 +7,7 @@ import re
 import shlex
 from bisect import bisect_right
 from contextvars import ContextVar
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from intentshield import shell, winpaths
@@ -45,6 +45,7 @@ from .core import (
     _tag,
 )
 from .inline import fetched_code_hit
+from .kept import Kept, moves_in_comment
 from .machine import machine_hit, source_in_file
 from .normalise import FIND_GROUPS, _arithmetic_bodies, _blank_comments, _flatten_continuations, _normalise, may_group
 from .parsing import (
@@ -111,6 +112,7 @@ from .rules import (
 )
 from .runners import _ADDED_WRAPPERS, _WRAPPERS, AS_IN_0_4_4, _stdin_of, _unwrap
 from .selfguard import _erase_hit, _guard_hit, _guard_text, guard_dir, guard_surface, own_record
+from .temporary import Temporary
 from .variables import (
     _EXPANDED,
     _MANY,
@@ -1097,31 +1099,45 @@ def _deletes(stage: _Stage) -> bool:
 _READS = re.compile(r"\$\{?([A-Za-z_]\w*)")
 
 
-def _walk_stages(stages: list[_Stage], intent: str, depth: int, state: dict[str, Any], sudo: bool,
-                 runners: dict[str, int] | None = None, cut: frozenset[str] = frozenset(),
-                 forgotten: frozenset[str] = frozenset()) -> list[Hit]:
-    """The hits of each stage, in order, with the variables and the working directory the stages before it set. ``runners``:
-    see ``_argument_runners``; ``cut``: see ``_expand_vars``; ``forgotten``: see ``forgotten_names``."""
-    spelled: dict[str, str] = state.get("spelled", {})
-    # said of this text, not of code in it
-    state = {key: value for key, value in state.items() if key not in ("filled", "spelled")}
+@dataclass
+class _Line:
+    """What the reading of one command takes from the line it stands in. ``runners``: see ``_argument_runners``; ``cut``: see
+    ``_expand_vars``; ``forgotten``: see ``forgotten_names``; ``spelled``: see ``spelled_values``; ``state``: see ``_analyse``."""
+    intent: str
+    depth: int
+    sudo: bool
+    state: dict[str, Any]
+    runners: dict[str, int]
+    cut: frozenset[str]
+    forgotten: frozenset[str]
+    spelled: dict[str, str]
+    temporary: Temporary
+    room: list[int] = field(default_factory=lambda: [_MAX_FILLED_LINE, _MAX_CUT])
+    # apart: what a second reading uses must not be missing in the first one of a later command
+    room_of_copies: list[int] = field(default_factory=lambda: [_MAX_FILLED_LINE, _MAX_CUT])
+
+
+def _walk_stages(stages: list[_Stage], line: _Line) -> list[Hit]:
+    """The hits of each stage, in order, with the variables and the working directory the stages before it set."""
     hits: list[Hit] = []
     sources: list[_Stage] = []   # the stages whose output a run of ``cat`` and ``tee`` before this one passes on
     state_pipe_secret = False
     env: dict[str, list[str]] = {}
     copies: dict[str, list[str]] = {}   # see ``_track_copies``
-    room = [_MAX_FILLED_LINE, _MAX_CUT]
-    room_of_copies = list(room)   # apart: what a second reading uses must not be missing in the first one of a later command
     # The directory after the cd and pushd of this command line, from where the command runs: a relative path means the same
     # target as the absolute one (``cat etc/shadow`` from ``/``, ``rm -rf ../..`` from a project).
-    where: dict[str, Any] = {"cwd": state["cwd"] if "cwd" in state else _start_dir(), "stack": []}
+    where: dict[str, Any] = {"cwd": line.state["cwd"] if "cwd" in line.state else _start_dir(), "stack": []}
+    kept, again = Kept(where["cwd"]) if Kept.needed(stages) else None, replace(line, room=list(line.room),
+                                                                              room_of_copies=list(line.room))
     for k, st in enumerate(stages):
-        st.sudo = st.sudo or sudo
-        local = dict(state)
+        st.sudo = st.sudo or line.sudo
+        local = dict(line.state)
         local["prev_secret"] = state_pipe_secret
         local["cwd"] = where["cwd"]   # a shell this stage starts reads its relative paths from here
-        for feeder in st.fed if depth < _MAX_DEPTH else []:   # bash <(echo 'rm -rf ~'): the text is the program
-            hits.extend(_piped_text(feeder, st, intent, depth, sudo))
+        if line.temporary.made and st.argv[:1] == ["trap"]:   # its text runs in this shell: trap 'rm -rf "$tmp"' EXIT
+            local["made"] = line.temporary.names(st)
+        for feeder in st.fed if line.depth < _MAX_DEPTH else []:   # bash <(echo 'rm -rf ~'): the text is the program
+            hits.extend(_piped_text(feeder, st, line.intent, line.depth, line.sudo))
         # what is piped in comes from the stage before, and from the substitutions that stage reads (cat <(echo ...) | sh)
         # ``$x curl URL | sh``: the stage before is read without a first word that may be nothing, too
         makers = [stages[k - 1], *_other_readings(stages[k - 1]), *stages[k - 1].fed] if st.piped and k else []
@@ -1130,36 +1146,53 @@ def _walk_stages(stages: list[_Stage], intent: str, depth: int, state: dict[str,
             makers += [s for s in sources if not any(s is m for m in makers)]
         else:
             sources = makers
-        for n, reading in enumerate([st, *_other_readings(st), *_wrapped_calls(st, runners or {})]):
-            for maker in makers:
-                if depth < _MAX_DEPTH:  # echo 'rm -rf /' | sh: the text is the program
-                    hits.extend(_piped_text(maker, reading, intent, depth, sudo))
-                elif _piped_text(maker, reading, intent, 0, sudo):
-                    hits.append(_limit_hit(_TOO_DEEP))
-                # read at any depth: the words are arguments of this stage, and nothing nests deeper
-                hits.extend(_piped_xargs(maker, reading, intent, depth, {**state, "cwd": where["cwd"]}))
-                hits.extend(h for h in _piped_sql(maker, _with_hook_variables(reading, env)) if h not in hits)
-                hits.extend(_piped_find(maker, reading, intent, depth, {**state, "cwd": where["cwd"]}))
-            loop_notes: list[str] = []
-            sure = {name: [value] for name, value in spelled.items() if copies.get(name) == [value]} if _deletes(reading) else {}
-            variants = _expand_vars(reading, {**env, **sure} if sure else env, loop_notes, room, cut)
-            for note in dict.fromkeys(loop_notes):
-                hits.append(_limit_hit(f"the command uses {note}, too many to follow; check what it does."))
-            for variant in variants:
-                found = _stage_hits(_with_hook_variables(variant, env), intent, depth, local if not n else dict(local))
-                hits.extend(h for h in found if not (n or cut) or h not in hits)
-            if forgotten and _deletes(reading) and any(forgotten.intersection(_READS.findall(a)) for a in reading.argv):
-                hits.extend(h for h in _stage_hits(reading, intent, depth, dict(local)) if h not in hits)   # they are empty there
-            if copies:
-                hits.extend(h for h in _copied_hits(reading, env, copies, intent, depth, local, room_of_copies, cut)
-                            if h not in hits)
-        _track_copies(st, env, copies, cut)
+        read = line.temporary.written_out(st)
+        _read_stage(read, makers, env, copies, local, line, hits)
+        if kept:
+            kept.enter(st)
+            if kept.differs(st, env, where["cwd"]):
+                with links.apart():
+                    _read_stage(read, makers, kept.env, kept.copies, {**local, "cwd": kept.where["cwd"]}, again, hits)
+            kept.after(st, line.cut, _read_feed(stages, k))
+        line.temporary.after(st)
+        _track_copies(st, env, copies, line.cut)
         _track(st, env, where, _read_feed(stages, k))
         if not st.piped:
             state_pipe_secret = False
-        if local.get("secret") and not state.get("secret"):
+        if local.get("secret") and not line.state.get("secret"):
             state_pipe_secret = True
     return hits
+
+
+def _read_stage(st: _Stage, makers: list[_Stage], env: dict[str, list[str]], copies: dict[str, list[str]], local: dict[str, Any],
+                line: _Line, hits: list[Hit]) -> None:
+    """Adds to ``hits`` what the rules say of one command, with ``makers`` piped into it and the variables and the directory
+    (in ``local``) that it has."""
+    intent, depth, sudo, cut = line.intent, line.depth, line.sudo, line.cut
+    here = {**line.state, "cwd": local["cwd"]}
+    for n, reading in enumerate([st, *_other_readings(st), *_wrapped_calls(st, line.runners)]):
+        for maker in makers:
+            if depth < _MAX_DEPTH:  # echo 'rm -rf /' | sh: the text is the program
+                hits.extend(_piped_text(maker, reading, intent, depth, sudo))
+            elif _piped_text(maker, reading, intent, 0, sudo):
+                hits.append(_limit_hit(_TOO_DEEP))
+            # read at any depth: the words are arguments of this stage, and nothing nests deeper
+            hits.extend(_piped_xargs(maker, reading, intent, depth, here))
+            hits.extend(h for h in _piped_sql(maker, _with_hook_variables(reading, env)) if h not in hits)
+            hits.extend(_piped_find(maker, reading, intent, depth, here))
+        loop_notes: list[str] = []
+        sure = {name: [value] for name, value in line.spelled.items() if copies.get(name) == [value]} if _deletes(reading) else {}
+        variants = _expand_vars(reading, {**env, **sure} if sure else env, loop_notes, line.room, cut)
+        for note in dict.fromkeys(loop_notes):
+            hits.append(_limit_hit(f"the command uses {note}, too many to follow; check what it does."))
+        for variant in variants:
+            found = _stage_hits(_with_hook_variables(variant, env), intent, depth, local if not n else dict(local))
+            hits.extend(h for h in found if not (n or cut) or h not in hits)
+        if line.forgotten and _deletes(reading) and any(line.forgotten.intersection(_READS.findall(a)) for a in reading.argv):
+            hits.extend(h for h in _stage_hits(reading, intent, depth, dict(local)) if h not in hits)   # they are empty there
+        if copies:
+            hits.extend(h for h in _copied_hits(reading, env, copies, intent, depth, local, line.room_of_copies, cut)
+                        if h not in hits)
 
 
 # Interpreters that run the program they read from their input, with the option that takes the same program as a word.
@@ -1375,9 +1408,17 @@ def _analyse_text(command: str, intent: str, depth: int, state: dict[str, Any], 
     hits.extend(_fed_program_hits(text, command[:longest], intent, depth, state, sudo))
     read: list[tuple[int, str, str]] = []
     read_token = PAYLOADS_READ.set(read)  # the words of this text whose text a shell was given (see payloads.payload)
+    line = _Line(intent, depth, sudo, {key: value for key, value in state.items() if key not in ("filled", "spelled", "made")},
+                 _argument_runners(command[:longest]), _outside_quotes(data) if "$" in data else frozenset(),
+                 forgotten_names(text), state.get("spelled", {}),   # what is left out of the state is said of this text only
+                 Temporary(text, state.get("made", ())))
     try:
-        hits.extend(_walk_stages(stages, intent, depth, state, sudo, _argument_runners(command[:longest]),
-                                 _outside_quotes(data) if "$" in data else frozenset(), forgotten_names(text)))
+        hits.extend(_walk_stages(stages, line))
+        if moves_in_comment(text):   # a ``cd`` in a comment counted above: once more without the comments
+            with links.apart():
+                hits.extend(h for h in _walk_stages(_stages(_blank_comments(text), []) or [], replace(
+                    line, temporary=Temporary(text, state.get("made", ())), room=[_MAX_FILLED_LINE, _MAX_CUT],
+                    room_of_copies=[_MAX_FILLED_LINE, _MAX_CUT])) if h not in hits)
     finally:
         PAYLOADS_READ.reset(read_token)
     piped_on = _piped_on(text, data)

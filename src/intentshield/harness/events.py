@@ -365,8 +365,14 @@ def _claude_builtin(harness: str, name: str, session: str, event: dict[str, Any]
             typed, printed = copilot.typed(event), event.get("tool_response")
             local, secret = _copilot_shell(guard, session, arguments, typed, printed, local, secret)
         return _claude_result(harness, name, session, f"builtin:{tool}", event, guard, _builtin_source(kind, target), local,
-                              secret=secret)
+                              secret=secret, asked=_asked(tool, target) if name == "PostToolUse" else ("failed", ""))
     return None
+
+
+def _asked(tool: str, target: str) -> tuple[str, str]:
+    """What the result of a built-in tool answers (``HarnessGuard.result``): a search shows only parts of a file."""
+    kind, field_name = _BUILTIN[tool]
+    return ("part", "") if kind == "read" and field_name != "file_path" else (kind, target)
 
 
 def _copilot_typed(session: str, tool: str, event: dict[str, Any], guard: HarnessGuard, typed: str) -> dict[str, Any] | None:
@@ -459,7 +465,7 @@ def _claude_reply(harness: str, session: str, tool: str, event: dict[str, Any], 
 
 def _claude_result(harness: str, name: str, session: str, tool: str, event: dict[str, Any],
                    guard: HarnessGuard, source: str | None = None, local: bool = False,
-                   secret: bool = False) -> dict[str, Any] | None:
+                   secret: bool = False, asked: tuple[str, str] = ("", "")) -> dict[str, Any] | None:
     # A tool that returned isError:true arrives as PostToolUseFailure with its text in ``error``, and an
     # attacker controls that text as much as any result: every field that can carry it is scanned.
     fields: tuple[str, ...] = ("tool_response", "tool_output")
@@ -472,7 +478,7 @@ def _claude_result(harness: str, name: str, session: str, tool: str, event: dict
     if source is not None:
         parts = [_builtin_result(part) for part in parts]
     v = guard.result(session, tool, parts[0] if len(parts) == 1 else parts, source, local, secret,
-                     copilot.other_names(event)[0])
+                     copilot.other_names(event)[0], asked if source is not None or name == "PostToolUse" else ("failed", ""))
     if not v.findings and not v.context:
         return None
     out: dict[str, Any] = {"hookSpecificOutput": {"hookEventName": name, "additionalContext": v.context}}
@@ -527,7 +533,8 @@ def _cursor(name: str, session: str, event: dict[str, Any], guard: HarnessGuard)
             _unscanned(guard, session, "the shell command")
         else:
             guard.result(session, "builtin:shell", event["output"], source=f"shell:{command[:200]}",
-                         local=_builtin_local("shell", command), secret=_shows_secrets("shell", command))
+                         local=_builtin_local("shell", command), secret=_shows_secrets("shell", command),
+                         asked=("shell", command))
         return {}
     if guard.builtin_tools and name == "beforeReadFile":
         # Cursor hands over the file before the agent reads it: the content is scanned as a result here, and a
@@ -545,7 +552,7 @@ def _cursor(name: str, session: str, event: dict[str, Any], guard: HarnessGuard)
             note, v = v.reason, Verdict()
         if v.decision == "allow" and event.get("content") is not None:
             v = guard.result(session, "builtin:read", event["content"], source=f"read:{path[:200]}", local=True,
-                             secret=names_secret_file(path))
+                             secret=names_secret_file(path), asked=("read", path))
         if v.decision == "allow":
             return {"permission": "allow", "user_message": note} if note else {"permission": "allow"}
         return {"permission": "deny", "user_message": v.reason}
@@ -635,14 +642,18 @@ def _gemini_refusal(session: str, reason: str, guard: HarnessGuard) -> dict[str,
 
 
 def _gemini_result(session: str, tool: str, event: dict[str, Any], guard: HarnessGuard,
-                   source: str | None = None, local: bool = False, secret: bool = False) -> dict[str, Any] | None:
+                   source: str | None = None, local: bool = False, secret: bool = False,
+                   asked: tuple[str, str] = ("", "")) -> dict[str, Any] | None:
     response = event.get("tool_response")
     if response is None:
         return {"hookSpecificOutput": {"additionalContext": _unscanned(guard, session, tool)}}
     # The model reads llmContent, or the error a failed tool reports instead.
     parts = [response[f] for f in ("llmContent", "error") if response.get(f) is not None] \
         if isinstance(response, dict) else []
-    v = guard.result(session, tool, (parts[0] if len(parts) == 1 else parts) if parts else response, source, local, secret)
+    if isinstance(response, dict) and response.get("error"):
+        asked = ("failed", "")
+    v = guard.result(session, tool, (parts[0] if len(parts) == 1 else parts) if parts else response, source, local, secret,
+                     asked=asked)
     if not v.findings and not v.context:
         return None
     if v.decision == "deny":
@@ -660,5 +671,5 @@ def _gemini_builtin(name: str, session: str, tool: str, event: dict[str, Any],
         kind, field_name = _BUILTIN[tool]
         target = _builtin_target(kind, field_name, arguments)
         return _gemini_result(session, f"builtin:{tool}", event, guard, _builtin_source(kind, target),
-                              _builtin_local(kind, target), secret=_shows_secrets(kind, target))
+                              _builtin_local(kind, target), secret=_shows_secrets(kind, target), asked=_asked(tool, target))
     return None

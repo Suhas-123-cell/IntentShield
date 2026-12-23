@@ -1,5 +1,7 @@
 # Built-in tool rules: what the hook denies and asks
 
+> Describes main; the PyPI release 0.5.0 differs: see [CHANGELOG.md#unreleased](../CHANGELOG.md#unreleased).
+
 By default the hooks check MCP calls only. `intentshield install <harness> --builtin-tools` also sends the harness's own shell,
 file and web tools to the hook (the per-harness table is in [layers.md](layers.md#what-each-harness-lets-the-guard-do)). Run the
 command again to change it, and install without the flag to go back.
@@ -126,7 +128,7 @@ row reads it (see [what the parser reads](#what-the-parser-reads)).
 | `rm -rf ./.*` | ask | The same as `rm -rf .*`: everything in or above the working directory. |
 | `sudo rm -rf` of a direct subdirectory of a system directory (`/opt/app`, `/etc/app.d`) | ask | A clean-up that is common; a deny cannot be approved. |
 | `rm -rf` of a variable that may be empty after a root or home, or before a slash: `/$DIR`, `~/$DIR`, `$HOME/$DIR`, `/*$DIR`, `$DIR/`, `$DIR/*` | ask | If the variable is empty the command deletes a root or home. |
-| `rm -rf "$DIR"`, `rm -rf $dir`: the variable alone | ask | An empty variable deletes nothing here, but the path is only known when the command runs; the reason says so. A path that the line spells (`OUT=build; DEST=$OUT/web`) is judged as written out. |
+| `rm -rf "$DIR"`, `rm -rf $dir`: the variable alone | ask | An empty variable deletes nothing here, but the path is only known when the command runs; the reason says so. A path that the line spells (`OUT=build; DEST=$OUT/web`) is judged as written out; one made with `mktemp -d` [passes](rules-parser.md#a-temporary-directory). |
 | A write to a block device, `mkfs`, `wipefs`, by a redirect, `dd`, `cp`, `tee`, an editor, or the Write, Edit, MultiEdit and NotebookEdit tools (also `/dev//sda`, `/dev/./sda`) | deny | The disk is destroyed. `rm` and `mv` of the device node are not a write of the disk and are allowed. |
 | `dd if=/dev/sda of=FILE`, `cat /dev/disk0` | ask | It reads the whole disk, with every secret on it. |
 | A fork bomb | deny | The machine stops. |

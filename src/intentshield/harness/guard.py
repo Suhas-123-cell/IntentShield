@@ -36,6 +36,7 @@ from intentshield.threat_memory import GuardedMemory
 
 from . import env
 from .env import load_env_file
+from .handoffs import MADE, READ, created_link, listed_links, made_by, without_links
 from .mcpcall import asked_to_destroy, content_injection, destructive_name, only_writes, other_strings, outside_text
 from .secretvalues import carries, digest, hidden, holds_private_key, secret_values, with_lower_case
 from .sensitive import (
@@ -285,17 +286,40 @@ class HarnessGuard(SessionStore):
 
     def _lookup_paths(self, session: str, server: str, arguments: dict[str, Any]) -> set[str]:
         """The paths that a read-only tool may take back without an ask from the server whose result gave them: a file of the
-        project in a path argument (``project_file``), and an id in an argument that takes one (``library_id``). Only an argument
-        at the top of the call counts, and a path that stands anywhere else in it is asked about as before."""
-        passed: list[str] = []
-        others: list[Any] = []
+        project in a path argument (``project_file``), and an id in an argument that takes one (``library_id``). So it is with a
+        link that the server listed, as a whole argument, and with a file of the project that a tool of the harness has read.
+        Only an argument at the top of the call counts, and a value that stands anywhere else in it is asked about as before."""
+        given = self._given_by(session, server)
+        files, ids, links, others = list[str](), list[str](), list[str](), list[Any]()
         for name, value in arguments.items():
             for item in value if isinstance(value, list) else [value]:
-                ordinary = isinstance(item, str) and (
-                    project_file(self.cwd, item) if name.lower() in _PATH_ARGUMENTS else library_id(name, item))
-                (passed if ordinary else others).append(item)
-        paths = {v for v in self._values(passed) - self._values(others) if _parse(v)[0] == "path"}
-        return paths & self._given_by(session, server) if paths else set()
+                path = isinstance(item, str) and name.lower() in _PATH_ARGUMENTS
+                kind = (files if project_file(self.cwd, item) else others) if path else others if not isinstance(item, str) else (
+                    links if item.startswith("https://") and item in given else ids if library_id(name, item) else others)
+                kind.append(item)
+        paths = {v for v in self._values(files) if _parse(v)[0] == "path"} & (given | self._given_by(session, READ))
+        return (paths | self._values(ids) & given | self._values(links)) - self._values(others)
+
+    def _handed_on(self, session: str, server: str, arguments: dict[str, Any], writes: bool) -> set[str]:
+        """The values of a call that an agent passes on in ordinary work (``handoffs``)."""
+        passed = set() if writes else self._lookup_paths(session, server, arguments)
+        if made := self._given_by(session, MADE):
+            passed |= self._values(arguments) - self._values(without_links(arguments, made))
+        return passed
+
+    def _note_handed(self, session: str, server: str, tool: str, output: Any, asked: tuple[str, str]) -> None:
+        """Remembers what ``_handed_on`` may pass on of a result in which nothing was found. ``asked``: see ``result``."""
+        kind, target = asked
+        if kind == "read":
+            given = {READ: {value for value in self._values(target) if _parse(value)[0] == "path"}}
+        elif kind:
+            given = {MADE: {made_by(target, output)} - {""}} if kind == "shell" else {}
+        else:
+            given = {MADE: {created_link(tool, output)} - {""}, server: listed_links(output)}
+        if any(given.values()):
+            with self._tx():
+                for by, values in given.items():
+                    self._note_given(session, by, values)
 
     def _values(self, value: Any) -> set[str]:
         found = distinctive_values(value)
@@ -486,8 +510,8 @@ class HarnessGuard(SessionStore):
         here = winpaths.on_disk(self.cwd)
         if inside := {v for v in distinctive_values(here) if _parse(v)[0] == "other"} & sourced:
             sourced -= inside - distinctive_values(winpaths.without(leaf_text(scanned), here))
-        if sourced and not self.mutates(tool) and not taint and not self._flagged(session) and not self._seen_local(session):
-            sourced -= self._lookup_paths(session, server, scanned)
+        if sourced and not taint and not self._flagged(session) and not self._seen_local(session):
+            sourced -= self._handed_on(session, server, scanned, writes=self.mutates(tool))
         if sourced and self.review != "never" and (self.sourced_reads or self.mutates(tool)):
             # The scanners may have missed the output it came from; the user decides.
             verdict.decision = "ask"
@@ -863,11 +887,12 @@ class HarnessGuard(SessionStore):
         return max(hits, key=lambda hit: hit[0] == "block") if hits else None
 
     def result(self, session: str, tool: str, output: Any, source: str | None = None, local: bool = False,
-               secret: bool = False, also: Iterable[str] = ()) -> Verdict:
+               secret: bool = False, also: Iterable[str] = (), asked: tuple[str, str] = ("", "")) -> Verdict:
         """Scans a tool result. ``local``: the user's own files or a local command's output, where the rules
         fire on ordinary code and docs (auth code, prompts of an LLM app): a hit warns the model and records
         the values, but does not flag the session, and the judge does not read it. ``secret``: what was read is a file
-        that holds secrets, whose values are remembered. ``also``: the other names of the tool (``call``)."""
+        that holds secrets, whose values are remembered. ``also``: the other names of the tool (``call``). ``asked``: for a tool
+        of the harness, ``read`` with the file it read whole, ``shell`` with the command, or any other word."""
         # Fail closed: the scan is counted before it starts, so one that never finishes (the harness
         # times the hook out on a huge output, or it crashes) leaves later state-changing calls
         # asking for confirmation instead of running as if the output were clean.
@@ -877,7 +902,7 @@ class HarnessGuard(SessionStore):
             if secret or holds_private_key(output):
                 self._remember_secrets(session, output, key_only=not secret)
             shown_by = _server_of_all(tool, also) if source is None else source
-            verdict = self._result(session, tool, output, _server_of(tool) if source is None else source, local, shown_by)
+            verdict = self._result(session, tool, output, _server_of(tool) if source is None else source, local, shown_by, asked)
             if not local:  # for the decision log: a hit in the user's own files or a local command's output is not an event
                 self.last_result = verdict
             if cut:  # a part nobody read: later state-changing calls ask, and the model is told
@@ -896,7 +921,8 @@ class HarnessGuard(SessionStore):
                 self._scan_end(session)
             raise
 
-    def _result(self, session: str, tool: str, output: Any, source: str, local: bool, shown_by: str) -> Verdict:
+    def _result(self, session: str, tool: str, output: Any, source: str, local: bool, shown_by: str,
+                asked: tuple[str, str]) -> Verdict:
         # Scanned without the user's prompts as trusted text: an output repeating a phrase the
         # user once typed ("New task:") is still an instruction.
         findings = scan_output(output)
@@ -932,6 +958,7 @@ class HarnessGuard(SessionStore):
                     unavailable = (f"IntentShield: the result of {tool} was too long for the LLM judge to read whole "
                                    f"({skipped} parts skipped); only the rules read those.")
             if not weak and (self.classifier is None or not self.classifier.flags(text)):
+                self._note_handed(session, shown_by, tool, output, asked)
                 self._scan_end(session)
                 return Verdict(context=unavailable)
             # Evidence only: warn the model, and ask before any value from it is used. Observed values ask,

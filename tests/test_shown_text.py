@@ -48,6 +48,18 @@ def test_the_variables_the_guard_calls_forgotten_are_empty_in_bash(monkeypatch):
         assert differential.wrongly_forgotten(every[:300], pool)[1]
 
 
+@posix_only
+@pytest.mark.skipif(not shutil.which("bash"), reason="bash gives the directories to compare with")
+def test_the_guard_knows_the_directory_that_bash_is_in(monkeypatch):
+    every = differential.place_lines(7, 250)
+    with ThreadPoolExecutor(4) as pool:
+        compared, wrong = differential.wrong_places(every, pool)
+        assert compared > 500 and not wrong, wrong[:3]
+        # a guard that forgets nothing is found out
+        monkeypatch.setattr("intentshield.dangerous.kept.Kept.enter", lambda self, stage: None)
+        assert differential.wrong_places(every, pool)[1]
+
+
 def test_the_guard_allows_only_the_known_lines_and_those_bash_does_not_run():
     """The weekly job runs the lines in bash. Here the guard alone reads them: what it allows is what is listed, or a line whose
     marker bash does not run (a home that is not expanded, a program that is not there, a syntax error)."""

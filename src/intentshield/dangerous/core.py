@@ -171,6 +171,11 @@ class _Stage:
     assigns: list[str] = field(default_factory=list)
     xargs: bool = False      # the program is run by xargs: its last arguments come from its stdin
     fed: list[_Stage] = field(default_factory=list)   # the last command of each ``<(...)`` among its words: it reads their output
+    # Where it stands, as ``parsing`` notes it with ``scopes.Scopes``:
+    inside: list[int] = field(default_factory=list)   # the subshells it runs in, the innermost first
+    body: list[_Stage] = field(default_factory=list, repr=False, compare=False)   # of the function that it calls
+    sure: bool = False       # it runs whatever the commands before it did
+    chain: int = 0           # the same number for commands that ``&&`` joins, 0 after a ``||``
 
 
 def _bin(word: str) -> str:

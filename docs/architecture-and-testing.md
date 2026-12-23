@@ -159,6 +159,7 @@ Notes on the table above:
 | | `harness/verdict.py` | The verdict, the kinds of built-in tools, how each harness answers an ask, and how a tool name is read. |
 | | `harness/sensitive.py` | The names the rules look for: persistence paths, argument names for a command, a path or text, shell-script and JSON recognition. |
 | | `harness/mcpcall.py` | Whether an MCP tool's name says it destroys something no prompt asked for, and where injection wording in a call's arguments stands. |
+| | `harness/handoffs.py` | What an agent hands on without an ask: the link to what it made, a link back to its server, a file it has read. |
 | | `harness/secretvalues.py` | Salted hashes of values read from secret files, and whether a later call carries one. |
 | | `harness/text.py` | Text the hook stores or shows: escaped, scrubbed of credentials, cut to the length a session keeps. |
 | | `harness/env.py` | The API keys `install --judge` stored, read into the environment. |
@@ -199,6 +200,9 @@ Notes on the table above:
 | | `dangerous/payloads.py` | The words whose text another program runs (`bash -c '...'`), noted while the line is read. |
 | | `dangerous/shown.py` | The second, coarse reading of a line that runs a text it makes: which commands run one, and which texts can come to them. |
 | | `dangerous/variables.py` | Variables, brace lists and the working directory of one command line. |
+| | `dangerous/scopes.py` | Where each command of a line stands: in which `( )`, part of a pipe, background list or body of a function. |
+| | `dangerous/kept.py` | The directory and the variables that the shell keeps, by where the commands that set them stand. |
+| | `dangerous/temporary.py` | The directory that a line makes with `mktemp -d` and deletes itself. |
 | | `dangerous/calls.py` | The line written out once more with the arguments of its functions, of `set --` and of a shell's code, and with its arrays, filled in. |
 | | `dangerous/writes.py` | Which paths a command writes: redirects, `tee`, `dd of=`, the destination of copies, in-place edits (`sed -i`, `perl -pi`, `gawk -i inplace`), editors, `tar -C`, `unzip -d` and a `find` that deletes or runs a command. |
 | | `dangerous/runners.py` | Programs that run another program (`sudo`, `env`, `flock`, `ssh`, `find -exec`): the words read through to the command behind them, with a cap of 8 wrappers. |
@@ -580,6 +584,9 @@ For focused investigation, use the relevant file rather than repeating everythin
 | `test_ordinary_session.py` | an ordinary working day through the Claude Code, Codex CLI and Gemini CLI hooks: 40 shell commands, file reads and writes and MCP calls, none of which is held |
 | `test_harmless_commands.py` | commands that did no harm and were stopped (`az identity list`, `docker config ls`, `bash -n -c`, a path spelled through two variables), each beside those next to it that still are; the values are compared with bash |
 | `test_ordinary_calls_not_asked.py` | calls that are no longer asked about (a listed project file, an id its own server gave, a UUID, a local database, a bucket listing), each beside the calls next to it that still are |
+| `test_handoffs.py` | a link to a pull request the session opened, a link back to the server that listed it and a file that was read already are not asked about; everything next to them, and all of them after a suspicious result, still is |
+| `test_kept_directory.py` | a `cd` or a variable that the shell forgets (comment, `( )`, pipe, background, function, `sudo cd`) relaxes nothing after it; the directories are compared with those of bash |
+| `test_own_temporary_directory.py` | `rm -rf "$tmp"` after `tmp=$(mktemp -d)`, and the variables next to it that are still asked about |
 | `test_passed_on_text.py` | what reaches a shell or leaves by a way round: `cat` and `tee`, `xargs sudo`, a function that runs its arguments, a numbered `grep`, padding before a secret, a long list of paths, with near-misses |
 | `test_shown_text.py` | a line that runs a text it makes is judged by the texts it shows; messages and ordinary scripts are not; the lines of `scripts/shell_differential.py` |
 | `test_dangerous_inline_code.py` | interpreter code that runs what it downloads, `find` over the whole working directory, and escaped parentheses, with near-misses |

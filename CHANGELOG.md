@@ -6,6 +6,18 @@ Terms such as taint, provenance, verdict translation and the fail-closed launche
 
 ## Unreleased
 
+Security: a `cd` or a variable that the shell forgets no longer relaxes the commands after it.
+Changed: four asks of ordinary work are gone.
+
+- **Security:** a `cd` or an assignment in a comment, a `( )`, a pipe, a background list or a function counted for the commands after
+  it. `(cd /tmp/w); rm -rf .git` was allowed and asks, and so was `D=~; (D=build); rm -rf "$D"`, which is refused
+  ([details](docs/rules-parser.md#the-directory-and-the-variables-that-the-shell-keeps)).
+- `rm -rf "$tmp"` is not asked about after `tmp=$(mktemp -d)` ([when](docs/rules-parser.md#a-temporary-directory)).
+- While no result of the session was flagged, an MCP call is not asked about for the link of a pull request or an issue that the
+  session has just made, for a link that goes back to the server that listed it, or for a project file that was read already
+  ([when](docs/layers.md#what-an-agent-may-hand-on)).
+- On Windows, `check` and `log` no longer point to the allow list, which is not read there.
+
 ## 0.5.0 - 2026-12-23
 
 Added: hooks for GitHub Copilot CLI and OpenCode, a Claude Code plugin, your own rules (also for a repository), and the proxy in front

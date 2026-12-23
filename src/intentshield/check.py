@@ -26,6 +26,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
+from . import winpaths
+
 _EXIT = {"allow": 0, "ask": 1, "deny": 2}
 USAGE_ERROR = 64   # EX_USAGE of sysexits.h: 2 is a deny
 _NOT_COVERED = ("Not covered: what needs a session's history (a tool output that tried to instruct the agent, an address "
@@ -221,6 +223,8 @@ def _notes(hit: Any) -> list[str]:
         relax = "The allow list cannot relax it: it stands for more than the command's own text."
     elif hit.grave:
         relax = "The allow list cannot relax it: it is a grave ask of the infrastructure rules."
+    elif winpaths.WINDOWS:
+        relax = "Nothing relaxes it: no allow list is read on Windows."
     else:
         relax = "The allow list can relax it (`intentshield allow --help`)."
     return [relax, review]

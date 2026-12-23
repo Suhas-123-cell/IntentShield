@@ -17,11 +17,11 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
-from platforms import has_mode, posix_only
+from platforms import WINDOWS, has_mode, posix_only
 from timelimits import limit
 
 from intentshield import __main__ as top
-from intentshield import doctor, install, translation
+from intentshield import doctor, install, translation, winpaths
 from intentshield.dangerous import assess_shell
 from intentshield.harness import HarnessGuard, Verdict, cli, decisions, handle
 from intentshield.harness.decisions import DecisionLog
@@ -769,7 +769,7 @@ def test_log_lists_a_refused_ask_as_an_ask_and_points_to_the_allow_list(tmp_path
                      {"hookSpecificOutput": {"permissionDecision": "ask", "permissionDecisionReason": "IntentShield: asks."}})
     out, code = log_command(capsys, "--db", str(tmp_path / "hooks.db"), "--harness", "codex")
     assert code == 0 and "ask, refused on this harness" in out and "cat reads .env" in out
-    assert "Do not retry" not in out and "intentshield allow --help" in out
+    assert "Do not retry" not in out and ("docs/guide.md" if WINDOWS else "intentshield allow --help") in out
     assert "enforced: 0 asked about, 1 refused (1 of them asks that this harness cannot show)" in out
     out, _ = log_command(capsys, "--db", str(tmp_path / "hooks.db"), "--harness", "claude")
     assert "refused on this harness" not in out and "enforced: 1 asked about, 0 refused" in out
@@ -1409,6 +1409,10 @@ def test_a_file_tool_read_of_a_damaged_log_copy_is_asked_about(name):
     ({"tool": "github:delete_x", "kind": "mcp", "rule": "session", "reason": "a tool that can delete things"}, "docs/guide.md"),
     ({"decision": "deny"}, ""),
 ])
-def test_the_last_lines_of_the_log_fit_the_asks_it_lists(row, said):
+def test_the_last_lines_of_the_log_fit_the_asks_it_lists(row, said, monkeypatch):
+    monkeypatch.setattr(winpaths, "WINDOWS", False)
     ways = decisions._ways([{"tool": "Bash", "kind": "shell", "rule": "git", "decision": "ask", "reason": "x", **row}])
     assert len(ways) == bool(said) and said in "".join(ways)
+    monkeypatch.setattr(winpaths, "WINDOWS", True)   # where no allow list is read
+    ways = decisions._ways([{"tool": "Bash", "kind": "shell", "rule": "git", "decision": "ask", "reason": "x", **row}])
+    assert ("docs/guide.md" if "allow --help" in said else said) in "".join(ways) and "allow --help" not in "".join(ways)

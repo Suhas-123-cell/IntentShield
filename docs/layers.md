@@ -107,6 +107,28 @@ per-session SQLite file at `~/.intentshield/hooks.db`.
   `check` find it, and with `--builtin-tools` the guard asks before a command disables, removes or edits it.
 - Built-in tools (shell, file and web tools) are left to the harness unless installed with `--builtin-tools`.
 
+#### What an agent may hand on
+
+A value that only a tool result gave is asked about before an MCP call carries it. While no result of the session was flagged,
+these are not:
+
+- **A link to something the session made**, in the text of a write (`body`, `text`, `description`): your new pull request in an issue
+  comment or a Slack message.
+  - It counts when it is the `html_url`, `web_url`, `permalink` or `url` of the one record that an MCP tool named `create...`
+    returned, or the last line that `gh pr create`, `gh issue create`, `gh release create` or the same in `glab` printed (with
+    `--builtin-tools`). The command must be the last of its line, after a `;`, a new line or `&&`, with nothing in the background
+    and its output not sent to a file.
+  - As an argument that says where the call goes (`url`, `to`, `channel`) it is still asked about.
+- **A link back to the server that listed it**, as a whole argument of a read-only tool: `notion-fetch` of a page that `notion-search`
+  found. The server must have given it in one of those four fields; a link in the text of a page is asked about.
+- **A file of the project** in a path argument of a read-only tool, when a result of the same server listed it or the built-in Read
+  returned it. A file named as a secret and any file outside the project are asked about.
+- **An id** such as `/vercel/next.js`, for a read-only tool of the server that gave it.
+
+A link counts letter for letter: with anything added (`?d=...`), or in other capitals, it is a new address. The price: an injection
+that no rule sees can have the agent share such a link, or open one that a search listed, without a prompt. It cannot put your data
+in the link.
+
 ### Built-in tools (opt-in)
 
 `intentshield install <harness> --builtin-tools` covers these:

@@ -1,5 +1,7 @@
 # Troubleshooting: messages, `doctor` and what to run
 
+> Describes main; the PyPI release 0.5.0 differs: see [CHANGELOG.md#unreleased](../CHANGELOG.md#unreleased).
+
 Find the message you see in one of the two tables: why it is printed, and what to run. The [notes](#notes) explain the longer
 cases, one heading each. For a call that was blocked or asked about, see
 [the guide](guide.md#when-the-guard-blocks-or-asks-about-something-legitimate).

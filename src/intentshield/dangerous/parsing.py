@@ -29,6 +29,7 @@ from .normalise import (
 from .paths import _CRON, _PERSIST
 from .payloads import _note_payloads
 from .quotes import _double_quote_end, _escaped
+from .scopes import Scopes
 
 _SPLIT_OPS = re.compile(r"<\(|>\(|&&|\|\||\|&|;;|<<<|<<|>>|>&|&>>|&>|<&|<>|>\||[<>|&;()]")
 # NAME=value, NAME+=value and NAME[index]=value: the words before a command that set a variable for it
@@ -385,11 +386,15 @@ class _StageBuilder:
         self.inside: list[_Stage] = []
         self.fed: list[_Stage] = []
         self.cases = [0]
+        self.scopes = [Scopes()]   # of the list that is read, and of those around it
 
     def flush(self) -> None:
         argv = _strip_keywords(self.argv)
+        self.scopes[-1].command(self.argv, self.stages)
         if argv or self.redirects:
-            self.stages.append(_Stage(argv, self.redirects, self.piped, self.pipeline, fed=self.fed))
+            stage = _Stage(argv, self.redirects, self.piped, self.pipeline, fed=self.fed)
+            self.scopes[-1].place(stage, self.argv)
+            self.stages.append(stage)
             self.count += 1
         self.argv, self.redirects, self.piped, self.fed = list[str](), list[tuple[str, str]](), False, list[_Stage]()
 
@@ -400,8 +405,11 @@ class _StageBuilder:
 
     def operator(self, token: str, redirect: str = "") -> None:
         self.comment = False
+        empty = not self.argv and not self.redirects
         if token in ("<(", ">("):
             before = _strip_keywords(self.argv)
+            self.scopes[-1].command(self.argv[:len(self.argv) - len(before)], self.stages)   # ``if diff <(a) b``: the ``if``
+            self.scopes.append(Scopes(self.scopes[-1].numbers))
             if redirect:
                 self.redirects = [*self.redirects, *_redirect(redirect, _FD_WORD)]
             elif before:
@@ -416,6 +424,7 @@ class _StageBuilder:
         closes = token == ")" and bool(self.opened) and not self.cases[-1]   # in a case, ``)`` ends a pattern
         if closes and self.opened[-1] is not None:
             self.flush()
+            self.scopes.pop().finish(self.stages, apart=True)
             self.inside.extend(self.stages)
             last = self.stages[-1:]
             self.stages, self.argv, self.redirects, self.piped, self.pipeline, fed = cast(_Frame, self.opened.pop())
@@ -427,6 +436,7 @@ class _StageBuilder:
         elif closes:
             self.opened.pop()
         self.flush()
+        self.scopes[-1].operator(token, self.stages, empty)
         if token in ("|", "|&"):
             self.piped = True
         elif token not in ("(", ")"):
@@ -438,10 +448,12 @@ class _StageBuilder:
         stages = self.stages
         for frame in reversed(self.opened):
             if frame is not None:
+                self.scopes.pop().finish(stages, apart=True)
                 self.inside.extend(stages)
                 stages, argv, redirects, piped, pipeline, fed = frame
                 if argv or redirects:
                     stages.append(_Stage(argv, redirects, piped, pipeline, fed=fed))
+        self.scopes.pop().finish(stages)
         return [*stages, *self.inside]
 
 

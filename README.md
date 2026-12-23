@@ -39,6 +39,9 @@ Options of `install`: `--scope project` guards this directory only (not Codex), 
 block (`intentshield log`), and `--no-infra-rules` with `--builtin-tools` drops the asks before `terraform destroy`,
 `kubectl delete`, `DROP TABLE` and `npm publish`. Claude Code can also load the hooks as a [plugin][guide-harness].
 
+> **PyPI has 0.5.0**, without a fix of the shell rules and with four more asks: see
+> [Unreleased](https://github.com/Suhas-123-cell/IntentShield/blob/main/CHANGELOG.md#unreleased).
+
 What you should see:
 - `demo` prints an `allow`, an `ask` and a `deny` with the rule's reason, then a `deny` for an MCP call, and exits 0.
 - `install` runs `<harness> --version` once to record the build, prints `installed claude hooks in <the settings file>`, then a `Next:` line.
@@ -163,7 +166,7 @@ In `~/.intentshield`:
 ## Upgrading and removing
 
 ```sh
-uv tool upgrade intentshield-mcp && intentshield install claude   # then again for each harness, with your earlier options
+uv tool upgrade intentshield-mcp   # then `intentshield install` for each harness, with the options you gave it before
 intentshield uninstall claude; intentshield unwrap .mcp.json      # undo your files first: they may need the backups
 uv tool uninstall intentshield-mcp; rm -r ~/.intentshield         # last
 ```

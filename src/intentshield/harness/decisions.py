@@ -27,7 +27,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 
-from intentshield import credentials, translation
+from intentshield import credentials, translation, winpaths
 from intentshield.storage import OPEN_ATTEMPTS, OPEN_PAUSE, Migration, migrate, passing, use_wal
 
 from .text import _private_dir, _show
@@ -640,7 +640,8 @@ def _ways(rows: list[dict[str, Any]]) -> list[str]:
     sourced = [row for row in asks if row not in own and "a tool output" in row["reason"]
                and ("not from the user" in row["reason"] or "not the user" in row["reason"])]
     ways = []
-    if any(row["kind"] != "mcp" and row["rule"] != "session" for row in asks if row not in own + sourced):
+    by_rule = any(row["kind"] != "mcp" and row["rule"] != "session" for row in asks if row not in own + sourced)
+    if by_rule and not winpaths.WINDOWS:   # no allow list is read there
         ways.append("To let a command or a file that is asked about pass from now on: `intentshield allow --help`.")
     if sourced:
         ways.append("To let a value from a tool output pass: name it in your next prompt.")

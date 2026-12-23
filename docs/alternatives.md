@@ -112,7 +112,7 @@ a model's judgement of each action, or hooks beyond its six harnesses.
 | `check` on one command (its `explain` also traces the match) | dcg | behind |
 | CI and pre-commit scan (ours: MCP configs only) | dcg | behind |
 | CI integration, package-install checks | HOL Guard | behind |
-| Signed releases, tracing, reputation scores, server-code analysis | dcg, TracineHQ, Invariant, Lasso, Cisco | behind |
+| Tracing, reputation scores, server-code analysis | Invariant, Lasso, Cisco | behind |
 | Scale, deployment options, community | ContextForge | behind |
 
 IntentShield's own limits are in [rules.md](rules.md#known-limits) and [SECURITY.md](../SECURITY.md).

@@ -66,8 +66,17 @@ def test_the_reason_is_the_one_the_hook_gives(capsys):
 
 def test_a_plain_ask_can_be_relaxed_and_review_never_drops_it(capsys):
     _, out, _ = check(capsys, "git push --force origin feature")
-    assert "The allow list can relax it" in out
+    assert ("Nothing relaxes it: no allow list is read on Windows." if WINDOWS else "The allow list can relax it") in out
     assert "--review never drops this ask: the call runs." in out
+
+
+def test_windows_is_not_pointed_to_an_allow_list_that_is_not_read_there(monkeypatch):
+    from intentshield import check as module
+    from intentshield import dangerous, winpaths
+    hit = dangerous.assess_shell("git push --force origin feature", "", cwd="/work/proj")
+    for windows, said in ((True, "no allow list is read on Windows"), (False, "intentshield allow --help")):
+        monkeypatch.setattr(winpaths, "WINDOWS", windows)
+        assert said in module._notes(hit)[0]
 
 
 def test_a_grave_ask_cannot_be_relaxed_and_review_never_makes_it_a_deny(capsys):
