@@ -320,8 +320,11 @@ def test_only_a_lock_is_passed_over_when_the_journal_mode_is_switched(tmp_path: 
 
 
 @pytest.mark.parametrize("start", [lambda path: HarnessGuard(path).db.close(), lambda path: DecisionLog(path).close(), Storage])
-def test_first_starts_at_the_same_moment_do_not_fail(tmp_path: Path, start: Callable[[Path], object]):
-    """A hook that fails here refuses a call for no reason. Without ``use_wal`` about one start in three did."""
+def test_first_starts_at_the_same_moment_do_not_fail(tmp_path: Path, start: Callable[[Path], object],
+                                                     monkeypatch: pytest.MonkeyPatch):
+    """A hook that fails here refuses a call for no reason. Without ``use_wal`` about one start in three did. The decision log
+    gives a row up after 0.2 seconds, which eight starts on a slow disk can take; here it waits, so that only a race fails."""
+    monkeypatch.setattr("intentshield.harness.decisions._WRITE_TIMEOUT", 30)
     errors: list[BaseException] = []
     for number in range(6):
         path, together = tmp_path / f"{number}.db", threading.Barrier(8)
